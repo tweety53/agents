@@ -199,9 +199,8 @@ type ServerConfig struct {
 	ChangeFiles    ChangeFileStore
 	// Runs backs the run page's one route; nil leaves it unmounted.
 	Runs RunStore
-	// TranscriptsRoot is the Claude Code transcripts root the run route
-	// reads session transcripts under for its timings' totals.idleSplit;
-	// empty omits the split.
+	// TranscriptsRoot is the Claude Code transcripts root the self-review
+	// bundle resolves dispatch transcript paths under.
 	TranscriptsRoot string
 	// Git runs the self-review bundle's git reads; nil means the real git.
 	Git selfreview.Runner
@@ -321,7 +320,6 @@ func New(cfg config.Config, cs ChangeStore, ss StageStore, sts StatsStore, rs Re
 	sh := &stageHandler{store: ss, logger: logger}
 	sth := &statsHandler{store: sts, logger: logger, commitBase: sc.CommitBase, changeFiles: sc.ChangeFiles}
 	rh := &recordHandler{store: rs, logger: logger, agentEnd: sc.AgentEnd}
-	stph := &stepsHandler{changes: cs, stats: sts, records: rs, changeFiles: sc.ChangeFiles, logger: logger}
 	gitRunner := sc.Git
 	if gitRunner == nil {
 		gitRunner = selfreview.ExecRunner{}
@@ -334,7 +332,6 @@ func New(cfg config.Config, cs ChangeStore, ss StageStore, sts StatsStore, rs Re
 	mux.HandleFunc("GET /api/v1/changes/heads", h.heads)
 	mux.HandleFunc("GET /api/v1/changes/{project}/{name}", h.get)
 	mux.HandleFunc("PUT /api/v1/changes/{project}/{name}", h.put)
-	mux.HandleFunc("GET /api/v1/changes/{project}/{name}/steps", stph.get)
 	mux.HandleFunc("POST /api/v1/stages/begin", sh.begin)
 	mux.HandleFunc("POST /api/v1/stages/end", sh.end)
 	mux.HandleFunc("GET /api/v1/stages/{project}/{change}/{stage}/completed", rh.stageCompleted)
@@ -365,7 +362,7 @@ func New(cfg config.Config, cs ChangeStore, ss StageStore, sts StatsStore, rs Re
 		writeError(w, http.StatusNotFound, fmt.Sprintf("no such API route: %s %s", r.Method, r.URL.Path))
 	})
 	if sc.Runs != nil {
-		runh := &runHandler{store: sc.Runs, transcripts: sc.TranscriptsRoot, now: time.Now, log: logger}
+		runh := &runHandler{store: sc.Runs, now: time.Now, log: logger}
 		mux.Handle("GET /api/v1/runs/{project}/{change}", http.TimeoutHandler(http.HandlerFunc(runh.get), sc.StatsTimeout, statsTimeoutMessage))
 	}
 	if sc.ChangeFiles != nil {
@@ -572,9 +569,7 @@ func mapStoreError(logger *slog.Logger, action string, err error) (status int, m
 		return http.StatusNotFound, err.Error()
 	case errors.Is(err, store.ErrAgentIDInvalid):
 		return http.StatusBadRequest, err.Error()
-	case errors.Is(err, store.ErrInlineWindowTooShort), errors.Is(err, store.ErrDispatchWindowTooShort), errors.Is(err, store.ErrDispatchEndsBeforeStart), errors.Is(err, store.ErrInlineCommitMissing), errors.Is(err, store.ErrInlineBegunAfterCommit),
-		errors.Is(err, store.ErrTokensOnHarvestedSession), errors.Is(err, store.ErrPlannerKeyOutOfSequence),
-		errors.Is(err, store.ErrOperatorKeyReused), errors.Is(err, store.ErrOperatorAskedNoRequest):
+	case errors.Is(err, store.ErrNoOpenStage), errors.Is(err, store.ErrDispatchEndsBeforeStart):
 		return http.StatusConflict, err.Error()
 	case errors.Is(err, store.ErrTooManyAttemptCollisions):
 		return http.StatusServiceUnavailable, err.Error()

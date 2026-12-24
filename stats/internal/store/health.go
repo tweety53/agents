@@ -244,61 +244,6 @@ func (s *Store) GuardHealthProjects(ctx context.Context, period Period) ([]Proje
 	return out, nil
 }
 
-// GuardWindow is one change's run window ChangeGuardRuns reads.
-type GuardWindow struct {
-	ProjectKey, Change string
-	From, To           time.Time
-}
-
-// ChangeGuards is the guard runs one GuardWindow holds.
-type ChangeGuards struct {
-	Claimed []records.GuardRun
-}
-
-// ChangeGuardRuns reads the guard runs each window holds, in one query
-// whatever the number of windows (decision parent-time-guard-runs).
-// Claimed are the runs that name the change (guard_runs.change, in
-// ProjectKey) and every project's runs naming none whose worktree carries
-// the path segment -worktrees/<change> followed by "/" or the end -- any
-// repository's worktree directory of the change -- and whose
-// [recorded_at - duration_ms, recorded_at) overlaps [From, To), oldest
-// first. The result is in ws' order.
-func (s *Store) ChangeGuardRuns(ctx context.Context, ws []GuardWindow) ([]ChangeGuards, error) {
-	segs, keys, changes := make([]string, len(ws)), make([]string, len(ws)), make([]string, len(ws))
-	froms, tos := make([]time.Time, len(ws)), make([]time.Time, len(ws))
-	for i, w := range ws {
-		segs[i], keys[i], changes[i], froms[i], tos[i] = "-worktrees/"+w.Change, w.ProjectKey, w.Change, w.From, w.To
-	}
-	out := make([]ChangeGuards, len(ws))
-	rows, err := s.pool.Query(ctx, `
-		SELECT w.i, g.id, g.guard, g.worktree, g.exit_code, g.outcome, g.duration_ms, g.recorded_at, g.reasons, COALESCE(g.change, '')
-		FROM unnest($1::text[], $2::timestamptz[], $3::timestamptz[], $4::text[], $5::text[]) WITH ORDINALITY AS w(seg, f, t, pk, ch, i)
-		JOIN guard_runs g ON g.recorded_at > w.f AND g.recorded_at - g.duration_ms * interval '1 millisecond' < w.t
-		  AND (g.change IS NULL OR g.change = w.ch)
-		  AND (g.change IS NOT NULL AND g.project_key = w.pk
-		    OR strpos(g.worktree, w.seg || '/') > 0 OR right(g.worktree, length(w.seg)) = w.seg)
-		ORDER BY w.i, g.recorded_at, g.id
-	`, segs, froms, tos, keys, changes)
-	if err != nil {
-		return nil, fmt.Errorf("store: change guard runs: %w", err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var (
-			i int64
-			r records.GuardRun
-		)
-		if err := rows.Scan(&i, &r.ID, &r.Guard, &r.Worktree, &r.ExitCode, &r.Outcome, &r.DurationMS, &r.RecordedAt, &r.Reasons, &r.Change); err != nil {
-			return nil, fmt.Errorf("store: change guard runs: scan: %w", err)
-		}
-		out[i-1].Claimed = append(out[i-1].Claimed, r)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("store: change guard runs: %w", err)
-	}
-	return out, nil
-}
-
 // guardSpan is one guard run as an interval: it ended at end and began ms earlier.
 type guardSpan struct {
 	guard, worktree string

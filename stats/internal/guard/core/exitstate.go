@@ -90,7 +90,8 @@ func ReadLines(s string) []string {
 // passes no --harness: $FLOW_HARNESS, else claude-code under Claude Code's
 // CLAUDECODE=1, else "" -- the `flow` CLI's resolveHarness, less its
 // "unknown" floor, so a guard still refuses a mark it cannot attribute.
-// EnvToken is $FLOW_SESSION_TOKEN, else the calling agent's token (internal/caller), else "".
+// EnvToken is $FLOW_SESSION_TOKEN, else the token of the agent -caller-agent named, else the main
+// thread's (internal/caller), else "" with no harness session.
 func EnvToken(env Env) string {
 	if t := env.Getenv("FLOW_SESSION_TOKEN"); t != "" {
 		return t

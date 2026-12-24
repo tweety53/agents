@@ -7,21 +7,21 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/tweety53/agents/stats/internal/caller"
 	"github.com/tweety53/agents/stats/internal/guard/core"
+	"github.com/tweety53/agents/stats/internal/records"
 )
 
 // flow-guard hook dispatch-tracker — registered on PreToolUse (Agent|Task) and SubagentStop.
 //
 // A dispatch's role is its prompt's `Role:` line, else explorer for Explore and general for
-// general-purpose, claude and an untyped one; any other type has none (dtRoleID). Its key is
-// dtKey's. "In a flow session" below means the session resolves to a change (dtSession) that is not
-// FINISHED.
+// general-purpose, claude and an untyped one; any other type has none (dtRoleID). Its key is its
+// prompt's `Key:` line (dtKey). "In a flow session" below means the session resolves to a change
+// (dtSession) that is not FINISHED.
 //
 // PreToolUse, in this order:
 //
@@ -33,29 +33,38 @@ import (
 //
 //  3. A flow-* dispatch with no `Role:` line is denied (role-missing), in any session.
 //
-//  4. In a flow session run by /flow-interactive, an implementer, operator-asked or general dispatch
-//     -- not an Explore or Plan type or a panel-* key -- is denied (request-missing) unless its
+//  4. In a flow session, a dispatch whose role records.KeyShapes holds is denied (key-invalid)
+//     unless its key is one of that role's shapes. A role with no shape gets no row.
+//
+//  5. In a flow session run by /flow-interactive, an implementer, operator-asked or general dispatch
+//     -- not an Explore or Plan type -- is denied (request-missing) unless its
 //     prompt names an open request, by a `Request: <n>` line or a `<change>-r<n>` worktree: every
 //     operator ask is recorded before its work is dispatched, so its dispatches, landing and outcome
 //     read under it. A request's work may live in another repository than the session's, so with a
 //     `Request:` line any worktree path passes.
 //
-//  5. In a flow session, a dispatch whose subagent_type + model + effort is none of its role's
+//  6. In a flow session, a dispatch whose subagent_type + model + effort is none of its role's
 //     allowed pairs in flowd's /api/v1/policy is denied (pair-not-allowed); an opt-in pair counts
 //     only when the prompt's `Pair:` line names it. A `<model>/flow-<effort>` pair takes that type
 //     with no effort or that effort; a `<model>/<type>@<effort>` pair needs `effort` passed, since an
-//     absent one inherits the session's. A missing `model` matches no pair. A dispatch with no role,
-//     one whose role the policy does not hold and an Antigravity one pass.
+//     absent one inherits the session's. A missing `model` matches no pair. An Antigravity dispatch
+//     is checked by its `Model` (none is `inherit`) against its role's base `agy/<tier>` pairs; an
+//     opt-in pair is a Claude Code one. A dispatch with no role, one whose role the policy does not
+//     hold and one whose role has no pair for its harness pass.
 //
-//  6. In a flow session, a dispatch whose role is in dtRowRoles has its row begun with `flow record
-//     dispatch begin`, unless one of its own request is open under its key. An open row whose agent
-//     the operator stopped is ended aborted first and the restart begun as a row of its own
-//     (`-supersedes`, dtStoppedAgent). The request is the prompt's, else the stage run's.
+//  7. In a flow session, a dispatch whose role records.KeyShapes holds is denied (stage-missing)
+//     when the change has no open stage run its row can link to: one of the dispatch's request or of
+//     none, or any when the dispatch has no request -- the store's own rule.
+//
+//  8. In a flow session, a dispatch whose role records.KeyShapes holds has its row begun with `flow
+//     record dispatch begin`, unless one of its own request is open under its key. An open row whose agent
+//     the operator stopped (dtStoppedAgent) is ended aborted first, so the restart begins after that
+//     end and is the key's next attempt. The request is the prompt's, else the stage run's.
 //
 // SubagentStop: the stopping agent's row is ended with `flow record dispatch end`, `aborted` when
 // the last `status:` line of its final message is BLOCKED and `completed` otherwise, with its agent
-// id and the message's last `commit: <sha>` line. The key is dtKey's, off the transcript's prompt
-// and the agent's meta sidecar. A stop with no final message, or one still owing its
+// id and the message's last `commit: <sha>` line. The key is dtKey's, off the transcript's prompt. A
+// stop with no final message, or one still owing its
 // SubagentHandback (core.OwesHandback), leaves the row open.
 //
 // Recording is best-effort: an unreachable store, a failing `flow` or an unparseable answer lets
@@ -78,17 +87,10 @@ const dtRoleMissingReason = "Dispatch blocked (role-missing): this flow-* dispat
 var (
 	dtRoleLine        = regexp.MustCompile(`(?m)^Role:[ \t]*(\S+)[ \t]*$`)
 	dtRequestLine     = regexp.MustCompile(`(?m)^Request:[ \t]*([1-9][0-9]*)[ \t]*$`)
-	dtAdHocKey        = regexp.MustCompile(`^[a-z0-9][a-z0-9+-]*$`)
-	dtPlanningKey     = regexp.MustCompile(`(?:^|\s)((?:explore|design)-\d+)(?:\s|$)`)
-	dtTaskKey         = regexp.MustCompile(`^task-(\d+)(?:-|$)`)
 	dtFlowEffort      = regexp.MustCompile(`^flow-(low|medium|high|xhigh|max)$`)
 	dtWorktreesPath   = regexp.MustCompile("(/[^\\s`'\"]+?)-worktrees/")
 	dtAgentTranscript = regexp.MustCompile(`^agent-(a[0-9a-f]{16})\.jsonl$`)
 )
-
-// dtRowRoles are the roles a dispatch row is begun for; any other role begins none.
-var dtRowRoles = []string{"implementer", "operator-asked", "panel-reviewer", "panel-rerun", "fixer",
-	"visual-verifier", "qa-tester", "graph-checker", "planner", "designer", "explorer", "general", "self-review-pass"}
 
 func dispatchTracker(env core.Env, payload map[string]any, stdout, _ io.Writer) {
 	if payload == nil {
@@ -117,17 +119,71 @@ func dispatchTracker(env core.Env, payload map[string]any, stdout, _ io.Writer) 
 		return
 	}
 	run := dtSession(env, strOf(payload["session_id"]), strOf(payload["cwd"]), prompt)
-	if reason := dtRequestDeny(env, payload, in, run); reason != "" {
-		_, _ = io.WriteString(stdout, hookDenyJSON(reason))
+	if run.change == "" || run.project == "" || dtFinished(env, run.project, run.change) {
 		return
 	}
-	if reason := dtPairDeny(env, payload, in, run); reason != "" {
-		_, _ = io.WriteString(stdout, hookDenyJSON(reason))
-		return
+	for _, deny := range []func(core.Env, map[string]any, map[string]any, dtRun) string{dtKeyDeny, dtRequestDeny, dtPairDeny, dtStageDeny} {
+		if reason := deny(env, payload, in, run); reason != "" {
+			_, _ = io.WriteString(stdout, hookDenyJSON(reason))
+			return
+		}
 	}
 	if args := dtBegin(env, payload, in, run); args != nil {
 		_, _, _ = hookRun(env, hookBound(env, 10*time.Second), "", "flow", args...)
 	}
+}
+
+// dtKeyDeny is the deny reason for a dispatch whose role gets a row and whose key is none of that
+// role's shapes, "" when it passes.
+func dtKeyDeny(_ core.Env, _, in map[string]any, _ dtRun) string {
+	prompt := strOf(in["prompt"])
+	role := dtRoleID(prompt, strOf(in["subagent_type"]))
+	if _, ok := records.KeyShapes[role]; !ok {
+		return ""
+	}
+	_, err := records.ParseKey(role, dtKey(prompt))
+	if err == nil {
+		return ""
+	}
+	return "Dispatch blocked (key-invalid): " + err.Error() + ".\n\n" +
+		"The key names the dispatch's row. Re-send this call with a column-0 `Key: <key>` line in the " +
+		"prompt, in one of those forms; if the role is wrong, correct its `Role: <id>` line too."
+}
+
+// dtStageDeny is the deny reason for a dispatch whose role gets a row while its change has no open
+// stage run that row can link to, by the rule of the store's dispatchLink; "" when it passes. A
+// store that does not answer passes it.
+func dtStageDeny(env core.Env, _, in map[string]any, run dtRun) string {
+	prompt := strOf(in["prompt"])
+	key, err := records.ParseKey(dtRoleID(prompt, strOf(in["subagent_type"])), dtKey(prompt))
+	if err != nil {
+		return "" // no row is begun
+	}
+	request := dtRequest(prompt, run)
+	limit := 1 // any open run will do
+	if request != "" {
+		limit = 500 // other requests' open runs may come first
+	}
+	runs, err := dtStageRuns(env, url.Values{"name": {run.change}, "project_key": {run.project}, "open": {"true"}}, limit, hookBound(env, 2*time.Second))
+	if err != nil {
+		return ""
+	}
+	for _, r := range runs {
+		if n := dtRowRequest(r); r["endedAt"] == nil && (request == "" || n == "" || n == request) {
+			return ""
+		}
+	}
+	command, of, flag := run.command, "", ""
+	if command == "" {
+		command = "/flow"
+	}
+	if request != "" {
+		of, flag = " for request "+request, " -request "+request
+	}
+	return "Dispatch blocked (stage-missing): change " + run.change + " has no open stage" + of + ".\n\n" +
+		"A dispatch's time and cost are recorded under an open stage. Open it, then re-send this call:\n\n" +
+		"  flow stage begin -command '" + command + "' -stage " + key.Stage + flag + " " + run.change + "\n\n" +
+		"Name another stage if the dispatch belongs to one."
 }
 
 // dtBegin is the `flow record dispatch begin` argv for the dispatch under run, nil when none is
@@ -135,13 +191,13 @@ func dispatchTracker(env core.Env, payload map[string]any, stdout, _ io.Writer) 
 func dtBegin(env core.Env, payload, in map[string]any, run dtRun) []string {
 	prompt, typ := strOf(in["prompt"]), strOf(in["subagent_type"])
 	role := dtRoleID(prompt, typ)
-	key := dtKey(prompt, strOf(in["description"]), typ, strOf(payload["tool_use_id"]))
+	key := dtKey(prompt)
 	session, cwd := strOf(payload["session_id"]), strOf(payload["cwd"])
-	if !slices.Contains(dtRowRoles, role) || key == "" || session == "" || cwd == "" || run.change == "" {
+	if _, ok := records.KeyShapes[role]; !ok || session == "" || cwd == "" {
 		return nil
 	}
 	main, dir := dtChangeMain(env, cwd, run.project, prompt)
-	if main == "" || dtFinished(env, run.project, main, run.change) {
+	if main == "" {
 		return nil
 	}
 	out, rc, err := hookRun(env, hookBound(env, 5*time.Second), "", "flow", "record", "dispatches", "-change", run.change, "-C", dir)
@@ -156,43 +212,28 @@ func dtBegin(env core.Env, payload, in map[string]any, run dtRun) []string {
 			held[id] = true
 		}
 	}
-	request := dtPromptRequest(prompt, run.change)
-	if request == "" {
-		request = run.request
-	}
-	supersedes := ""
+	request := dtRequest(prompt, run)
 	for _, r := range rows {
 		// A key holds one row per request: another request's row under it is not this one's.
 		if r["key"] != key || strOf(r["sessionToken"]) != token || dtRowRequest(r) != request {
 			continue
 		}
-		rowAgent := strOf(r["agentId"])
-		switch strOf(r["outcome"]) {
-		case "":
-			since, _ := time.Parse(time.RFC3339Nano, strOf(r["startedAt"]))
-			stopped, at := dtStoppedAgent(strOf(payload["transcript_path"]), key, rowAgent, since, held)
-			if stopped == "" {
-				return nil // a row is open under the key, its agent not stopped
-			}
-			// The operator stopped the row's agent and this is its restart: the stopped attempt keeps
-			// its own row, ended aborted, and the restart is begun as a row of its own.
-			end := []string{"record", "dispatch", "end", "-C", dir, "-change", run.change, "-key", key,
-				"-session-token", token, "-outcome", "aborted",
-				"-agent-id", stopped, "-ended-at", at.UTC().Format(time.RFC3339Nano)}
-			if request != "" {
-				end = append(end, "-request", request)
-			}
-			if _, rc, err := hookRun(env, hookBound(env, 10*time.Second), "", "flow", end...); err != nil || rc != 0 {
-				return nil
-			}
-			supersedes = stopped
-		case "aborted":
-			// Ended aborted on a stopped agent by an earlier restart whose begin never landed.
-			if rowAgent != "" {
-				if stopped, _ := dtStoppedAgent(strOf(payload["transcript_path"]), key, rowAgent, time.Time{}, nil); stopped != "" {
-					supersedes = stopped
-				}
-			}
+		if strOf(r["outcome"]) != "" {
+			continue // an ended attempt
+		}
+		since, _ := time.Parse(time.RFC3339Nano, strOf(r["startedAt"]))
+		stopped, at := dtStoppedAgent(strOf(payload["transcript_path"]), key, strOf(r["agentId"]), since, held)
+		if stopped == "" {
+			return nil // a row is open under the key, its agent not stopped
+		}
+		end := []string{"record", "dispatch", "end", "-C", dir, "-change", run.change, "-key", key,
+			"-session-token", token, "-outcome", "aborted",
+			"-agent-id", stopped, "-ended-at", at.UTC().Format(time.RFC3339Nano)}
+		if request != "" {
+			end = append(end, "-request", request)
+		}
+		if _, rc, err := hookRun(env, hookBound(env, 10*time.Second), "", "flow", end...); err != nil || rc != 0 {
+			return nil
 		}
 	}
 	effort := strOf(in["effort"])
@@ -207,20 +248,13 @@ func dtBegin(env core.Env, payload, in map[string]any, run dtRun) []string {
 		model = "unknown (agent-defined)"
 	}
 	args := []string{"record", "dispatch", "begin", "-C", dir, "-change", run.change, "-role", role, "-model", model, "-effort", effort}
-	if m := dtTaskKey.FindStringSubmatch(key); m != nil {
-		args = append(args, "-task", m[1])
-	}
 	if request != "" {
 		args = append(args, "-request", request)
 	}
-	args = append(args, "-key", key, "-session-token", caller.For(session, strOf(payload["agent_id"])))
-	if supersedes != "" {
-		args = append(args, "-supersedes", supersedes)
-	}
-	return args
+	return append(args, "-key", key, "-session-token", token)
 }
 
-// dtRowRequest is a `flow record dispatches` row's request as the hook passes one, "" for none.
+// dtRowRequest is a dispatch row's or stage run's request as the hook passes one, "" for none.
 func dtRowRequest(r map[string]any) string {
 	switch n := r["request"].(type) {
 	case float64:
@@ -247,10 +281,7 @@ func dtStoppedAgent(session, key, rowAgent string, since time.Time, held map[str
 			continue
 		}
 		var meta struct {
-			Description   string `json:"description"`
-			AgentType     string `json:"agentType"`
-			ToolUseID     string `json:"toolUseId"`
-			StoppedByUser bool   `json:"stoppedByUser"`
+			StoppedByUser bool `json:"stoppedByUser"`
 		}
 		b, err := os.ReadFile(strings.TrimSuffix(p, ".jsonl") + ".meta.json")
 		if err != nil || json.Unmarshal(b, &meta) != nil || !meta.StoppedByUser {
@@ -258,7 +289,7 @@ func dtStoppedAgent(session, key, rowAgent string, since time.Time, held map[str
 		}
 		prompt, _, _ := core.AgentTranscript(p)
 		st, err := os.Stat(p)
-		if dtKey(prompt, meta.Description, meta.AgentType, meta.ToolUseID) != key || err != nil || !st.ModTime().After(at) || (rowAgent == "" && st.ModTime().Before(since)) {
+		if dtKey(prompt) != key || err != nil || !st.ModTime().After(at) || (rowAgent == "" && st.ModTime().Before(since)) {
 			continue
 		}
 		id, at = m[1], st.ModTime()
@@ -287,6 +318,14 @@ func dtPromptRequest(prompt, change string) string {
 	return ""
 }
 
+// dtRequest is the dispatch's request: the prompt's, else run's; "" for none.
+func dtRequest(prompt string, run dtRun) string {
+	if n := dtPromptRequest(prompt, run.change); n != "" {
+		return n
+	}
+	return run.request
+}
+
 // dtRequestDeny is the deny reason for a /flow-interactive dispatch whose request is not open in
 // the store, "" when it passes. A store that does not answer the request list passes it.
 func dtRequestDeny(env core.Env, payload, in map[string]any, run dtRun) string {
@@ -296,12 +335,7 @@ func dtRequestDeny(env core.Env, payload, in map[string]any, run dtRun) string {
 	default:
 		return ""
 	}
-	key := dtKey(prompt, strOf(in["description"]), typ, strOf(payload["tool_use_id"]))
-	if typ == "Explore" || typ == "Plan" || strings.HasPrefix(key, "panel-") {
-		return ""
-	}
-	if run.command != "/flow-interactive" || run.change == "" || run.project == "" ||
-		dtFinished(env, run.project, "", run.change) {
+	if typ == "Explore" || typ == "Plan" || run.command != "/flow-interactive" {
 		return ""
 	}
 	v, err := core.GetJSON(env, "/api/v1/records/"+url.PathEscape(run.project)+"/"+url.PathEscape(run.change)+"/requests", hookBound(env, 2*time.Second))
@@ -342,16 +376,13 @@ func dtRequestDeny(env core.Env, payload, in map[string]any, run dtRun) string {
 		"`Request:` line."
 }
 
-// dtPairDeny is the deny reason for a dispatch in a flow session whose change is not FINISHED and
-// whose subagent_type + model + effort is none of its role's allowed pairs, "" when it passes. An
-// unreadable store or policy passes it.
-func dtPairDeny(env core.Env, payload, in map[string]any, run dtRun) string {
+// dtPairDeny is the deny reason for a dispatch whose pair -- subagent_type + model + effort, on
+// Antigravity its model alone -- is none of its role's allowed pairs, "" when it passes. An
+// unreadable policy passes it.
+func dtPairDeny(env core.Env, payload, in map[string]any, _ dtRun) string {
 	typ, model, effort := strOf(in["subagent_type"]), strOf(in["model"]), strOf(in["effort"])
 	role := dtRoleID(strOf(in["prompt"]), typ)
-	if role == "" || payload["antigravity"] == true {
-		return ""
-	}
-	if run.change == "" || run.project == "" || dtFinished(env, run.project, "", run.change) {
+	if role == "" {
 		return ""
 	}
 	v, err := core.GetJSON(env, "/api/v1/policy", hookBound(env, 2*time.Second))
@@ -359,6 +390,9 @@ func dtPairDeny(env core.Env, payload, in map[string]any, run dtRun) string {
 	row, ok := table[role].(map[string]any)
 	if err != nil || !ok {
 		return ""
+	}
+	if payload["antigravity"] == true {
+		return dtAgyPairDeny(role, model, row)
 	}
 	// An opt-in pair is allowed only when the prompt's single `Pair: <model> <effort>` line names it.
 	var pick []string
@@ -408,20 +442,39 @@ func dtPairDeny(env core.Env, payload, in map[string]any, run dtRun) string {
 		"To run this dispatch on another pair, the operator adds it to " + role + "'s allowed pairs in the Agent roles view first."
 }
 
-// dtKey is a dispatch's row key: the prompt's column-0 `Key:` line when it is a valid key, else the
-// explore-<n> or design-<n> an Explore or Plan description names, else agent-<tool_use_id>. The
-// begin and the end both derive it here, so the end finds the row the begin opened.
-func dtKey(prompt, description, typ, toolUseID string) string {
-	if m := core.KeyLine.FindStringSubmatch(prompt); m != nil && dtAdHocKey.MatchString(m[1]) {
-		return m[1]
+// dtAgyPairDeny is dtPairDeny for an Antigravity call of role passing model, under role's policy
+// row.
+func dtAgyPairDeny(role, model string, row map[string]any) string {
+	if model == "" {
+		model = "inherit"
 	}
-	if typ == "Explore" || typ == "Plan" {
-		if m := dtPlanningKey.FindStringSubmatch(description); m != nil {
-			return m[1]
+	var lines []string
+	base, _ := row["base"].([]any)
+	for _, p := range base {
+		tier, ok := core.AgyPair(strOf(p))
+		if !ok {
+			continue // another harness's pair
 		}
+		if tier == model {
+			return ""
+		}
+		lines = append(lines, "  model: "+tier)
 	}
-	if toolUseID != "" {
-		return "agent-" + toolUseID
+	if len(lines) == 0 {
+		return ""
+	}
+	return "Dispatch blocked (pair-not-allowed): this dispatch is role " + role + ", and model " + model +
+		" is none of its allowed pairs.\n\n" +
+		"Every dispatch runs on a pair its role allows (`flow policy get`); " +
+		"pick one with `flow-guard pair-judge --harness antigravity " + role + " <prompt file>` and re-send this call with exactly one of:\n\n" +
+		strings.Join(lines, "\n") + "\n\n" +
+		"To run this dispatch on another pair, the operator adds it to " + role + "'s allowed pairs in the Agent roles view first."
+}
+
+// dtKey is a dispatch's row key: the prompt's column-0 `Key:` line, "" for none.
+func dtKey(prompt string) string {
+	if m := core.KeyLine.FindStringSubmatch(prompt); m != nil {
+		return m[1]
 	}
 	return ""
 }
@@ -437,14 +490,11 @@ func dtEnd(env core.Env, payload map[string]any) {
 		final = f
 	}
 	var meta struct {
-		Description string `json:"description"`
-		AgentType   string `json:"agentType"`
-		ToolUseID   string `json:"toolUseId"`
-		Parent      string `json:"parentAgentId"`
+		Parent string `json:"parentAgentId"`
 	}
 	b, _ := os.ReadFile(strings.TrimSuffix(transcript, ".jsonl") + ".meta.json")
 	_ = json.Unmarshal(b, &meta)
-	key := dtKey(prompt, meta.Description, meta.AgentType, meta.ToolUseID)
+	key := dtKey(prompt)
 	if key == "" || strings.TrimSpace(final) == "" || core.OwesHandback(transcript) {
 		return
 	}
@@ -461,10 +511,7 @@ func dtEnd(env core.Env, payload map[string]any) {
 	}
 	end := []string{"record", "dispatch", "end", "-C", dir, "-change", run.change, "-key", key,
 		"-session-token", caller.For(session, meta.Parent), "-outcome", outcome}
-	request := dtPromptRequest(prompt, run.change)
-	if request == "" {
-		request = run.request
-	}
+	request := dtRequest(prompt, run)
 	if request != "" {
 		end = append(end, "-request", request) // the key holds a row per request; end this one's
 	}
@@ -485,7 +532,7 @@ func dtCommit(report string) string {
 	return ""
 }
 
-type dtRun struct{ change, project, request, command, stage string }
+type dtRun struct{ change, project, request, command string }
 
 // dtSession is the session's latest open stage run, else its latest. When the session holds none
 // (a resumed session runs under a new id), it is the same of the change named by the branch of
@@ -538,17 +585,9 @@ var (
 // store does not answer within bound.
 func dtLatestRun(env core.Env, q url.Values, bound time.Duration) (dtRun, error) {
 	// ponytail: an open run older than the 50 latest is missed; filter ended_at server-side if that bites.
-	q.Set("sort", "-started_at")
-	q.Set("limit", "50")
-	v, err := core.GetJSON(env, "/api/v1/stage-runs?"+q.Encode(), bound)
-	body, _ := v.(map[string]any)
-	list, _ := body["stageRuns"].([]any)
+	runs, err := dtStageRuns(env, q, 50, bound)
 	var run map[string]any
-	for _, r := range list {
-		m, _ := r.(map[string]any)
-		if m == nil || err != nil {
-			continue
-		}
+	for _, m := range runs {
 		if run == nil {
 			run = m
 		}
@@ -557,11 +596,27 @@ func dtLatestRun(env core.Env, q url.Values, bound time.Duration) (dtRun, error)
 			break
 		}
 	}
-	out := dtRun{change: strOf(run["changeName"]), project: strOf(run["projectKey"]), command: strOf(run["command"]), stage: strOf(run["stage"])}
-	if n, ok := run["request"].(json.Number); ok && n.String() != "0" {
-		out.request = n.String()
+	return dtRun{change: strOf(run["changeName"]), project: strOf(run["projectKey"]), request: dtRowRequest(run), command: strOf(run["command"])}, err
+}
+
+// dtStageRuns is the limit latest stage runs q filters to, newest first; err when the store does
+// not answer within bound.
+func dtStageRuns(env core.Env, q url.Values, limit int, bound time.Duration) ([]map[string]any, error) {
+	q.Set("sort", "-started_at")
+	q.Set("limit", strconv.Itoa(limit))
+	v, err := core.GetJSON(env, "/api/v1/stage-runs?"+q.Encode(), bound)
+	if err != nil {
+		return nil, err
 	}
-	return out, err
+	body, _ := v.(map[string]any)
+	list, _ := body["stageRuns"].([]any)
+	var runs []map[string]any
+	for _, r := range list {
+		if m, ok := r.(map[string]any); ok {
+			runs = append(runs, m)
+		}
+	}
+	return runs, nil
 }
 
 // dtChangeMain is the main checkout of the session's change and the directory a `flow record`
@@ -586,10 +641,7 @@ func dtChangeMain(env core.Env, cwd, project, prompt string) (main, dir string) 
 }
 
 // dtFinished is whether the store holds change FINISHED; false when it does not answer.
-func dtFinished(env core.Env, project, main, change string) bool {
-	if project == "" {
-		project = core.ProjectKey(main)
-	}
+func dtFinished(env core.Env, project, change string) bool {
 	v, err := core.GetJSON(env, "/api/v1/changes/"+url.PathEscape(project)+"/"+url.PathEscape(change), hookBound(env, 2*time.Second))
 	m, _ := v.(map[string]any)
 	return err == nil && m["state"] == "FINISHED"

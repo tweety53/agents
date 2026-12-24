@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -24,11 +23,6 @@ const maxTranscriptRows = 25
 // maxCostOutliers is how many cost outliers, costliest first, the source
 // lists at most.
 const maxCostOutliers = 5
-
-// stoppedSuffix is the suffix a superseded attempt's key carries
-// (<key>-stopped-<seq>, records.Dispatch.Supersedes): its restart reuses
-// <key>, so the two are one key run twice.
-var stoppedSuffix = regexp.MustCompile(`-stopped-\d+$`)
 
 // worth ranks why a dispatch is worth opening, worst first.
 type worth int
@@ -73,10 +67,9 @@ func median(xs []float64) float64 {
 // path under root when the file exists (otherwise the line says so). A
 // dispatch is worth opening when it
 //   - ended failed, aborted, stopped, blocked or cancelled, or with no outcome;
-//   - shares its key (a -stopped-<n> attempt included) and request with
-//     another row: a retry (a key holds one row per request, so another
-//     request's row never marks one; several rows of one role in one request are ordinary — tasks,
-//     panel slots — so role alone never marks one);
+//   - shares its key and request with another row: a retry (another request's
+//     row never marks one; several rows of one role in one request are
+//     ordinary — tasks, panel slots — so role alone never marks one);
 //   - is a fix round: role fixer;
 //   - is a dispatch findings name (Finding.DispatchSeq): a reviewer that
 //     raised findings;
@@ -88,14 +81,13 @@ func median(xs []float64) float64 {
 // worth opening.
 func renderTranscriptsToOpen(run records.Run, root string) (string, bool) {
 	keyRuns := map[string]int{}
-	// runOf names the key a dispatch's attempts share: its key less any
-	// -stopped-<n> suffix, within its request.
+	// runOf names what a dispatch's attempts share: its key and request.
 	runOf := func(d records.Dispatch) string {
 		r := -1
 		if d.Request != nil {
 			r = *d.Request
 		}
-		return fmt.Sprintf("%s\x00%d", stoppedSuffix.ReplaceAllString(d.Key, ""), r)
+		return fmt.Sprintf("%s\x00%d", d.Key, r)
 	}
 	costsByRole := map[string][]float64{}
 	for _, d := range run.Dispatches {

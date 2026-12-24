@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
@@ -70,6 +68,10 @@ func withdrawnWithoutReason(status string) bool {
 // dispatch under the given session token and key.
 var ErrDispatchNotFound = errors.New("store: dispatch not found")
 
+// ErrNoOpenStage is returned by RecordDispatch when the change has no open
+// stage run the dispatch may link to.
+var ErrNoOpenStage = errors.New("store: no open stage run")
+
 // ErrAgentIDInvalid is returned by RecordDispatch and EndDispatch when a
 // non-empty agent id is a placeholder word or a malformed shape -- refused
 // at write time rather than stored. The refusal exists because
@@ -82,60 +84,10 @@ var ErrDispatchNotFound = errors.New("store: dispatch not found")
 // ErrFindingLinkInvalid gets.
 var ErrAgentIDInvalid = errors.New("store: invalid agent id")
 
-// ErrInlineWindowTooShort is returned by EndDispatch when an inline row
-// (agent id "inline") with no token report would close under
-// minInlineWindow after its begin: a begin and end recorded together,
-// after the work, leave the harvester a zero-width window and the work's
-// cost unmeasured.
-var ErrInlineWindowTooShort = errors.New("store: inline dispatch window too short")
-
 // ErrDispatchEndsBeforeStart is returned by EndDispatch when the end
 // precedes the row's start by more than the start's own second -- a
 // same-second end is stored as the start instead.
 var ErrDispatchEndsBeforeStart = errors.New("store: dispatch ends before its start")
-
-// ErrDispatchWindowTooShort is returned by EndDispatch when a subagent row
-// (any agent id but "inline") with no token report, begun on a session whose
-// harness is harvested, would close completed under minInlineWindow after
-// its begin: a begin and end recorded together after the Agent call returned
-// (kan-1013's explore-1 and explore-2) leave the harvester no window to
-// credit the subagent's transcript to.
-var ErrDispatchWindowTooShort = errors.New("store: subagent dispatch window too short")
-
-// ErrTokensOnHarvestedSession is returned by EndDispatch when an end carries
-// a caller token report (-tokens) for a session token begun on a harness
-// whose transcript the harvester reads (harvestedHarnesses): the harvester
-// credits that row, and the report would replace what it measured.
-// Refused on the store's own record, never the caller's environment --
-// kan-1026's full-suite-fix-1 row went through with CLAUDE_CODE_SESSION_ID
-// unset for one call.
-var ErrTokensOnHarvestedSession = errors.New("store: token report refused on a harvested session")
-
-// harvestedHarnesses are the stage-run harnesses whose transcripts the
-// daemon's watcher reads (cmd/flowd: the Claude transcript source).
-var harvestedHarnesses = []string{"claude-code"}
-
-// ErrInlineCommitMissing is returned by EndDispatch when an inline row on a
-// task's implementer key (`task-<ids>-implementer…`) closes completed with no
-// commit sha: kan-1003's tasks 10–22 recorded none, so no row could be tied
-// to the work it measured.
-var ErrInlineCommitMissing = errors.New("store: inline task dispatch closed with no commit")
-
-// ErrInlineBegunAfterCommit is returned by EndDispatch when a row's end
-// carries a commit time before the row's begin: the begin was recorded after
-// the work it opens (kan-1003: rows opened after their commits read 3–53 s),
-// so the harvester's window misses the work entirely. It covers every row,
-// inline or not (kan-1083 self-review, F13: row 9825 was not inline at its
-// end), and keeps its name for its HTTP mapping; its message's
-// remedy is to record the begin when the work starts.
-var ErrInlineBegunAfterCommit = errors.New("store: inline dispatch begun after its commit")
-
-// minInlineWindow is the shortest window an inline row may close with.
-// One Bash call lands its begin and end milliseconds apart, and that is
-// the case the floor exists to refuse; real inline work takes seconds at
-// the least -- a cached docs-only verify closed in 7.6 s and was refused
-// under the old ten-second floor (kan-960).
-const minInlineWindow = 3 * time.Second
 
 // agentIDPlaceholders is the closed set of stand-in words a dispatcher
 // types when it does not hold the harness's identifier yet. Every word
@@ -152,13 +104,12 @@ var agentIDPlaceholders = []string{
 }
 
 // validateAgentID applies the one shape rule the dispatcher-typed paths
-// enforce: an absent agent id is ordinary (a harness may expose none,
-// and `inline` names a same-session dispatch), but a present one is
-// either a placeholder word or a plausible harness identifier, never
+// enforce: an absent agent id is ordinary (a harness may expose none), but
+// a present one is either a placeholder word or a plausible harness identifier, never
 // anything else. The plausible-id test is a charset, not a pattern: every
 // identifier this pipeline has observed -- `agent_<uuid>`, Claude Code's
-// bare launch hex, the pipeline's own `inline` -- is ASCII
-// letters, digits and the `-` `_` `.` separators, and the harvester
+// bare launch hex -- is ASCII letters,
+// digits and the `-` `_` `.` separators, and the harvester
 // matches the column by exact equality, so whitespace, punctuation or
 // non-ASCII could never match a window and can only be a typo or a
 // stand-in.
@@ -188,79 +139,6 @@ func validateAgentID(agentID string) error {
 	return nil
 }
 
-// ErrPlannerKeyOutOfSequence is a /flow planner begin whose plan-<n> key is
-// not the next number of its run (session token): a mis-keyed row the
-// harvester then credits with another dispatch's tokens (kan-1075
-// self-review, F2). A replayed begin of a recorded key is never refused.
-var ErrPlannerKeyOutOfSequence = errors.New("store: planner key out of sequence")
-
-// plannerKey matches /flow's planner dispatch keys, plan-<n>.
-var plannerKey = regexp.MustCompile(`^plan-([0-9]+)$`)
-
-// checkPlannerKey refuses a planner begin whose plan-<n> key skips the next
-// number of its session token's plan-<n> rows; a key already recorded under
-// the token passes, so a re-begin stays a no-op.
-func checkPlannerKey(ctx context.Context, tx pgx.Tx, projectKey, change string, in records.Dispatch) error {
-	m := plannerKey.FindStringSubmatch(in.Key)
-	if records.Class(in.Role) != "planner" || m == nil {
-		return nil
-	}
-	var next int
-	if err := tx.QueryRow(ctx, `
-		SELECT CASE WHEN bool_or(d.dispatch_key = $4) THEN 0 ELSE count(*) + 1 END
-		FROM dispatches d JOIN changes c ON c.id = d.change_id
-		WHERE c.project_key = $1 AND c.name = $2 AND d.session_token = $3
-		  AND d.dispatch_key ~ '^plan-[0-9]+$'`,
-		projectKey, change, in.SessionToken, in.Key).Scan(&next); err != nil {
-		return err
-	}
-	if next == 0 || m[1] == strconv.Itoa(next) {
-		return nil
-	}
-	return fmt.Errorf("%w: %s/%s key %q under session token %q -- this run's next planner key is plan-%d", ErrPlannerKeyOutOfSequence, projectKey, change, in.Key, in.SessionToken, next)
-}
-
-// ErrOperatorKeyReused is an operator-asked begin of an operator-<k> key the
-// change already holds under another session token (a restarted session
-// reusing a key); ErrOperatorAskedNoRequest is a first operator-asked begin
-// naming no /flow-interactive request, so its cost and commits tie to none.
-var (
-	ErrOperatorKeyReused      = errors.New("store: operator key already held by another session")
-	ErrOperatorAskedNoRequest = errors.New("store: operator-asked begin without -request")
-)
-
-var operatorKey = regexp.MustCompile(`^operator-([0-9]+)$`)
-
-// checkOperatorAsked refuses an operator-asked begin whose key the change
-// holds under another session token, naming the next free operator-<k>, and
-// a first begin of a key with no request. A replay or re-begin under the same
-// token passes.
-func checkOperatorAsked(ctx context.Context, tx pgx.Tx, projectKey, change string, in records.Dispatch) error {
-	if in.Role != "operator-asked" {
-		return nil
-	}
-	var same, other bool
-	var maxK int
-	if err := tx.QueryRow(ctx, `
-		SELECT COALESCE(bool_or(d.dispatch_key = $4 AND d.session_token = $3), false),
-		       COALESCE(bool_or(d.dispatch_key = $4 AND d.session_token IS DISTINCT FROM $3), false),
-		       COALESCE(max(substring(d.dispatch_key from '^operator-([0-9]+)$')::int), 0)
-		FROM dispatches d JOIN changes c ON c.id = d.change_id
-		WHERE c.project_key = $1 AND c.name = $2`,
-		projectKey, change, in.SessionToken, in.Key).Scan(&same, &other, &maxK); err != nil {
-		return err
-	}
-	switch {
-	case same:
-		return nil
-	case other:
-		return fmt.Errorf("%w: %s/%s key %q -- the next free operator key is operator-%d", ErrOperatorKeyReused, projectKey, change, in.Key, maxK+1)
-	case in.Request == nil:
-		return fmt.Errorf("%w: %s/%s key %q -- pass -request <n>, the /flow-interactive request it runs for", ErrOperatorAskedNoRequest, projectKey, change, in.Key)
-	}
-	return nil
-}
-
 // ErrTooManyDispatchSeqCollisions is returned by RecordDispatch when it
 // could not allocate a seq after retrying past every concurrent collision
 // it was willing to absorb -- contention so extreme that the caller, not
@@ -280,12 +158,10 @@ var ErrTooManyDispatchSeqCollisions = errors.New("store: too many concurrent col
 // stageRunsAttemptConstraint carries.
 const dispatchesSeqConstraint = "dispatches_seq_key"
 
-// dispatchesKeyConstraint is the name given, explicitly, to the
-// UNIQUE NULLS NOT DISTINCT (change_id, session_token, dispatch_key, request)
-// constraint in 0001_schema.sql. RecordDispatch names it in its ON CONFLICT clause
-// so that recording a dispatch is idempotent under replay -- see that
-// method's own doc comment. Naming the constraint rather than listing the
-// columns is the same call findingsRefConstraint records.
+// dispatchesKeyConstraint is the name of the UNIQUE NULLS NOT DISTINCT
+// (change_id, session_token, dispatch_key, request, attempt) constraint
+// (0008_dispatch_kind.sql). RecordDispatch retries on it: of two begins
+// racing for one attempt, the loser replays the winner's row.
 const dispatchesKeyConstraint = "dispatches_key_key"
 
 // findingsRefConstraint is the name given, explicitly, to the
@@ -326,7 +202,7 @@ const decisionsSessionConstraint = "decisions_session_key"
 var ErrInvalidDecision = errors.New("store: invalid decision")
 
 // maxDispatchSeqRetries bounds how many times RecordDispatch retries after
-// losing a seq race before giving up with ErrTooManyDispatchSeqCollisions.
+// losing a seq or attempt race before giving up with ErrTooManyDispatchSeqCollisions.
 // It is set well above any concurrency the pipeline actually produces (a
 // review panel dispatches three slots at once; the store's own concurrency
 // test fires sixteen), on the same reasoning maxAttemptRetries records: N
@@ -358,29 +234,13 @@ const maxDispatchSeqRetries = 100
 // detect the race and report it as a typed, retryable condition, instead of
 // a client-side check-then-act.
 //
-// THE WRITE IS IDEMPOTENT under in.Key. A *lost response* is
-// indistinguishable to the caller from a store that was never reached, so
-// the caller re-runs the write while the row may already exist. Without a
-// key to collide on, the re-run would
-// allocate a fresh seq and insert a second row for one logical dispatch,
-// and the harvester would then attribute that dispatch's tokens across two
-// rows -- one logical dispatch counted twice in every cost figure derived
-// from this table. UpsertFinding and SetFindingStatus are both idempotent
-// already; this is the third write, and it is the one whose duplicate costs
-// money rather than merely tidiness.
-//
-// The key is (change, session token, key), and the reason that is the right
-// key is that a re-run reproduces it EXACTLY. The literal the caller wrote
-// for -key and the literal it wrote for -session-token both come back byte
-// for byte; nothing in the key is derived from the clock, from the store's
-// own allocation, or from anything else the second attempt would compute
-// afresh. A `begin` sent twice therefore reaches ON CONFLICT and returns
-// the row already there, with its original seq.
-//
-// A dispatch recorded with an empty Key is inserted and never deduplicated:
-// the constraint spans nullable columns, and SQL treats two NULLs as
-// distinct. `flow record dispatch begin` requires the flag, so that path
-// is not reachable from this repository's own callers.
+// THE WRITE IS IDEMPOTENT under (change, session token, key, request). A
+// lost response is indistinguishable to the caller from a store that was
+// never reached, so the caller re-runs the write; a second row would split
+// one dispatch's cost in two. A begin while its key's latest attempt is open,
+// or from before that attempt's end, is such a replay: it returns the row and
+// changes nothing. A begin at or after that end is a restart and gets a row of
+// its own, attempt + 1; the earlier attempt keeps its agent, end and cost.
 func (s *Store) RecordDispatch(ctx context.Context, projectKey, change string, in records.Dispatch) (records.Dispatch, error) {
 	if err := validateAgentID(in.AgentID); err != nil {
 		return records.Dispatch{}, fmt.Errorf("store: record dispatch for %s/%s: %w", projectKey, change, err)
@@ -393,7 +253,7 @@ func (s *Store) RecordDispatch(ctx context.Context, projectKey, change string, i
 		if errors.Is(err, pgx.ErrNoRows) {
 			return records.Dispatch{}, fmt.Errorf("%w: %s/%s", ErrChangeNotFound, projectKey, change)
 		}
-		if isUniqueViolation(err, dispatchesSeqConstraint) || isUniqueViolation(err, stageRunsAttemptConstraint) {
+		if isUniqueViolation(err, dispatchesSeqConstraint) || isUniqueViolation(err, dispatchesKeyConstraint) {
 			continue
 		}
 		return records.Dispatch{}, fmt.Errorf("store: record dispatch for %s/%s: %w", projectKey, change, err)
@@ -409,7 +269,7 @@ func (s *Store) RecordDispatch(ctx context.Context, projectKey, change string, i
 // the wrong column into the wrong field.
 const dispatchColumns = `id, seq, stage_run_id, task_id, role, slot, model, commit_sha, outcome,
 	          cause, session_token, started_at, ended_at, metrics, agent_id, dispatch_key,
-	          effort, request, retimed, time_split`
+	          effort, request, retimed, kind, round, part, attempt`
 
 // qualifiedDispatchColumns is dispatchColumns with every name qualified by
 // alias, for the one statement that needs it -- an UPDATE ... FROM, where
@@ -457,12 +317,12 @@ func scanDispatchRow(row pgx.Row) (records.Dispatch, error) {
 		dispatchKey  *string
 		bag          []byte
 		retimed      []byte
-		timeSplit    []byte
+		part         *string
 	)
 	if err := row.Scan(
 		&d.ID, &d.Seq, &d.StageRunID, &taskID, &d.Role, &slot, &d.Model, &commitSHA, &outcome,
 		&cause, &sessionToken, &d.StartedAt, &d.EndedAt, &bag, &agentID, &dispatchKey,
-		&d.Effort, &d.Request, &retimed, &timeSplit,
+		&d.Effort, &d.Request, &retimed, &d.Kind, &d.Round, &part, &d.Attempt,
 	); err != nil {
 		return records.Dispatch{}, err
 	}
@@ -475,77 +335,25 @@ func scanDispatchRow(row pgx.Row) (records.Dispatch, error) {
 	d.AgentID = derefOrEmpty(agentID)
 	d.TaskID = derefOrEmpty(taskID)
 	d.Slot = derefOrEmpty(slot)
+	d.Part = derefOrEmpty(part)
 	d.CommitSHA = derefOrEmpty(commitSHA)
 	d.Outcome = derefOrEmpty(outcome)
 	d.Cause = derefOrEmpty(cause)
 	d.SessionToken = derefOrEmpty(sessionToken)
 	d.Key = derefOrEmpty(dispatchKey)
 	d.Metrics = bag
-	d.TimeSplit = storedSplit(timeSplit)
 	return d, nil
 }
 
-// insertDispatch is one attempt at RecordDispatch's insert, separated so
-// the retry loop above reads as the policy it is. A lost race for a seq
-// surfaces here as a unique violation on dispatches_seq_key, which the loop
-// keys on.
-//
-// A collision on dispatches_key_key is a different thing entirely and is
-// NOT a race: it means this exact dispatch has already been recorded, so
-// the statement resolves it here rather than returning it to the loop. The
-// DO UPDATE writes the conflict key back onto itself -- a genuine no-op --
-// purely so that RETURNING yields the existing row; DO NOTHING would return
-// no row at all and leave the caller unable to tell a replayed write from a
-// change that does not exist.
-// reBegin is a begin (no ended_at) onto a row that ended aborted, or that
-// ended before this begin started: the re-dispatch of an aborted loop key, or
-// of the same key after its row closed, reopens that row with the new
-// begin's diff base, so the OPEN check and its attribution window see the
-// re-run rather than the earlier attempt. A re-sent original begin started
-// before the row ended and reopens nothing. An open
-// row takes an earlier re-begin's instant, which repairs a row begun after
-// its commit.
-//
-// A repeated begin takes the new begin's slot, model and effort, last begin
-// wins -- a re-sent begin carries the same values, so it stays a no-op -- so
-// a re-dispatch on a new pair never keeps the stale one.
-const reBegin = `(EXCLUDED.ended_at IS NULL AND (dispatches.outcome = 'aborted' OR EXCLUDED.started_at > dispatches.ended_at))`
-
-// autoStageLockNamespace serialises openAutoStageRun per change, so two
-// dispatches begun together with no stage open share one auto run.
-const autoStageLockNamespace = 185_005
-
-// recordDispatchTx inserts the dispatch in one transaction, linked to the
-// stage run holding its begin instant (dispatch_stage_run) or, when none
-// resolves, to the auto stage run openAutoStageRun opens for it, if any.
+// recordDispatchTx returns the row in replays, or inserts in as its key's next
+// attempt, linked to an open stage run (dispatchLink); with none open it
+// refuses with ErrNoOpenStage.
 func (s *Store) recordDispatchTx(ctx context.Context, projectKey, change string, in records.Dispatch) (records.Dispatch, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return records.Dispatch{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if err := checkPlannerKey(ctx, tx, projectKey, change, in); err != nil {
-		return records.Dispatch{}, err
-	}
-	if err := checkOperatorAsked(ctx, tx, projectKey, change, in); err != nil {
-		return records.Dispatch{}, err
-	}
-	// A restart after a stopped agent: its aborted row, still holding the key,
-	// moves to <key>-stopped-<seq> and keeps its own model, effort, agent id and
-	// cost, so the restart inserts as a row of its own rather than reopening it.
-	// Matched by the stopped agent's id, so a retried restart begin -- the key
-	// now on the restart's open row -- moves nothing and stays a no-op.
-	if in.Supersedes != "" && in.Key != "" {
-		if _, err := tx.Exec(ctx, `
-			UPDATE dispatches d SET dispatch_key = d.dispatch_key || '-stopped-' || d.seq
-			FROM changes c
-			WHERE c.id = d.change_id AND c.project_key = $1 AND c.name = $2
-			  AND d.session_token = $3 AND d.dispatch_key = $4
-			  AND d.outcome = 'aborted' AND d.agent_id = $5`,
-			projectKey, change, nullIfEmpty(in.SessionToken), in.Key, in.Supersedes); err != nil {
-			return records.Dispatch{}, err
-		}
-	}
 	// A begin naming no request replays the key's latest row while it is
 	// open, carries no request, or the begin would leave it closed (a
 	// replay), rather than opening a request-less one beside it; a closed
@@ -554,8 +362,7 @@ func (s *Store) recordDispatchTx(ctx context.Context, projectKey, change string,
 		if err := tx.QueryRow(ctx, `
 			SELECT d.request FROM dispatches d JOIN changes c ON c.id = d.change_id
 			WHERE c.project_key = $1 AND c.name = $2 AND d.session_token = $3 AND d.dispatch_key = $4
-			  AND (d.ended_at IS NULL OR d.request IS NULL
-			       OR (d.outcome IS DISTINCT FROM 'aborted' AND $5 <= d.ended_at))
+			  AND (d.ended_at IS NULL OR d.request IS NULL OR $5 < d.ended_at)
 			  AND d.started_at = (SELECT max(l.started_at) FROM dispatches l
 			    WHERE l.change_id = d.change_id AND l.session_token = d.session_token AND l.dispatch_key = d.dispatch_key)
 			ORDER BY d.id DESC LIMIT 1`,
@@ -563,26 +370,24 @@ func (s *Store) recordDispatchTx(ctx context.Context, projectKey, change string,
 			return records.Dispatch{}, err
 		}
 	}
-	if in.StageRunID == nil {
-		// The stage run holding the begin instant, by the rule
-		// 0001_schema.sql states -- among the runs of the
-		// dispatch's own request when it carries one, so executors in flight
-		// together never link into each other's runs; NULL (or an unknown
-		// change, which insertDispatch reports) falls through to the auto run.
-		q := `SELECT dispatch_stage_run(c.id, $3, $4) FROM changes c WHERE c.project_key = $1 AND c.name = $2`
-		args := []any{projectKey, change, nullIfEmpty(in.SessionToken), in.StartedAt}
-		if in.Request != nil {
-			q, args = requestStageRun, append(args, *in.Request)
-		}
-		err := tx.QueryRow(ctx, q, args...).Scan(&in.StageRunID)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return records.Dispatch{}, err
-		}
+	latest, err := scanDispatchRow(tx.QueryRow(ctx, `
+		SELECT `+qualifiedDispatchColumns("d")+` FROM dispatches d JOIN changes c ON c.id = d.change_id
+		WHERE c.project_key = $1 AND c.name = $2 AND d.session_token IS NOT DISTINCT FROM $3
+		  AND d.dispatch_key IS NOT DISTINCT FROM $4 AND d.request IS NOT DISTINCT FROM $5
+		ORDER BY d.attempt DESC LIMIT 1`,
+		projectKey, change, nullIfEmpty(in.SessionToken), nullIfEmpty(in.Key), in.Request))
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return records.Dispatch{}, err
+	}
+	if err == nil && (latest.EndedAt == nil || in.StartedAt.Before(*latest.EndedAt)) {
+		return latest, nil
+	}
+	in.Attempt = latest.Attempt + 1
+	if err := tx.QueryRow(ctx, dispatchLink, projectKey, change, nullIfEmpty(in.SessionToken), in.Request).Scan(&in.StageRunID); err != nil {
+		return records.Dispatch{}, err
 	}
 	if in.StageRunID == nil {
-		if in.StageRunID, err = openAutoStageRun(ctx, tx, projectKey, change, in); err != nil {
-			return records.Dispatch{}, err
-		}
+		return records.Dispatch{}, noOpenStage(change, in)
 	}
 	out, err := insertDispatch(ctx, tx, projectKey, change, in)
 	if err != nil {
@@ -591,115 +396,33 @@ func (s *Store) recordDispatchTx(ctx context.Context, projectKey, change string,
 	return out, tx.Commit(ctx)
 }
 
-// requestStageRun is dispatch_stage_run's rule (0001_schema.sql)
-// over the change's runs of request $5, or over its request-less runs when
-// none of request $5 holds the instant -- never another request's.
-const requestStageRun = `
-	WITH covering AS (
-		SELECT sr.id, sr.session_token, sr.request_n FROM stage_runs sr JOIN changes c ON c.id = sr.change_id
-		WHERE c.project_key = $1 AND c.name = $2 AND (sr.request_n = $5 OR sr.request_n IS NULL)
-		  AND sr.started_at <= $4 AND (sr.ended_at IS NULL OR $4 < sr.ended_at)
-	), candidates AS (
-		SELECT id, session_token FROM covering
-		WHERE request_n IS NOT DISTINCT FROM
-			(CASE WHEN EXISTS (SELECT 1 FROM covering WHERE request_n = $5) THEN $5::int END)
-	), same_token AS (
-		SELECT id FROM candidates WHERE session_token = $3
+// dispatchLink reads the open stage run a begin links to, NULL when none. A
+// begin of request $4 takes one of that request's runs, else a request-less
+// one, never another request's; a begin of no request takes any. Among those
+// the same session token wins, then the latest start.
+const dispatchLink = `
+	SELECT (
+		SELECT sr.id FROM stage_runs sr
+		WHERE sr.change_id = c.id AND sr.ended_at IS NULL
+		  AND ($4::int IS NULL OR sr.request_n IS NULL OR sr.request_n = $4)
+		ORDER BY (sr.request_n = $4) IS TRUE DESC, (sr.session_token = $3) IS TRUE DESC, sr.started_at DESC, sr.id DESC
+		LIMIT 1
 	)
-	SELECT CASE
-		WHEN (SELECT COUNT(*) FROM same_token) = 1 THEN (SELECT id FROM same_token)
-		WHEN (SELECT COUNT(*) FROM candidates) = 1 THEN (SELECT id FROM candidates)
-	END`
+	FROM changes c WHERE c.project_key = $1 AND c.name = $2`
 
-// autoStageFor derives the stage an auto-opened run carries from the
-// dispatch key's shape.
-func autoStageFor(key string) string {
-	switch {
-	case strings.HasPrefix(key, "self-review-"):
-		return "flow.self-review"
-	case strings.HasPrefix(key, "panel-"), strings.HasPrefix(key, "full-suite-fix-"),
-		strings.HasPrefix(key, "fix-") && strings.HasSuffix(key, "-review"):
-		return "flow.review"
-	case strings.HasPrefix(key, "plan-"): // /flow's planner
-		return "flow.plan"
-	case strings.HasPrefix(key, "visual-verify"), strings.HasPrefix(key, "verify"):
-		return "flow.verify"
-	default: // task-* and anything unrecognised
-		return "flow.implement"
+// noOpenStage is ErrNoOpenStage with the command that opens the stage a
+// dispatch of in's key usually runs in.
+func noOpenStage(change string, in records.Dispatch) error {
+	stage := "<stage>"
+	if key, err := records.ParseKey(in.Role, in.Key); err == nil {
+		stage = key.Stage
 	}
-}
-
-// openAutoStageRun opens a stage run marked auto_opened when the begin links
-// to no recorded run (dispatch_stage_run) and the change has no open stage
-// run -- of the dispatch's own request or none, when it carries one -- so every dispatch begin lands inside one: work a run
-// marked no stage for is otherwise invisible to every stage-run view. It
-// returns the new run's id, or nil when a run is open, the change is
-// unknown (insertDispatch reports that), or the begin replays a row already
-// recorded. The run takes the command, harness and repo root of the
-// change's latest run (/flow when there is none), and the dispatch's own
-// session token and id so harvesting attributes it as a marked stage. A
-// /flow-interactive run carries the dispatch's own request, else the
-// change's request when exactly one is open, and none otherwise (kan-1070
-// self-review, F3): a run opened for one executor in flight is never
-// request-less, so no other request's begin supersedes it.
-// EndDispatch closes it once its last open dispatch ends; an explicit stage
-// begin on the change supersedes it (insertStageRunAndSupersede). A
-// dispatch begun at an instant some recorded stage run already covers to its
-// end opens nothing: the watcher has committed past that time and would never
-// fill the run.
-func openAutoStageRun(ctx context.Context, tx pgx.Tx, projectKey, change string, in records.Dispatch) (*int64, error) {
-	var changeID int64
-	err := tx.QueryRow(ctx, `SELECT id FROM changes WHERE project_key = $1 AND name = $2`, projectKey, change).Scan(&changeID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
+	command, request := "/flow", ""
+	if in.Request != nil {
+		command, request = "/flow-interactive", fmt.Sprintf(" -request %d", *in.Request)
 	}
-	if err != nil {
-		return nil, err
-	}
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1, $2)`, int32(autoStageLockNamespace), int32(changeID)); err != nil {
-		return nil, err
-	}
-	var skip bool
-	if err := tx.QueryRow(ctx, `
-		SELECT EXISTS (SELECT 1 FROM stage_runs WHERE change_id = $1 AND ended_at IS NULL
-		               AND ($5::int IS NULL OR request_n IS NULL OR request_n = $5))
-		    OR EXISTS (SELECT 1 FROM dispatches WHERE change_id = $1 AND session_token = $2 AND dispatch_key = $3 AND request IS NOT DISTINCT FROM $5)
-		    OR EXISTS (SELECT 1 FROM stage_runs WHERE change_id = $1 AND ended_at > $4)`,
-		changeID, nullIfEmpty(in.SessionToken), nullIfEmpty(in.Key), in.StartedAt, in.Request).Scan(&skip); err != nil {
-		return nil, err
-	}
-	if skip {
-		return nil, nil
-	}
-	var id int64
-	err = tx.QueryRow(ctx, `
-		WITH latest AS (
-			SELECT command, harness, repo_root FROM stage_runs
-			WHERE change_id = $1 ORDER BY started_at DESC, id DESC LIMIT 1
-		), cmd AS (
-			SELECT COALESCE((SELECT command FROM latest), '/flow') AS command
-		)
-		INSERT INTO stage_runs (
-			change_id, repo_root, harness, session_id, session_token, command, stage, attempt, started_at, metrics, auto_opened, request_n
-		)
-		SELECT $1, (SELECT repo_root FROM latest),
-			COALESCE(
-				(SELECT harness FROM stage_runs WHERE session_token = $3 ORDER BY id DESC LIMIT 1),
-				(SELECT harness FROM latest), 'claude-code'),
-			COALESCE($2, (SELECT session_id FROM stage_runs WHERE session_token = $3 AND session_id IS NOT NULL LIMIT 1)),
-			$3, cmd.command, $4::text,
-			COALESCE((SELECT MAX(attempt) FROM stage_runs WHERE change_id = $1 AND command = cmd.command AND stage = $4::text), 0) + 1,
-			$5, '{}'::jsonb, true,
-			CASE WHEN cmd.command = '/flow-interactive' THEN COALESCE($6::int,
-				(SELECT MIN(n) FROM requests WHERE change_id = $1 AND outcome IS NULL HAVING COUNT(*) = 1))
-			END
-		FROM cmd
-		RETURNING id`,
-		changeID, nullIfEmpty(in.SessionID), nullIfEmpty(in.SessionToken), autoStageFor(in.Key), in.StartedAt, in.Request).Scan(&id)
-	if err != nil {
-		return nil, err
-	}
-	return &id, nil
+	return fmt.Errorf("%w for dispatch %q: run `flow stage begin -command '%s' -stage %s%s %s` first, naming another stage if the dispatch belongs to one",
+		ErrNoOpenStage, in.Key, command, stage, request, change)
 }
 
 func insertDispatch(ctx context.Context, q interface {
@@ -724,32 +447,21 @@ func insertDispatch(ctx context.Context, q interface {
 		INSERT INTO dispatches (
 			change_id, stage_run_id, seq, task_id, role, slot, model, commit_sha, outcome,
 			session_token, started_at, ended_at, metrics, agent_id, dispatch_key,
-			effort, session_id, request
+			effort, session_id, request, kind, round, part, attempt
 		)
 		SELECT
 			c.id, $3,
 			COALESCE((SELECT MAX(d.seq) FROM dispatches d WHERE d.change_id = c.id), 0) + 1,
-			$4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb, $14, $15, $16, $17, $18
+			$4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb, $14, $15, $16, $17, $18, $19, $20, $21, $22
 		FROM changes c
 		WHERE c.project_key = $1 AND c.name = $2
-		ON CONFLICT ON CONSTRAINT `+dispatchesKeyConstraint+` DO UPDATE SET
-			dispatch_key = EXCLUDED.dispatch_key,
-			-- a moved begin re-links to the run holding the new instant (EXCLUDED's link is that derivation)
-			stage_run_id = CASE WHEN `+reBegin+` OR (dispatches.ended_at IS NULL AND dispatches.outcome IS NULL AND EXCLUDED.started_at < dispatches.started_at) THEN EXCLUDED.stage_run_id ELSE dispatches.stage_run_id END,
-			started_at = CASE WHEN `+reBegin+` THEN EXCLUDED.started_at WHEN dispatches.ended_at IS NULL AND dispatches.outcome IS NULL AND EXCLUDED.started_at < dispatches.started_at THEN EXCLUDED.started_at ELSE dispatches.started_at END,
-			ended_at = CASE WHEN `+reBegin+` THEN NULL ELSE dispatches.ended_at END,
-			cause = CASE WHEN `+reBegin+` THEN NULL ELSE dispatches.cause END,
-			outcome = CASE WHEN `+reBegin+` THEN NULL ELSE dispatches.outcome END,
-			agent_id = CASE WHEN `+reBegin+` THEN EXCLUDED.agent_id ELSE dispatches.agent_id END,
-			slot = EXCLUDED.slot,
-			model = EXCLUDED.model,
-			effort = EXCLUDED.effort
 		RETURNING `+dispatchColumns+`
 	`,
 		projectKey, change, in.StageRunID, nullIfEmpty(in.TaskID), in.Role, nullIfEmpty(records.CanonicalSlot(in.Slot)),
 		in.Model, nullIfEmpty(in.CommitSHA), nullIfEmpty(in.Outcome), nullIfEmpty(in.SessionToken),
 		in.StartedAt, in.EndedAt, metrics, nullIfEmpty(in.AgentID),
 		nullIfEmpty(in.Key), effort, nullIfEmpty(in.SessionID), in.Request,
+		nullIfEmpty(in.Kind), in.Round, nullIfEmpty(in.Part), in.Attempt,
 	))
 }
 
@@ -757,14 +469,7 @@ func insertDispatch(ctx context.Context, q interface {
 // writing the three facts that are knowable only at its close: the commit
 // it produced, how it ended, and when.
 //
-// IT IS THE HALF THAT CLOSES THE ATTRIBUTION WINDOW, and that is why it
-// exists as a call of its own rather than as columns on the insert. A
-// dispatch row whose ended_at is NULL is an OPEN window
-// (harvest.DispatchWindow.contains), and an open window goes on containing
-// every later timestamp forever: a dispatch that is never closed keeps
-// claiming usage that belongs to the dispatches that followed it. Before
-// this call existed no production path set ended_at at all, so every window
-// this table produced was open.
+// A row whose ended_at is NULL reads as a dispatch still running.
 //
 // It is idempotent by construction: re-sending it writes the same three
 // values onto the same row. A key naming no row is ErrDispatchNotFound
@@ -790,46 +495,10 @@ func insertDispatch(ctx context.Context, q interface {
 // records a non-blocked outcome with no cause clears a stale cause, and a
 // row never goes on claiming a block its outcome no longer reports.
 //
-// A caller-reported token report is written into the bag in the
-// same statement, when in.Tokens is non-nil: "tokens.main" is set to the
-// marshalled report and the top-level "reported" stamp to true, and where
-// there is no report the parameter is a real NULL so the whole expression
-// resolves to d.metrics unchanged. REPLACE, never jsonb_deep_add: an end
-// whose response was lost is re-run carrying the identical report, and an
-// add would sum it onto itself -- doubling the one figure this write exists
-// to record -- where a replace is idempotent under the re-run the key
-// system already promises. The report lands
-// through a top-level || merge rather than a jsonb_set('{tokens,main}')
-// path deliberately: jsonb_set creates only a path's last element, so on
-// the empty bag an inline dispatch starts from it would silently write
-// nothing -- while || over COALESCE(metrics->'tokens', '{}') both creates
-// the tokens object and preserves a sidechain bucket the harvester may
-// already have written, which the caller's report must never be a
-// casualty of.
-//
-// An inline row with no token report closing under minInlineWindow after
-// its begin with outcome completed is refused with ErrInlineWindowTooShort
-// (a blocked or aborted row legitimately ends early): begin and end recorded
-// together after the work leave the harvester a zero-width window to credit.
-//
 // A closed row keeps its end: a second end -- the run's re-point after an
 // autosquash -- updates its commit and outcome only, and a closed row's end
 // moves only through a second end (kan-1046 self-review, 1a).
 func (s *Store) EndDispatch(ctx context.Context, projectKey, change string, in records.DispatchEnd) (records.Dispatch, error) {
-	// Held as a string, never a []byte: pgx binds a []byte as bytea, and a
-	// bytea reaching the statement's tokens cast reads as NULL -- the
-	// report would silently vanish and only the "reported" stamp would
-	// land. A string binds as text, which the cast reads. Where there is
-	// no report the parameter is a real NULL, never an empty string, since
-	// ''::jsonb is invalid input rather than absence.
-	var reportParam any
-	if in.Tokens != nil {
-		b, err := json.Marshal(in.Tokens)
-		if err != nil {
-			return records.Dispatch{}, fmt.Errorf("store: end dispatch %q for %s/%s: marshal token report: %w", in.Key, projectKey, change, err)
-		}
-		reportParam = string(b)
-	}
 	// Judged before the statement, not beside ErrDispatchNotFound below:
 	// a placeholder id is the caller's mistake however the lookup lands,
 	// and refusing here leaves the row begin wrote untouched -- the
@@ -838,43 +507,27 @@ func (s *Store) EndDispatch(ctx context.Context, projectKey, change string, in r
 	if err := validateAgentID(in.AgentID); err != nil {
 		return records.Dispatch{}, fmt.Errorf("store: end dispatch %q for %s/%s: %w", in.Key, projectKey, change, err)
 	}
-	if in.Tokens != nil {
-		var harvested bool
-		if err := s.pool.QueryRow(ctx, `
-			SELECT EXISTS (SELECT 1 FROM stage_runs WHERE session_token = $1 AND harness = ANY($2))`,
-			in.SessionToken, harvestedHarnesses).Scan(&harvested); err != nil {
-			return records.Dispatch{}, fmt.Errorf("store: end dispatch %q for %s/%s: read session harness: %w", in.Key, projectKey, change, err)
-		}
-		if harvested {
-			return records.Dispatch{}, fmt.Errorf("%w: %s/%s key %q -- session token %q runs on a harness whose transcript the harvester reads; drop -tokens, and end an inline row with -agent-id inline -commit <sha>", ErrTokensOnHarvestedSession, projectKey, change, in.Key, in.SessionToken)
-		}
-	}
-	// The row this end closes: the key holds one row per request, so
-	// the named request's, else one whose agent this end names or that
-	// carries no request, else the open one, else the latest.
+	// The row this end closes: the named request's, else one carrying no
+	// request, and among its attempts the one whose agent this end names, else
+	// the latest. With no request named: the agent's row, else the open one,
+	// else the latest.
 	var rowID int64
-	var agentID *string
 	var startedAt time.Time
 	readErr := s.pool.QueryRow(ctx, `
-		SELECT d.id, d.agent_id, d.started_at
+		SELECT d.id, d.started_at
 		FROM dispatches d JOIN changes c ON c.id = d.change_id
 		WHERE c.project_key = $1 AND c.name = $2
 		  AND d.session_token = $3 AND d.dispatch_key = $4
 		  AND ($5::int IS NULL OR d.request = $5 OR d.request IS NULL OR d.agent_id = $6::text)
+		  AND (d.agent_id = $6::text OR NOT EXISTS (
+		    SELECT 1 FROM dispatches l
+		    WHERE l.change_id = d.change_id AND l.session_token = d.session_token AND l.dispatch_key = d.dispatch_key
+		      AND l.request IS NOT DISTINCT FROM d.request AND l.attempt > d.attempt))
 		ORDER BY COALESCE(d.request = $5, false) DESC, COALESCE(d.agent_id = $6::text, false) DESC, d.ended_at IS NULL DESC, d.started_at DESC, d.id DESC
 		LIMIT 1`,
-		projectKey, change, in.SessionToken, in.Key, in.Request, nullIfEmpty(in.AgentID)).Scan(&rowID, &agentID, &startedAt)
+		projectKey, change, in.SessionToken, in.Key, in.Request, nullIfEmpty(in.AgentID)).Scan(&rowID, &startedAt)
 	if readErr != nil && !errors.Is(readErr, pgx.ErrNoRows) {
 		return records.Dispatch{}, fmt.Errorf("store: end dispatch %q: find row: %w", in.Key, readErr)
-	}
-	// An inline end carrying a derived start moves an inline row begun
-	// late back to it, before any window check reads the start (kan-1044
-	// self-review, F1-b).
-	inline := in.AgentID == "inline" || (in.AgentID == "" && agentID != nil && *agentID == "inline")
-	var movedStart *time.Time
-	if readErr == nil && inline && in.StartedAt != nil && in.StartedAt.Before(startedAt) {
-		startedAt = *in.StartedAt
-		movedStart = &startedAt
 	}
 	// An end before the start: within the start's own second it is the
 	// CLI's whole-second -ended-at truncating a fast end, stored as the
@@ -886,74 +539,27 @@ func (s *Store) EndDispatch(ctx context.Context, projectKey, change string, in r
 		}
 		in.EndedAt = startedAt
 	}
-	// A commit older than the begin, on any row, inline or not: the begin was
-	// recorded after the work it opens (kan-1083 self-review, F13: row 9825
-	// was not inline at its end, and nothing refused it).
-	if readErr == nil && in.CommitAt != nil && in.CommitAt.Before(startedAt.Truncate(time.Second)) {
-		return records.Dispatch{}, fmt.Errorf("%w: %s/%s key %q begun %s, its commit made %s -- record begin when the work starts", ErrInlineBegunAfterCommit, projectKey, change, in.Key, startedAt.UTC().Format(time.RFC3339), in.CommitAt.UTC().Format(time.RFC3339))
-	}
-	if in.Outcome == "completed" {
-		err := readErr
-		if err == nil && !inline && in.Tokens == nil && in.EndedAt.Sub(startedAt) < minInlineWindow {
-			var harvested bool
-			if err := s.pool.QueryRow(ctx, `
-				SELECT EXISTS (SELECT 1 FROM stage_runs WHERE session_token = $1 AND harness = ANY($2))`,
-				in.SessionToken, harvestedHarnesses).Scan(&harvested); err != nil {
-				return records.Dispatch{}, fmt.Errorf("store: end dispatch %q for %s/%s: read session harness: %w", in.Key, projectKey, change, err)
-			}
-			if harvested {
-				return records.Dispatch{}, fmt.Errorf("%w: %s/%s key %q closed %s after its begin -- begin the row before the Agent call and end it once it returns, or pass the real instants as -started-at and -ended-at", ErrDispatchWindowTooShort, projectKey, change, in.Key, in.EndedAt.Sub(startedAt))
-			}
-		}
-		if err == nil && inline {
-			if in.Tokens == nil && in.EndedAt.Sub(startedAt) < minInlineWindow {
-				return records.Dispatch{}, fmt.Errorf("%w: %s/%s key %q closed %s after its begin -- record begin when the work starts and end once its commit lands, or pass -tokens where no transcript is harvested", ErrInlineWindowTooShort, projectKey, change, in.Key, in.EndedAt.Sub(startedAt))
-			}
-			if strings.HasPrefix(in.Key, "task-") && strings.Contains(in.Key, "-implementer") && in.CommitSHA == "" {
-				return records.Dispatch{}, fmt.Errorf("%w: %s/%s key %q -- pass -commit <the task's commit>", ErrInlineCommitMissing, projectKey, change, in.Key)
-			}
-		}
-	}
 	// An end naming the row's own agent extends it too: a resumed agent stops
 	// again after its first end, which would otherwise keep that stop's instant.
 	// GREATEST skips a NULL.
 	out, err := scanDispatchRow(s.pool.QueryRow(ctx, `
 		UPDATE dispatches d
-		SET commit_sha = $5, outcome = $6, ended_at = CASE WHEN $11 THEN $7 WHEN d.agent_id = $8 AND d.agent_id <> 'inline' THEN GREATEST(d.ended_at, $7) ELSE COALESCE(d.ended_at, $7) END, started_at = COALESCE($12, d.started_at), agent_id = COALESCE($8, d.agent_id),
-		    cause = $9,
-		    metrics = CASE WHEN $10::text IS NULL THEN d.metrics
-		               ELSE jsonb_set(
-		                     d.metrics || jsonb_build_object(
-		                       'tokens',
-		                       COALESCE(d.metrics->'tokens', '{}'::jsonb)
-		                         || jsonb_build_object('main', $10::text::jsonb)
-		                     ),
-		                     '{reported}', 'true'::jsonb)
-		       END
+		SET commit_sha = $5, outcome = $6, ended_at = CASE WHEN $10 THEN $7 WHEN d.agent_id = $8 THEN GREATEST(d.ended_at, $7) ELSE COALESCE(d.ended_at, $7) END, agent_id = COALESCE($8, d.agent_id),
+		    cause = $9
 		FROM changes c
 		WHERE c.id = d.change_id AND c.project_key = $1 AND c.name = $2
-		  AND d.session_token = $3 AND d.dispatch_key = $4 AND d.id = $13
+		  AND d.session_token = $3 AND d.dispatch_key = $4 AND d.id = $11
 		RETURNING `+qualifiedDispatchColumns("d"),
 		projectKey, change, in.SessionToken, in.Key,
 		nullIfEmpty(in.CommitSHA), nullIfEmpty(in.Outcome), in.EndedAt, nullIfEmpty(in.AgentID),
 		nullIfEmpty(in.Cause),
-		reportParam, in.ReEnd, movedStart, rowID,
+		in.ReEnd, rowID,
 	))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return records.Dispatch{}, fmt.Errorf("%w: %s/%s key %q", ErrDispatchNotFound, projectKey, change, in.Key)
 		}
 		return records.Dispatch{}, fmt.Errorf("store: end dispatch %q for %s/%s: %w", in.Key, projectKey, change, err)
-	}
-	// An auto-opened run (openAutoStageRun) ends with its last open dispatch.
-	if out.StageRunID != nil && out.EndedAt != nil {
-		if _, err := s.pool.Exec(ctx, `
-			UPDATE stage_runs sr SET ended_at = GREATEST($2, sr.started_at), outcome = 'completed'
-			WHERE sr.id = $1 AND sr.auto_opened AND sr.ended_at IS NULL
-			  AND NOT EXISTS (SELECT 1 FROM dispatches d WHERE d.stage_run_id = sr.id AND d.ended_at IS NULL)`,
-			*out.StageRunID, *out.EndedAt); err != nil {
-			return records.Dispatch{}, fmt.Errorf("store: end dispatch %q for %s/%s: close auto stage run: %w", in.Key, projectKey, change, err)
-		}
 	}
 	return out, nil
 }
@@ -1006,10 +612,10 @@ func severityIsMinor(severity string) bool {
 // and internal/api never sees one -- so the translation belongs here
 // rather than in a caller that would have to query for it first. A nil
 // DispatchSeq, or a seq the change holds no dispatch under, falls back to
-// finding_dispatch (0001_schema.sql): the one panel dispatch of
-// the change whose key names the finding's round and whose slots include
-// its slot, since the coordinator recording a panel's findings never sees
-// the hook-recorded dispatch's seq. No such single dispatch leaves the
+// finding_dispatch (0008_dispatch_kind.sql): the latest panel dispatch
+// of the change in the finding's round whose slots include its slot, since
+// the coordinator recording a panel's findings never sees the
+// hook-recorded dispatch's seq. No such dispatch leaves the
 // column NULL: a finding no single dispatch raised is a legitimate case,
 // and this column records the raising slot where it is known rather than
 // refusing the finding where it is not. A restatement that resolves no
@@ -1268,8 +874,8 @@ func (s *Store) ListDecisions(ctx context.Context, projectKey, change string) ([
 // added case that two numbers at the same key sum instead of the second
 // replacing the first. That case is the whole difference between a
 // dispatch's figures being right and being the last batch's only. This
-// column has exactly one writer -- the harvester's second attribution pass
-// (internal/harvest, DispatchAttributor) -- and it sends a *batch delta*,
+// column has exactly one writer -- the harvester's agent-file pass
+// (internal/harvest, attributeAgentFile) -- and it sends a *batch delta*,
 // never a cumulative total, for the same reason CommitHarvestBatch does:
 // the harvester reads a transcript incrementally and holds no running
 // total anywhere, Postgres being the only place one exists. A dispatch
@@ -1307,51 +913,6 @@ func (s *Store) MergeDispatchMetrics(ctx context.Context, dispatchID int64, patc
 	return nil
 }
 
-// InlineDispatchID returns the latest inline row recorded under
-// (sessionToken, key) -- an inline row, `-agent-id inline`. No such row is (0, false, nil).
-func (s *Store) InlineDispatchID(ctx context.Context, sessionToken, key string) (int64, bool, error) {
-	var id int64
-	err := s.pool.QueryRow(ctx, `
-		SELECT id FROM dispatches
-		WHERE session_token = $1 AND dispatch_key = $2 AND agent_id = 'inline'
-		ORDER BY started_at DESC, id DESC
-		LIMIT 1
-	`, sessionToken, key).Scan(&id)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, false, nil
-	}
-	if err != nil {
-		return 0, false, fmt.Errorf("store: inline dispatch for key %q: %w", key, err)
-	}
-	return id, true, nil
-}
-
-// RestampInlineDispatch replaces an inline row's harvested "tokens" and
-// "signals" with patch, keeping every other key but the write-once
-// attributor's stale "apportioned" (kan-1099 self-review, F11); the row's
-// agent_id is never changed. A row that is not inline is ErrDispatchNotFound and is
-// left untouched.
-func (s *Store) RestampInlineDispatch(ctx context.Context, dispatchID int64, patch json.RawMessage) error {
-	if patch == nil {
-		return ErrNilMetricsPatch
-	}
-	tag, err := s.pool.Exec(ctx, `
-		UPDATE dispatches
-		SET metrics = (metrics - 'tokens' - 'signals' - 'apportioned') || $2::jsonb
-		WHERE id = $1 AND agent_id = 'inline'
-	`, dispatchID, string(patch))
-	if err != nil {
-		return fmt.Errorf("store: restamp inline dispatch %d: %w", dispatchID, err)
-	}
-	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("%w: %d", ErrDispatchNotFound, dispatchID)
-	}
-	if err := s.PriceDispatch(ctx, dispatchID); err != nil {
-		return fmt.Errorf("store: restamp inline dispatch %d: price: %w", dispatchID, err)
-	}
-	return nil
-}
-
 // MarkDispatchUnattributed stamps dispatch id with reason, merged by the
 // jsonb "||" operator so every sibling key survives, for a harvest give-up.
 // A row already carrying tokens is left alone -- its measurement is the
@@ -1370,161 +931,20 @@ func (s *Store) MarkDispatchUnattributed(ctx context.Context, id int64, reason s
 	return nil
 }
 
-// ClosedUnmeasuredInlineRows returns sessionID's closed inline rows ended at
-// or before before whose metrics carry neither tokens nor an unattributed
-// stamp, ordered by (started_at, id): the settle pass's candidates read from
-// the store, so a row settles whatever form its begin command took and after
-// a restart (rows begun through a shell function). The
-// session binds as DispatchWindowsForSession binds it.
-func (s *Store) ClosedUnmeasuredInlineRows(ctx context.Context, sessionID string, before time.Time) ([]harvest.InlineRow, error) {
-	rows, err := s.pool.Query(ctx, `
-		SELECT d.id, COALESCE(d.session_token, ''), COALESCE(d.dispatch_key, ''), d.started_at, d.ended_at
-		FROM dispatches d
-		WHERE (d.session_id = $1 OR d.session_token IN (
-			SELECT sr.session_token FROM stage_runs sr
-			WHERE sr.session_id = $1 AND sr.session_token IS NOT NULL
-		))
-		  AND d.agent_id = 'inline'
-		  AND d.ended_at IS NOT NULL AND d.ended_at <= $2
-		  AND NOT (d.metrics ? 'tokens') AND NOT (d.metrics ? 'unattributed')
-		ORDER BY d.started_at, d.id
-	`, sessionID, before)
-	if err != nil {
-		return nil, fmt.Errorf("store: closed unmeasured inline rows for session %s: %w", sessionID, err)
-	}
-	defer rows.Close()
-	var out []harvest.InlineRow
-	for rows.Next() {
-		var r harvest.InlineRow
-		if err := rows.Scan(&r.ID, &r.SessionToken, &r.Key, &r.StartedAt, &r.EndedAt); err != nil {
-			return nil, fmt.Errorf("store: closed unmeasured inline rows for session %s: scan: %w", sessionID, err)
-		}
-		out = append(out, r)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("store: closed unmeasured inline rows for session %s: %w", sessionID, err)
-	}
-	return out, nil
-}
-
-// DispatchWindowsForSession returns every dispatch attributable to
-// sessionID, as the harvest.DispatchWindow shape attribution needs and
-// nothing more -- the dispatch-grain counterpart of the stage windows
-// storeWindowSource resolves through QueryStageRuns (cmd/flowd/main.go).
-//
-// A dispatch names its session the same way a stage run does: by the
-// literal session_token its dispatcher was running under, which is the
-// dispatching session's token and not a token of the subagent's own -- a
-// subagent's usage is written into its dispatcher's transcript, so that is
-// the session whose records can ever fall inside this window. The token is
-// bound to a session id on stage_runs alone (0001_schema.sql),
-// by the harvester itself, so this reads the binding back from there
-// rather than duplicating it onto dispatches: one fact, one place, and a
-// dispatch recorded before its token bound becomes attributable the moment
-// it does, with nothing to backfill.
-//
-// agent_id comes back on the window because attribution matches on it
-// before it reaches the interval rule: two dispatches running concurrently
-// against one session have overlapping intervals, and the identifier is
-// the only thing that separates them. A NULL is read back as "", which
-// means "the harness reported none" and never matches another absent id --
-// bestDispatchWindow (internal/harvest/attribute.go) holds that rule, and
-// this query's job is only to stop the column from being silently
-// unavailable to it.
-//
-// The rows are ordered by (started_at, id), not by started_at alone.
-// Several dispatches sharing one started_at is ordinary here -- a review
-// panel dispatches its slots at once -- and with no secondary key which of
-// the tied rows came back first was left to the plan, so a harvest cycle
-// could resolve a tie one way and the next cycle the other. The id is the
-// tie-break bestDispatchWindow states for itself, so the two agree rather
-// than one of them depending on the other.
-//
-// A dispatch carrying no session token is not returned at all. There is no
-// window to build for it -- nothing states which transcript its records
-// would be in -- and inventing one would be exactly the guess this
-// requirement exists to remove.
-//
-// A dispatch never closed is capped at its own stage run's end, where it
-// carries one. Nothing sweeps a dispatch row, and the query crosses every
-// stage run bound to the session, so an open window -- a begin whose end
-// never came -- would otherwise contain every later record of the session,
-// and an open inline window would take all of the parent's main-thread
-// spend from then on. A dispatch cannot outlive the stage run it ran under.
-//
-// A row whose stage run is still open, or that has none -- one matched by
-// its own session_id, a loop row, the inline row of a run that marks no
-// stage, or one linked at its begin (dispatch_stage_run) to a run still
-// open -- is capped instead at the next inline begin in the same session:
-// a later run taking the main thread is the point the never-ended one
-// stopped holding it. A begin under
-// minInlineWindow after the row's own is no such successor but a sibling
-// begun beside it -- per-worktree inline rows one Bash call begins
-// together --
-// so it caps nothing; capping there left the earlier row a 30 ms window
-// and gave the sibling every record of the run. With no such begin the
-// window stays open.
-//
-// Returning harvest.DispatchWindow directly, rather than a store-local
-// type an adapter converts, is what lets *store.Store satisfy
-// harvest.DispatchWindowSource with no adapter at all (cmd/flowd asserts
-// it at compile time). The dependency runs store -> harvest, which is the
-// direction that keeps internal/harvest importing nothing from
-// internal/store -- the property TestHarvestNeedsNoDatabase rests on.
-func (s *Store) DispatchWindowsForSession(ctx context.Context, sessionID string) ([]harvest.DispatchWindow, error) {
-	rows, err := s.pool.Query(ctx, `
-		SELECT d.id, d.started_at, COALESCE(d.ended_at, sr.ended_at, (
-			SELECT MIN(n.started_at) FROM dispatches n
-			WHERE n.session_id = d.session_id
-			  AND n.agent_id = 'inline' AND n.id <> d.id
-			  AND n.started_at >= d.started_at + $2::float8 * interval '1 second'
-		)), d.agent_id, (d.metrics -> 'tokens') IS NOT NULL
-		FROM dispatches d
-		LEFT JOIN stage_runs sr ON sr.id = d.stage_run_id
-		WHERE d.session_id = $1 OR d.session_token IN (
-			SELECT sr.session_token FROM stage_runs sr
-			WHERE sr.session_id = $1 AND sr.session_token IS NOT NULL
-		)
-		ORDER BY d.started_at, d.id
-	`, sessionID, minInlineWindow.Seconds())
-	if err != nil {
-		return nil, fmt.Errorf("store: dispatch windows for session %s: %w", sessionID, err)
-	}
-	defer rows.Close()
-
-	var out []harvest.DispatchWindow
-	for rows.Next() {
-		var agentID *string
-		var w harvest.DispatchWindow
-		if err := rows.Scan(&w.DispatchID, &w.StartedAt, &w.EndedAt, &agentID, &w.Measured); err != nil {
-			return nil, fmt.Errorf("store: dispatch windows for session %s: scan: %w", sessionID, err)
-		}
-		w.AgentID = derefOrEmpty(agentID)
-		out = append(out, w)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("store: dispatch windows for session %s: %w", sessionID, err)
-	}
-	return out, nil
-}
-
 // DispatchWindowsForAgent returns every dispatch row recorded with agentID,
-// ordered by (started_at, id) -- the agent-keyed counterpart of
-// DispatchWindowsForSession above. One resumed agent shares its agentId
+// ordered by (started_at, id). One resumed agent shares its agentId
 // across several dispatch rows (the conductor and per-task fix rounds do
 // exactly that), and the agent-file attribution pass
 // (internal/harvest's attributeAgentFileRecords) splits that agent's
 // transcript usage among its own rows by this order.
 //
-// The ordering and the empty-agentId filter are the same rules the session
-// query carries: (started_at, id) because seconds-resolution hand-typed
+// The order is (started_at, id) because seconds-resolution hand-typed
 // starts make exact ties ordinary, and an empty agent_id means "not
 // reported" and never matches a lookup -- including an empty one, which
 // this query's caller can never make, the filter keeping the rule true at
 // the store regardless.
 //
-// The window shape and the direct harvest.DispatchWindow return follow the
-// session query's own reasoning: *store.Store satisfies
+// It returns harvest.DispatchWindow directly, so *store.Store satisfies
 // harvest.AgentWindowSource with no adapter (cmd/flowd asserts harvest.Deps
 // at compile time), and internal/harvest keeps importing nothing from
 // internal/store.
@@ -1569,54 +989,26 @@ const harvesterOwnsEnd = `COALESCE(d.outcome, 'completed') = 'completed'`
 // endedAt that is still open, and extends to endedAt every one the
 // harvester ended earlier -- an Antigravity subagent's rows, which no hook
 // ever ends (harvest.DispatchAgentStamper). It writes ended_at, and outcome
-// completed where none is set, by row id and nothing else: no minimum window
-// applies, as the instant is the transcript's own. An auto-opened stage run
-// ends with its last open row, as EndDispatch ends it. ended is false, with
-// a nil error, when no row qualifies.
+// completed where none is set, by row id and nothing else. ended is
+// false, with a nil error, when no row qualifies.
 func (s *Store) EndAgentDispatch(ctx context.Context, agentID string, endedAt time.Time) (bool, error) {
 	if agentID == "" || agentID == "inline" {
 		return false, nil
 	}
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return false, fmt.Errorf("store: end agent dispatch %s: %w", agentID, err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	rows, err := tx.Query(ctx, `
+	tag, err := s.pool.Exec(ctx, `
 		UPDATE dispatches d SET ended_at = $2, outcome = COALESCE(d.outcome, 'completed')
 		WHERE d.agent_id = $1 AND d.started_at <= $2
-		  AND (d.ended_at IS NULL OR (d.ended_at < $2 AND `+harvesterOwnsEnd+`))
-		RETURNING d.stage_run_id`, agentID, endedAt)
+		  AND (d.ended_at IS NULL OR (d.ended_at < $2 AND `+harvesterOwnsEnd+`))`, agentID, endedAt)
 	if err != nil {
 		return false, fmt.Errorf("store: end agent dispatch %s: %w", agentID, err)
 	}
-	runs, err := pgx.CollectRows(rows, pgx.RowTo[*int64])
-	if err != nil {
-		return false, fmt.Errorf("store: end agent dispatch %s: %w", agentID, err)
-	}
-	for _, run := range runs {
-		if run == nil {
-			continue
-		}
-		if _, err := tx.Exec(ctx, `
-			UPDATE stage_runs sr SET ended_at = GREATEST($2, sr.started_at), outcome = 'completed'
-			WHERE sr.id = $1 AND sr.auto_opened AND sr.ended_at IS NULL
-			  AND NOT EXISTS (SELECT 1 FROM dispatches d WHERE d.stage_run_id = sr.id AND d.ended_at IS NULL)`,
-			*run, endedAt); err != nil {
-			return false, fmt.Errorf("store: end agent dispatch %s: close auto stage run: %w", agentID, err)
-		}
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return false, fmt.Errorf("store: end agent dispatch %s: %w", agentID, err)
-	}
-	return len(runs) > 0, nil
+	return tag.RowsAffected() > 0, nil
 }
 
 // ReopenAgentDispatch clears ended_at and outcome on every row carrying
 // agentID that began by at and that the harvester ended before it: an
 // Antigravity agent that took another model step after its final response
-// is running again. A hand-set outcome stays. An auto-opened stage run its
-// end closed stays closed.
+// is running again. A hand-set outcome stays.
 func (s *Store) ReopenAgentDispatch(ctx context.Context, agentID string, at time.Time) (bool, error) {
 	if agentID == "" || agentID == "inline" {
 		return false, nil
@@ -1648,47 +1040,6 @@ func (s *Store) OpenAgentDispatchIDs(ctx context.Context, after string, limit in
 	return ids, nil
 }
 
-// DispatchEndedAt reads the id, ended_at and agent id of the latest row
-// recorded under (sessionToken, key) -- harvest.DispatchAgentStamper's
-// answer to the settle pass. endedAt is zero while the row is open, and
-// found is false, with a nil error, while no such row exists.
-func (s *Store) DispatchEndedAt(ctx context.Context, sessionToken, key string) (int64, time.Time, string, bool, error) {
-	var (
-		id      int64
-		endedAt *time.Time
-		agentID string
-	)
-	err := s.pool.QueryRow(ctx, `
-		SELECT id, ended_at, COALESCE(agent_id, '') FROM dispatches
-		WHERE session_token = $1 AND dispatch_key = $2
-		ORDER BY started_at DESC, id DESC
-		LIMIT 1
-	`, sessionToken, key).Scan(&id, &endedAt, &agentID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, time.Time{}, "", false, nil
-	}
-	if err != nil {
-		return 0, time.Time{}, "", false, fmt.Errorf("store: dispatch ended_at for key %q: %w", key, err)
-	}
-	if endedAt == nil {
-		return id, time.Time{}, agentID, true, nil
-	}
-	return id, *endedAt, agentID, true, nil
-}
-
-// MarkDispatchInline sets agent_id to inline on row id when it names no
-// agent, reporting whether it did -- the repair for
-// an inline row begun without -agent-id inline. A row naming an agent is
-// never touched.
-func (s *Store) MarkDispatchInline(ctx context.Context, id int64) (bool, error) {
-	tag, err := s.pool.Exec(ctx,
-		`UPDATE dispatches SET agent_id = 'inline' WHERE id = $1 AND COALESCE(agent_id, '') = ''`, id)
-	if err != nil {
-		return false, fmt.Errorf("store: mark dispatch %d inline: %w", id, err)
-	}
-	return tag.RowsAffected() > 0, nil
-}
-
 // StampLoopDispatchAgent is StampDispatchAgent for a fix-loop row, named
 // by its key alone (harvest.AgentLaunch.LoopKey): the loop's begin is
 // recorded by the PreToolUse hook, so the transcript carries no session
@@ -1717,7 +1068,8 @@ func (s *Store) StampLoopDispatchAgent(ctx context.Context, key, agentID string)
 // recorded under key in session sessionID, reporting whether it stamped.
 // It is the harvester's keyed stamp: a launch whose Agent-tool description
 // opens with its row's key names that row in the launching session, so no
-// time pairing is needed. A row already carrying an agent is never touched.
+// time pairing is needed. A row already carrying an agent is never touched, and
+// neither is an earlier attempt of a restarted key.
 //
 // A key ending in "-" is a prefix -- a task launch's "task-<ids>-"
 // (harvest.launchKey) -- and matches the newest open row whose key starts
@@ -1732,6 +1084,10 @@ func (s *Store) StampSessionDispatchAgent(ctx context.Context, sessionID, key, a
 			WHERE d.session_id = $1
 			  AND (d.dispatch_key = $2 OR (right($2, 1) = '-' AND starts_with(d.dispatch_key, $2) AND d.ended_at IS NULL))
 			  AND COALESCE(d.agent_id, '') = ''
+			  AND NOT EXISTS (
+			    SELECT 1 FROM dispatches l
+			    WHERE l.change_id = d.change_id AND l.session_token IS NOT DISTINCT FROM d.session_token
+			      AND l.dispatch_key = d.dispatch_key AND l.request IS NOT DISTINCT FROM d.request AND l.attempt > d.attempt)
 			ORDER BY d.started_at DESC, d.id DESC
 			LIMIT 1
 		)
@@ -1977,13 +1333,4 @@ func derefOrEmpty(p *string) string {
 		return ""
 	}
 	return *p
-}
-
-// storedSplit is a time_split column as read: nil for SQL NULL and for the
-// JSON null of a row whose transcript was never found.
-func storedSplit(b []byte) json.RawMessage {
-	if b == nil || string(b) == "null" {
-		return nil
-	}
-	return b
 }

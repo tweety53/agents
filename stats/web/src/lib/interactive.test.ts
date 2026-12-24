@@ -39,6 +39,7 @@ describe("requestSteps", () => {
       { stage: "flow.plan", state: "done" },
       { stage: "flow.implement", state: "current" },
       { stage: "flow.verify", state: "todo" },
+      { stage: "flow.review", state: "todo" },
       { stage: "flow.land", state: "todo" },
     ]);
   });

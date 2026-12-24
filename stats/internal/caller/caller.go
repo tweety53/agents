@@ -3,13 +3,11 @@
 //
 // Subagents run under their parent's CLAUDE_CODE_SESSION_ID, so the session id alone cannot
 // tell a coordinator from its executor; the store closes a token's still-open stage run as
-// `superseded` on its next begin, so two agents sharing a token close each other's runs. The
-// harness names the agent only in a hook payload (`agent_id`, absent on the main thread): the
-// block-unsafe-commands PreToolUse hook records it beside the call's command, and Token finds the
-// record through the shell this process runs under (record.go). A leading `-caller-agent <id>`
-// (`flow -caller-agent <id> …`, `flow-guard <name> -caller-agent <id> …`) names the agent
-// outright; each binary strips it (Strip) and exports it as AgentEnv, so every `flow` a guard runs
-// inherits it.
+// `superseded` on its next begin, so two agents sharing a token close each other's runs. A
+// subagent names itself with a leading `-caller-agent <id>` (`flow -caller-agent <id> …`,
+// `flow-guard <name> -caller-agent <id> …`); each binary strips it (Strip) and exports it as
+// AgentEnv, so every `flow` a guard runs inherits it. A call that names no agent is the main
+// thread's.
 //
 // The token is derived, never stored: cc-<session id>-<agent id, or main>. Every call of one
 // agent carries the same token, two agents of one session carry two, and an explicit
@@ -22,7 +20,7 @@ import (
 )
 
 const (
-	// Flag is the leading argument naming the agent outright.
+	// Flag is the leading argument naming the calling agent.
 	Flag = "-caller-agent"
 	// AgentEnv carries the agent id to the process and its children.
 	AgentEnv = "FLOW_CALLER_AGENT"
@@ -49,15 +47,9 @@ func For(session, agent string) string {
 	return "cc-" + session + "-" + agent
 }
 
-// Token is the calling agent's token: AgentEnv, else the agent the hook recorded for the shell
-// this process runs under (record.go), else the main thread.
+// Token is the calling agent's token: AgentEnv, else the main thread.
 func Token(getenv func(string) string) string {
-	session := SessionID(getenv)
-	agent := getenv(AgentEnv)
-	if agent == "" && session != "" {
-		agent = lookup(getenv)
-	}
-	return For(session, agent)
+	return For(SessionID(getenv), getenv(AgentEnv))
 }
 
 // Strip removes every leading `-caller-agent <id>` from args, returning the rest and the first

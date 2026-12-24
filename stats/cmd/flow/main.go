@@ -20,9 +20,8 @@ import (
 
 const usage = `usage: flow [-caller-agent <agent id>] <command> [arguments]
 
--caller-agent names the subagent making the call outright; without it, the
-agent the block-unsafe-commands hook recorded for the call. A -session-token
-left out is that agent's (flow stage -h).
+-caller-agent names the subagent making the call; without it, the call is the
+main thread's. A -session-token left out is that agent's (flow stage -h).
 
 commands:
   state get <name>    print the change's current state
@@ -43,7 +42,6 @@ commands:
   policy get  read role pairs (see: flow policy)
   quota snapshot  store the status line's weekly-quota %, at most hourly (see: flow quota)
   tasks tick <change> <task-id>  flip a task's checkbox and its steps' checkboxes
-  steps [<name>]      print a change's derived abstract step list
   change save <name>   keep a change's tasks.md, plan.md, self-review bundle and run reports in flowd (see: flow change)
   change file <name> <path>  print one saved file of a change
   self-review bundle   print a finished change's self-review context bundle (see: flow self-review)
@@ -102,8 +100,6 @@ func run(ctx context.Context, deps cmdDeps, args []string, getenv func(string) s
 		return runPolicy(ctx, deps, args[1:], getenv, stdout, stderr)
 	case "tasks":
 		return runTasks(ctx, deps, args[1:], getenv, stdout, stderr)
-	case "steps":
-		return runSteps(ctx, deps, args[1:], getenv, stdout, stderr)
 	case "change":
 		return runChange(ctx, deps, args[1:], getenv, stdout, stderr)
 	case "self-review":

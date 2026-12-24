@@ -8,7 +8,6 @@ import type { Decision } from "./components/DecisionsPanel";
 // that work, and doing it twice is exactly what would make a paginated list
 // wrong.
 
-
 /** One of the four surviving statistics views' URL slugs (design.md's
  * `stats-ui-cut`: `CostPerChange`, `ModelComparison`, `PanelEconomics` and
  * `ReworkRate` were cut). */
@@ -200,26 +199,6 @@ export class ApiError extends Error {
   }
 }
 
-export interface RepoDTO {
-  repoRoot: string;
-  mergeBase?: string;
-}
-
-/** Mirrors internal/api/changes.go's changeDTO -- the wire shape GET and PUT exchange. */
-export interface ChangeDTO {
-  projectKey: string;
-  name: string;
-  state: string;
-  branch?: string;
-  worktrees?: unknown;
-  jiraIssue?: string;
-  prUrl?: string;
-  repos?: RepoDTO[];
-  mainCheckoutPath?: string;
-  updatedAt: string;
-  updatedBy: string;
-}
-
 // --- statistics view row DTOs ---
 //
 // Every type below mirrors its Go counterpart in internal/api/stats.go
@@ -248,6 +227,12 @@ export interface ActiveSubagent {
   role: string;
   taskId?: string;
   key?: string;
+  /** The server's words for the work; `kind`, `round`, `part` and `slot` say what it is (records.Dispatch). */
+  label: string;
+  kind: string;
+  round?: number;
+  part?: string;
+  slot?: string;
   model: string;
   modelVersion?: string;
   effort?: string;
@@ -270,8 +255,6 @@ export interface StateBoardRow {
   cost24h: number;
   cost7d: number;
   cost30d: number;
-  wallClockMs: number;
-  errors: number;
   /** The open stage run and the done-task count; each absent when the store has none. */
   currentStage?: string;
   currentStageStartedAt?: string;
@@ -281,11 +264,7 @@ export interface StateBoardRow {
   doneTasks?: number;
   /** An unfinished change's plan tasks, and its running subagents; each absent when empty. */
   tasks?: PlanTask[];
-  /** The self-review's own plan (self-review-<name>), absent when it has none. */
-  selfReviewTasks?: PlanTask[];
   subagents?: ActiveSubagent[];
-  /** When the session last wrote to its transcript; absent for a finished change. */
-  sessionSeenAt?: string;
   /** Dispatches begun since the open stage started, ended or not. */
   openStageDispatches?: number;
   /** The command of the change's latest stage run; tasks are its requests when it is /flow-interactive. */
@@ -298,13 +277,10 @@ export interface StateBoardRow {
   /** Main's review-panel rounds, and those that ran every slot its widest round did. */
   panelRuns: number;
   fullPanelRuns: number;
-  /** Main's panel findings, then the self-review's graded findings, by severity. */
+  /** Main's panel findings by severity. */
   critical: number;
   important: number;
   minor: number;
-  selfReviewCritical: number;
-  selfReviewImportant: number;
-  selfReviewMinor: number;
 }
 
 /** Mirrors costPerChangeRowDTO. */
@@ -638,12 +614,9 @@ export interface StageRunDTO {
   endedAt?: string;
   outcome?: string;
   metrics?: unknown;
-  /** True when the store opened the run for a dispatch begun with no stage open. */
-  autoOpened?: boolean;
   /** The /flow-interactive request the run worked on (KAN-1061). */
   request?: number;
 }
-
 
 /**
  * One dispatch's contribution to a stage run, derived client-side
@@ -674,7 +647,6 @@ export interface DispatchRow {
   costUsd?: number;
 }
 
-
 /** The fields the run view reads of a records.Dispatch, the run record's dispatch row. */
 export interface RecordDispatch {
   id: number;
@@ -683,6 +655,11 @@ export interface RecordDispatch {
   key?: string;
   taskId?: string;
   role: string;
+  /** The server's words for the work; `kind`, `round`, `part` and `slot` say what it is (records.Dispatch). */
+  label: string;
+  kind: string;
+  round?: number;
+  part?: string;
   /** The review-panel slot, where the role is a panel slot. */
   slot?: string;
   model: string;
@@ -704,78 +681,6 @@ export interface HeadlessRow {
   costUSD: number | null;
   durationMS: number;
   recordedAt: string;
-}
-
-
-/** Mirrors api.metric: one figure with what it means and how it was obtained. */
-export interface RunMetric<T> {
-  value: T;
-  definition: string;
-  kind: "measured" | "derived" | "estimated";
-}
-
-/** Mirrors api.definition. */
-export interface RunDefinition {
-  name: string;
-  definition: string;
-  kind: RunMetric<unknown>["kind"];
-}
-
-// The breakdown rows that are not categories and carry no category cost:
-// runtimings.go's labelChecks, labelParent and labelIdle, the source of these labels.
-export const NOT_CATEGORIES = new Set(["lint & test", "parent commands", "idle / parent"]);
-
-/** Mirrors api.breakdownRow; cost is in dollars. */
-export interface RunBreakdownRow {
-  label: string;
-  rows: number;
-  shareMs: number;
-  busyMs: number;
-  cost: number;
-  noTokens: number;
-}
-
-/** Mirrors harvest.TimeSplit: transcript time by who held it. */
-export interface TimeSplit {
-  llmMs: number;
-  toolMs: number;
-  humanMs: number;
-  byTool?: Record<string, number>;
-}
-
-/** Mirrors api.RunTimings, the run payload's timings. */
-export interface RunTimings {
-  project: string;
-  change: string;
-  from: string;
-  to: string;
-  open: boolean;
-  totals: {
-    wallClockMs: RunMetric<number>;
-    agentTimeMs: RunMetric<number>;
-    parentCommandsMs: RunMetric<number>;
-    idleMs: RunMetric<number>;
-    cost: RunMetric<number>;
-    parentSessionCost: RunMetric<number>;
-    visualVerifyShare: RunMetric<number>;
-    dispatches: number;
-    noTokens: number;
-    parentCommandRuns: number;
-    agentTimeSplit?: TimeSplit;
-    idleSplit?: TimeSplit;
-  };
-  lanes: { label: string; kind: "stage" | "category" | "parent" | "idle"; intervals: { from: string; to: string; class: string }[] }[];
-  breakdowns: Record<"category" | "role" | "model" | "repo" | "round", { columns: RunDefinition[]; rows: RunBreakdownRow[]; total: RunBreakdownRow }>;
-  costPerTask: { task: string; rows: number; shareMs: number; cost: number; estimated: boolean; group?: string }[];
-  costPerVerifyRound: { round: string; rows: number; shareMs: number; cost: number }[];
-  counts: {
-    fixRounds: RunMetric<{ verify: number; panel: number }>;
-    departures: RunMetric<{ round: string; departures: number }[]>;
-    findings: RunMetric<{ critical: number; important: number; minor: number }>;
-    rows: RunMetric<{ open: number; aborted: number; blocked: number }>;
-  };
-  dataQuality: { id: string; label: string; count: number; unknown?: boolean; detail: string[] }[];
-  definitions: RunDefinition[];
 }
 
 /** The header totals over the change's cost-per-change rows: a metric no row carries is null, never 0. */
@@ -807,7 +712,8 @@ export interface PanelCost {
   cost: number | null;
   planner: { count: number; models: string; cost: number | null; running: boolean } | null;
   roles: RunRoleCost[];
-  unrecorded: { role: string; count: number; models: string; cost: number }[];
+  /** Agents with no dispatch row, in one line. */
+  unrecorded: { count: number; models: string; cost: number } | null;
   headless: { role: string; count: number; models: string; cost: number | null }[];
   unattributed: number | null;
   main: number | null;
@@ -815,12 +721,10 @@ export interface PanelCost {
 
 /**
  * A dispatch as a step of the phase whose stage run it ran under: the index of
- * its row in the payload's dispatches, or in selfReviewRun's when sub; effort
- * is the one it really ran on.
+ * its row in the payload's dispatches; effort is the one it really ran on.
  */
 export interface PhaseStep {
   dispatch: number;
-  sub?: boolean;
   stage: string;
   effort?: string;
 }
@@ -835,20 +739,14 @@ export interface RunDetailResponse {
   dispatches: RecordDispatch[];
   headless: HeadlessRow[];
   findings: SelfReviewFinding[];
-  /** The self-review-<change> sub-run; absent without one and on a self-review-* page. */
-  selfReviewRun?: { project: string; name: string; stageRuns: StageRunDTO[]; dispatches: RecordDispatch[]; findings: SelfReviewFinding[] };
   costs: {
     main: PanelCost;
-    /** Null on a self-review-* page, whose Main panel holds every phase. */
-    selfReview: PanelCost | null;
-    /** Panel reviewers rebuilt from priced buckets, for the Decisions panel only. */
-    panelDispatches: RecordDispatch[] | null;
-    /** The change's and its sub-run's dispatches in a phase, by start, as references to their rows, each with its stage run's stage and the effort it ran on. */
+    selfReview: PanelCost;
+    /** The change's dispatches in a phase, by start, as references to their rows, each with its stage run's stage and the effort it ran on. */
     steps: PhaseStep[];
     /** Each model alias the rows carry, named by its version (`opus` -> `opus 5.5`). */
     models: Record<string, string>;
   };
-  timings: RunTimings;
   /** Each secondary read that failed and left its section empty; polling goes on until none is. */
   degraded: string[];
 }
@@ -856,12 +754,6 @@ export interface RunDetailResponse {
 /** GET /api/v1/runs/{project}/{change} -- one change's run page in one read. */
 export function getRun(project: string, change: string, init?: RequestInit): Promise<RunDetailResponse> {
   return getJSON<RunDetailResponse>(`/api/v1/runs/${encodeURIComponent(project)}/${encodeURIComponent(change)}`, init);
-}
-
-
-/** GET /api/v1/changes/find?name= -- every project's record for one change name. */
-export function findChanges(name: string, init?: RequestInit): Promise<{ records: ChangeDTO[] }> {
-  return getJSON<{ records: ChangeDTO[] }>(`/api/v1/changes/find?name=${encodeURIComponent(name)}`, init);
 }
 
 /** Mirrors records.SelfReviewFinding. */
@@ -873,11 +765,6 @@ export interface SelfReviewFinding {
   disposition: SelfReviewRow["disposition"];
   ref?: string;
   recordedAt: string;
-}
-
-/** GET /api/v1/self-review/{project}/{change}/findings -- the change's findings in recorded order. */
-export function listSelfReviewFindings(project: string, change: string, init?: RequestInit): Promise<SelfReviewFinding[]> {
-  return getJSON<SelfReviewFinding[]>(`/api/v1/self-review/${encodeURIComponent(project)}/${encodeURIComponent(change)}/findings`, init);
 }
 
 /** GET /api/v1/stages?command= -- the command's stage keys in the order a run marks them. */
@@ -963,7 +850,6 @@ export function postRolesEdit(roles: Record<string, { base: string[]; optin: str
   return sendJSON("POST", "/api/v1/policy/roles", { roles });
 }
 
-
 /** The account's cumulative weekly-quota % at one instant, snapshotted hourly from the status line. */
 export interface QuotaSnapshot {
   /** RFC 3339 instant. */
@@ -981,7 +867,7 @@ export function getPolicy(): Promise<Record<string, { base: string[]; optin: str
   return getJSON("/api/v1/policy");
 }
 
-/** One item in GET /api/v1/changes/{project}/{name}/steps. */
+/** One item of a run's step list. */
 export interface ChangeStep {
   id: string;
   title: string;
@@ -989,5 +875,4 @@ export interface ChangeStep {
   detail?: string;
   dynamic?: boolean;
 }
-
 

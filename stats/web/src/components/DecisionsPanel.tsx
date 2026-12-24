@@ -1,9 +1,8 @@
 // The run's latest recorded decision, one compact line per role: the model and
 // effort the run gave it, the decision's reason (or a task's title) on hover. A plan-check
 // decision names no model: each line shows the pair the run's own dispatch for that point was given
-// (matched by its key), else the pair the decision names for it, else "not run yet".
+// (matched by its kind and slot), else the pair the decision names for it, else "not run yet".
 
-import { useState } from "react";
 import type { RecordDispatch } from "../api";
 
 // Older rows hold `pairs` as prose rather than a list; this panel ignores those.
@@ -46,9 +45,9 @@ function pairsOf(points: RecordDispatch[][]): string {
   return [...mains.map((m) => `${m} (main)`), ...reruns.map((r) => `${r} (rerun)`)].join(" / ");
 }
 
-/** The pairs of the dispatches whose key `want` accepts (one point): the earliest as main, the latest later one as rerun. */
-function decided(dispatches: RecordDispatch[], want: (key: string) => boolean): string {
-  return pairsOf([dispatches.filter((x) => x.key && want(x.key))]);
+/** The pairs of one point's dispatches, those `want` accepts: the earliest as main, the latest later one as rerun. */
+function decided(dispatches: RecordDispatch[], want: (d: RecordDispatch) => boolean): string {
+  return pairsOf([dispatches.filter(want)]);
 }
 
 /** The current reviewer that runs for a retired slot a decision still names. */
@@ -61,30 +60,30 @@ const REPLACED_BY: Record<string, string> = {
   security: "primary",
 };
 
-/** The pairs of the dispatches that covered any of a review's slots, one point per slot group the run dispatched (the run may regroup the slots the plan listed; a repo suffix keeps its own group). A group's `panel-<round>-<slots>` dispatch is its main; its `-rerun` keys and later-round panels of the same slots are the rerun. A retired slot with no dispatch of its own reads its replacement's. "not run yet" when none ran. */
+/** The pairs of the dispatches that covered any of a review's slots, one point per slot group the run dispatched (the run may regroup the slots the plan listed; a repo `part` keeps its own group). A group's earliest panel dispatch is its main; its `rerun` ones and later-round panels of the same slots are the rerun. A retired slot with no dispatch of its own reads its replacement's. "not run yet" when none ran. */
 function reviewed(dispatches: RecordDispatch[], slots: string[]): string {
-  const covering = (s: string) => new RegExp(`^panel-\\d+-(?:[^+]+\\+)*${escapeRe(s)}(?:\\+|-[a-z0-9-]+$|$)`);
-  const covers = slots.map((s) => {
-    const own = covering(s);
-    const ran = dispatches.some((d) => d.key && own.test(d.key));
-    return ran || !REPLACED_BY[s] ? own : covering(REPLACED_BY[s]);
-  });
+  const panels = dispatches.filter((d) => d.kind === "panel" && d.slot);
+  const covers = (d: RecordDispatch, slot: string) => d.slot!.split("+").includes(slot);
+  const wanted = slots.map((s) => (panels.some((d) => covers(d, s)) || !REPLACED_BY[s] ? s : REPLACED_BY[s]));
   const groups = new Map<string, RecordDispatch[]>();
-  for (const d of dispatches) {
-    if (!d.key || !covers.some((re) => re.test(d.key!))) continue;
-    const group = d.key.replace(/^panel-\d+-/, "").replace(/-rerun(?=-|$)/, "");
+  for (const d of panels) {
+    if (!wanted.some((s) => covers(d, s))) continue;
+    const repo = (d.part ?? "").split("-").filter((p) => p !== "rerun").join("-");
+    const group = `${d.slot} ${repo}`;
     groups.set(group, [...(groups.get(group) ?? []), d]);
   }
   return pairsOf([...groups.values()]);
 }
 
-/** One line per planned task -- the decision's own, plus any task the run dispatched an implementer for that it does not list -- in task order: the task's first implementer dispatch's pair (key `task-<id>-implementer`, or a bare `task-<id>` under the implementer role) as main, a later one as rerun, else "not run yet", with the task's title beneath. */
+/** One line per planned task -- the decision's own, plus any task the run dispatched an implementer for that it does not list -- in task order: the task's first implementer dispatch's pair as main, a later one as rerun, else "not run yet", with the task's title beneath. */
 function implemented(dispatches: RecordDispatch[], planned: { id: string }[], titles: Map<string, string>): Line[] {
   const all = new Map<number, RecordDispatch[]>();
   for (const d of dispatches) {
-    const m = d.key ? (/^task-(\d+)-implementer$/.exec(d.key) ?? (d.role === "implementer" ? /^task-(\d+)$/.exec(d.key) : null)) : null;
-    if (!m) continue;
-    all.set(Number(m[1]), [...(all.get(Number(m[1])) ?? []), d]);
+    // A round marks a review fix; an old row without a taskId carries its id in `part`.
+    if (d.kind !== "task" || d.role !== "implementer" || d.round !== undefined) continue;
+    const id = Number(d.taskId ?? d.part);
+    if (!Number.isInteger(id)) continue;
+    all.set(id, [...(all.get(id) ?? []), d]);
   }
   const ids = [...new Set([...planned.map((t) => Number(t.id)).filter(Number.isFinite), ...all.keys()])].sort((a, b) => a - b);
   return ids.map((id) => {
@@ -107,11 +106,9 @@ const pick = (role: string, p: Pick | undefined, run?: string): Line[] =>
       ? [{ role, model: p.pair && run === "not run yet" ? named(p.pair) : (run ?? ""), reason: p.reason }]
       : [];
 
-const escapeRe = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
 function lines(d: Decision, dispatches: RecordDispatch[], titles: Map<string, string>): Line[] {
   const review = (p: Pick | undefined): Line[] => {
-    // A multi-repository change dispatches each slot per repo: `panel-<round>-<slots>-<repo>`.
+    // A multi-repository change dispatches each slot per repo.
     return pick(`Review: ${p?.slots?.join(", ") ?? ""}`, p, reviewed(dispatches, p?.slots ?? []));
   };
   // An override names its pair as "<model>/<agent definition>", the definition ending in its effort.
@@ -128,7 +125,7 @@ function lines(d: Decision, dispatches: RecordDispatch[], titles: Map<string, st
     ...pick("Review re-run", Array.isArray(d.panel) ? undefined : d.panel?.rerun_dispatch),
     ...review(d.extra_dispatch),
     ...review(d.extra_dispatch_mutation),
-    ...(d.visual?.verify ? pick(`Visual check: ${d.visual.verify}`, { reason: d.visual.reason ?? "" }, decided(dispatches, (k) => /^visual-verify(?:-|$)/.test(k))) : []),
+    ...(d.visual?.verify ? pick(`Visual check: ${d.visual.verify}`, { reason: d.visual.reason ?? "" }, decided(dispatches, (x) => x.kind === "visual-verify")) : []),
   ];
 }
 
@@ -136,27 +133,21 @@ function lines(d: Decision, dispatches: RecordDispatch[], titles: Map<string, st
 const versioned = (pairs: string, versionOf: (model: string) => string) => pairs.replace(/(^| \/ )(\S+)(?= · | \/ | \(|$)/g, (_, sep, model) => sep + versionOf(model));
 
 export function DecisionsPanel({ decision, dispatches = [], versionOf = (m) => m, titles = new Map() }: { decision: Decision; dispatches?: RecordDispatch[]; versionOf?: (model: string) => string; titles?: Map<string, string> }) {
-  const [open, setOpen] = useState(false);
   const rows = lines(decision, dispatches, titles);
   return (
     <section className="lb-panel" aria-label="Decisions">
       <div className="lb-panel-h">
         <span>Decisions</span>
         {decision.class && <span className="lb-panel-note">{[decision.class, decision.execution].filter(Boolean).join(" · ")}</span>}
-        <button type="button" className="lb-plan-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
-          {open ? "Hide" : `Show ${rows.length}`}
-        </button>
       </div>
-      {open && (
-        <div className="lb-panel-b lb-decisions">
-          {rows.map((l, i) => (
-            <div key={i} className="lb-decision" data-testid="decision-row" title={l.reason}>
-              <span className="lb-n">{l.role}</span>
-              <span className={l.model === "not run yet" ? "lb-muted r" : "r"}>{versioned(l.model, versionOf)}</span>
-            </div>
-          ))}
-        </div>
-      )}
+      <div className="lb-panel-b lb-decisions">
+        {rows.map((l, i) => (
+          <div key={i} className="lb-decision" data-testid="decision-row" title={l.reason}>
+            <span className="lb-n">{l.role}</span>
+            <span className={l.model === "not run yet" ? "lb-muted r" : "r"}>{versioned(l.model, versionOf)}</span>
+          </div>
+        ))}
+      </div>
     </section>
   );
 }

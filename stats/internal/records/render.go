@@ -218,37 +218,13 @@ func passLogRounds(r Run) []int {
 	return nums
 }
 
-// PanelDispatchRound reads the round out of a panel bundle's dispatch key,
-// panel-<round>-<slot|slot+slot>; any other row -- a panel-fix-<round> fixer included -- is not one.
+// PanelDispatchRound is the round a panel reviewer's dispatch ran in; any
+// other row -- a panel-fix fixer included -- has none.
 func PanelDispatchRound(d Dispatch) (int, bool) {
-	if Class(d.Role) != "reviewer" {
+	if d.Kind != "panel" || d.Round == nil {
 		return 0, false
 	}
-	rest, ok := strings.CutPrefix(d.Key, "panel-")
-	if !ok {
-		return 0, false
-	}
-	digits, _, ok := strings.Cut(rest, "-")
-	if !ok {
-		return 0, false
-	}
-	n, err := strconv.Atoi(digits)
-	if err != nil || n < 0 || strconv.Itoa(n) != digits {
-		return 0, false
-	}
-	return n, true
-}
-
-// PanelKeyNamesSlot reports whether a panel key's remainder after
-// "panel-<r>-" is slot itself, or slot followed by a "-" suffix (a worktree
-// or attempt suffix such as -retry, -cite, -<repo>). A key that is not a
-// panel key reports false.
-func PanelKeyNamesSlot(key, slot string) bool {
-	if _, ok := PanelDispatchRound(Dispatch{Key: key, Role: "reviewer"}); !ok || slot == "" {
-		return false
-	}
-	_, rest, _ := strings.Cut(strings.TrimPrefix(key, "panel-"), "-")
-	return rest == slot || strings.HasPrefix(rest, slot+"-")
+	return *d.Round, true
 }
 
 // dispatchMetrics is the part of a dispatch's metrics bag the ledger
@@ -277,17 +253,10 @@ type dispatchMetrics struct {
 	Tokens       *tokenTotals      `json:"tokens"`
 	Unattributed *unattributed     `json:"unattributed"`
 	Apportioned  *apportionedDelta `json:"apportioned"`
-	// Reported is the KAN-525 provenance stamp the store writes beside a
-	// caller-reported token figure (`flow record dispatch end -tokens`):
-	// the harvester never sets it, so it is the one fact that tells a
-	// self-reported inline dispatch's line from a transcript-harvested
-	// one. A pointer so a bag no producer stamped carries no key at all,
-	// the same shape the other three fields take.
-	Reported *bool `json:"reported"`
 }
 
 // apportionedDelta is the bag's "apportioned" object: the
-// concurrency-attribution record internal/harvest's apportionRecord writes
+// concurrency-attribution record old rows carry
 // for a dispatch whose figures include shares split across concurrent
 // candidates (KAN-414), where the discard-and-stamp path it replaced used
 // to write an "unattributed" object. Records is additive -- a count of
@@ -413,9 +382,6 @@ func tokenLine(raw json.RawMessage) string {
 		if m.Apportioned != nil && m.Apportioned.Records > 0 {
 			line += fmt.Sprintf(" — %d records apportioned across concurrent dispatches", m.Apportioned.Records)
 		}
-		if m.Reported != nil && *m.Reported {
-			line += " — caller-reported"
-		}
 		return line
 	}
 	switch reason := CostReason(Dispatch{Metrics: raw}); reason {
@@ -441,21 +407,14 @@ func orElse(s, fallback string) string {
 	return flattenLines(s)
 }
 
-// keyTask is the task-id prefix of the dispatch key shapes
-// `task-<id>-implementer`; `+`-joined ids and `task-<n+n+n>-reviewer` are stored rows'
-// (historical task groups and per-task reviews; new runs key one task).
-var keyTask = regexp.MustCompile(`^task-([0-9]+(?:\+[0-9]+)*)-`)
-
-// taskOf is the task a dispatch ran against: its recorded -task, else the
-// ids its key names. A grouped bundle records no -task by contract and a
-// parent can forget it on a single task, so the recorded field alone left
-// sibling rows of one change reading `Task: 10` and `Task: no task`.
+// taskOf is the task a dispatch ran against: its TaskID, else the task ids an
+// old task or recommit row holds in Part, else its request.
 func taskOf(d Dispatch) string {
 	if strings.TrimSpace(d.TaskID) != "" {
 		return d.TaskID
 	}
-	if m := keyTask.FindStringSubmatch(d.Key); m != nil {
-		return m[1]
+	if (d.Kind == "task" || d.Kind == "recommit") && d.Part != "" {
+		return d.Part
 	}
 	if d.Request != nil {
 		return fmt.Sprintf("request %d", *d.Request)
@@ -503,7 +462,7 @@ func RenderLedger(r Run) string {
 		// readers-prefer-served-metrics). An inline row's work is the parent's
 		// own transcript, so its served model is the true one and its label a
 		// hand-typed guess: it prints the served model alone (kan-1087
-		// self-review, F16). "inline" is internal/harvest's InlineAgentID.
+		// self-review, F16). Only old rows carry "inline".
 		var served struct {
 			ModelVersion, Effort string
 			CostUSD              *float64 `json:"cost_usd"`

@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 )
 
 func strPtr(s string) *string { return &s }
+func intPtr(n int) *int       { return &n }
 
 func TestDeriveSteps_PlanningAndImplementing(t *testing.T) {
 	t.Parallel()
@@ -30,15 +32,12 @@ func TestDeriveSteps_PlanningAndImplementing(t *testing.T) {
 		},
 		Run: records.Run{
 			Dispatches: []records.Dispatch{
-				{Key: "recommit-1-1", Role: "fixer", StartedAt: now.Add(-30 * time.Second), EndedAt: &done, Outcome: "completed"},
-				{Key: "test-fix-1", Role: "fixer", StartedAt: now},
+				{Key: "recommit-1-1", Kind: "recommit", TaskID: "1", Round: intPtr(1), Role: "fixer", StartedAt: now.Add(-30 * time.Second), EndedAt: &done, Outcome: "completed"},
+				{Key: "test-fix-1", Kind: "test-fix", Round: intPtr(1), Role: "fixer", StartedAt: now},
 			},
 		},
 	})
 
-	if resp.Interactive {
-		t.Fatalf("expected non-interactive")
-	}
 	want := []struct {
 		id, title, status string
 		dynamic           bool
@@ -53,11 +52,11 @@ func TestDeriveSteps_PlanningAndImplementing(t *testing.T) {
 		{"self-review", "Self-review", "pending", false},
 		{"cleanup", "Cleanup & Jira", "pending", false},
 	}
-	if len(resp.Steps) != len(want) {
-		t.Fatalf("got %d steps (%+v), want %d", len(resp.Steps), resp.Steps, len(want))
+	if len(resp) != len(want) {
+		t.Fatalf("got %d steps (%+v), want %d", len(resp), resp, len(want))
 	}
 	for i, w := range want {
-		g := resp.Steps[i]
+		g := resp[i]
 		if g.ID != w.id || g.Title != w.title || g.Status != w.status || g.Dynamic != w.dynamic {
 			t.Errorf("step[%d] = %+v, want %+v", i, g, w)
 		}
@@ -81,9 +80,9 @@ func TestDeriveSteps_ReviewRoundsAndVerifySkip(t *testing.T) {
 		},
 		Run: records.Run{
 			Dispatches: []records.Dispatch{
-				{Key: "panel-1-primary", Role: "panel-reviewer", StartedAt: now.Add(-3 * time.Minute), EndedAt: &done, Outcome: "completed"},
-				{Key: "panel-fix-1", Role: "fixer", StartedAt: now.Add(-2 * time.Minute), EndedAt: &done, Outcome: "completed"},
-				{Key: "panel-2-primary", Role: "panel-rerun", StartedAt: now.Add(-time.Minute)},
+				{Key: "panel-1-primary", Kind: "panel", Round: intPtr(1), Slot: "primary", Role: "panel-reviewer", StartedAt: now.Add(-3 * time.Minute), EndedAt: &done, Outcome: "completed"},
+				{Key: "panel-fix-1", Kind: "panel-fix", Round: intPtr(1), Role: "fixer", StartedAt: now.Add(-2 * time.Minute), EndedAt: &done, Outcome: "completed"},
+				{Key: "panel-2-primary", Kind: "panel", Round: intPtr(2), Slot: "primary", Role: "panel-rerun", StartedAt: now.Add(-time.Minute)},
 			},
 			Findings: []records.Finding{
 				{Ref: "F1", Round: 1, Severity: "Critical", Status: "fixed"},
@@ -92,7 +91,7 @@ func TestDeriveSteps_ReviewRoundsAndVerifySkip(t *testing.T) {
 	})
 
 	byID := map[string]StepDTO{}
-	for _, s := range resp.Steps {
+	for _, s := range resp {
 		byID[s.ID] = s
 	}
 	if s := byID["review-1"]; s.Status != "done" || s.Title != "Review panel (round 1)" {
@@ -131,14 +130,11 @@ func TestDeriveSteps_InteractiveAndCapAtTwelve(t *testing.T) {
 		Requests: reqs,
 	})
 
-	if !resp.Interactive {
-		t.Fatalf("expected interactive=true")
-	}
-	if len(resp.Steps) > maxAbstractSteps {
-		t.Fatalf("got %d steps, exceeds cap %d", len(resp.Steps), maxAbstractSteps)
+	if len(resp) > maxAbstractSteps {
+		t.Fatalf("got %d steps, exceeds cap %d", len(resp), maxAbstractSteps)
 	}
 	var hasActive, hasQueued, hasPrior bool
-	for _, s := range resp.Steps {
+	for _, s := range resp {
 		switch s.ID {
 		case "request-13":
 			hasActive = s.Status == "in_progress"
@@ -149,7 +145,7 @@ func TestDeriveSteps_InteractiveAndCapAtTwelve(t *testing.T) {
 		}
 	}
 	if !hasActive || !hasQueued || !hasPrior {
-		t.Fatalf("expected active, queued, and prior-dynamic summary in %+v", resp.Steps)
+		t.Fatalf("expected active, queued, and prior-dynamic summary in %+v", resp)
 	}
 }
 
@@ -173,23 +169,27 @@ func TestDeriveSteps_LatestDecisionAndPanelMinorFixAndParallelFailure(t *testing
 		},
 		Run: records.Run{
 			Dispatches: []records.Dispatch{
-				// Superseded stopped attempt should be ignored; parallel failed sibling must mark panel failed.
-				{Key: "panel-1-primary-stopped-1", Role: "panel-reviewer", StartedAt: now.Add(-3 * time.Minute), EndedAt: &done, Outcome: "aborted"},
-				{Key: "panel-1-primary", Role: "panel-reviewer", StartedAt: now.Add(-3 * time.Minute), EndedAt: &done, Outcome: "failed"},
-				{Key: "panel-1-test-sanity", Role: "panel-reviewer", StartedAt: now.Add(-2 * time.Minute), EndedAt: &done, Outcome: "completed"},
-				// Merger must be ignored; panel-1-minor-fix must bucket into review-fix-1.
-				{Key: "panel-1-merger", Role: "panel-reviewer", StartedAt: now.Add(-2 * time.Minute), EndedAt: &done, Outcome: "completed"},
-				{Key: "panel-1-minor-fix", Role: "fixer", StartedAt: now.Add(-time.Minute), EndedAt: &done, Outcome: "completed"},
+				// An earlier attempt is ignored; a parallel failed sibling must mark panel failed.
+				{Key: "panel-1-primary", Kind: "panel", Round: intPtr(1), Slot: "primary", Attempt: 1, Role: "panel-reviewer", StartedAt: now.Add(-3 * time.Minute), EndedAt: &done, Outcome: "aborted"},
+				{Key: "panel-1-primary", Kind: "panel", Round: intPtr(1), Slot: "primary", Attempt: 2, Role: "panel-reviewer", StartedAt: now.Add(-3 * time.Minute), EndedAt: &done, Outcome: "failed"},
+				{Key: "panel-1-test-sanity", Kind: "panel", Round: intPtr(1), Slot: "test-sanity", Role: "panel-reviewer", StartedAt: now.Add(-2 * time.Minute), EndedAt: &done, Outcome: "completed"},
+				// An old row carries its task in Part.
+				{Key: "recommit-7-1", Kind: "recommit", Part: "7", Role: "fixer", StartedAt: now.Add(-4 * time.Minute), EndedAt: &done, Outcome: "completed"},
+				// The minor fix must bucket into review-fix-1.
+				{Key: "panel-1-minor-fix", Kind: "minor-fix", Round: intPtr(1), Role: "fixer", StartedAt: now.Add(-time.Minute), EndedAt: &done, Outcome: "completed"},
 			},
 		},
 	})
 
 	byID := map[string]StepDTO{}
-	for _, s := range resp.Steps {
+	for _, s := range resp {
 		byID[s.ID] = s
 	}
 	if s := byID["verify"]; s.Title != "Verify & visual check" || s.Detail != "" {
 		t.Errorf("verify should use newest decision[0], got %+v", s)
+	}
+	if s := byID["redo"]; s.Title != "Redo task 7" {
+		t.Errorf("redo should name the old row's part, got %+v", s)
 	}
 	if s := byID["review-1"]; s.Status != "failed" {
 		t.Errorf("review-1 should reflect failed sibling, got %+v", s)
@@ -211,7 +211,7 @@ func TestDeriveSteps_WithdrawnAndFailedStageNotMasked(t *testing.T) {
 		},
 	})
 	byID := map[string]StepDTO{}
-	for _, s := range resp.Steps {
+	for _, s := range resp {
 		byID[s.ID] = s
 	}
 	if byID["plan"].Status != "failed" {
@@ -273,9 +273,9 @@ func TestDeriveSteps_VisualCheck(t *testing.T) {
 		}, extra...)
 	}
 	run := func(ds ...records.Dispatch) records.Run { return records.Run{Dispatches: ds} }
-	statuses := func(resp StepsResponse) map[string]StepDTO {
+	statuses := func(resp []StepDTO) map[string]StepDTO {
 		m := map[string]StepDTO{}
-		for _, s := range resp.Steps {
+		for _, s := range resp {
 			m[s.ID] = s
 		}
 		return m
@@ -285,8 +285,8 @@ func TestDeriveSteps_VisualCheck(t *testing.T) {
 	t.Run("open verifier makes visual-check active and implement done", func(t *testing.T) {
 		t.Parallel()
 		resp := deriveSteps(stepsInput{Change: change, StageRuns: stages(), Tasks: tasks, Run: run(
-			records.Dispatch{Key: "visual-verify-1-a", Role: "visual-verifier", StartedAt: now},
-			records.Dispatch{Key: "visual-verify-1-b", Role: "visual-verifier", StartedAt: now, EndedAt: &done, Outcome: "completed"},
+			records.Dispatch{Key: "visual-verify-1-a", Kind: "visual-verify", Round: intPtr(1), Part: "a", Role: "visual-verifier", StartedAt: now},
+			records.Dispatch{Key: "visual-verify-1-b", Kind: "visual-verify", Round: intPtr(1), Part: "b", Role: "visual-verifier", StartedAt: now, EndedAt: &done, Outcome: "completed"},
 		)})
 		m := statuses(resp)
 		if m["implement"].Status != "done" {
@@ -296,20 +296,20 @@ func TestDeriveSteps_VisualCheck(t *testing.T) {
 			t.Errorf("visual-check = %+v", s)
 		}
 		active := 0
-		for _, s := range resp.Steps {
+		for _, s := range resp {
 			if s.Status == "in_progress" {
 				active++
 			}
 		}
 		if active != 1 {
-			t.Errorf("active steps = %d, want 1: %+v", active, resp.Steps)
+			t.Errorf("active steps = %d, want 1: %+v", active, resp)
 		}
 	})
 
 	t.Run("finished verifier keeps implement open", func(t *testing.T) {
 		t.Parallel()
 		resp := deriveSteps(stepsInput{Change: change, StageRuns: stages(), Tasks: tasks, Run: run(
-			records.Dispatch{Key: "visual-verify-1", Role: "visual-verifier", StartedAt: now.Add(-time.Minute), EndedAt: &done, Outcome: "completed"},
+			records.Dispatch{Key: "visual-verify-1", Kind: "visual-verify", Round: intPtr(1), Role: "visual-verifier", StartedAt: now.Add(-time.Minute), EndedAt: &done, Outcome: "completed"},
 		)})
 		m := statuses(resp)
 		if m["implement"].Status != "in_progress" || m["visual-check"].Status != "done" {
@@ -321,7 +321,7 @@ func TestDeriveSteps_VisualCheck(t *testing.T) {
 		t.Parallel()
 		resp := deriveSteps(stepsInput{Change: change, StageRuns: stages(), Tasks: tasks})
 		if _, ok := statuses(resp)["visual-check"]; ok {
-			t.Errorf("unexpected visual-check in %+v", resp.Steps)
+			t.Errorf("unexpected visual-check in %+v", resp)
 		}
 	})
 
@@ -330,10 +330,59 @@ func TestDeriveSteps_VisualCheck(t *testing.T) {
 		resp := deriveSteps(stepsInput{Change: change, StageRuns: stages(
 			store.StageRun{Stage: "flow.verify", StartedAt: now.Add(-time.Minute)},
 		), Tasks: tasks, Run: run(
-			records.Dispatch{Key: "visual-verify-2", Role: "visual-verifier", StartedAt: now},
+			records.Dispatch{Key: "visual-verify-2", Kind: "visual-verify", Round: intPtr(2), Role: "visual-verifier", StartedAt: now},
 		)})
 		if _, ok := statuses(resp)["visual-check"]; ok {
-			t.Errorf("post-verify visual dispatch double counted: %+v", resp.Steps)
+			t.Errorf("post-verify visual dispatch double counted: %+v", resp)
 		}
 	})
+}
+
+func TestDeriveSteps_LatestAttemptDecides(t *testing.T) {
+	t.Parallel()
+	now := time.Now().UTC()
+	at := func(m int) *time.Time { x := now.Add(time.Duration(m) * time.Minute); return &x }
+	kinds := []struct {
+		step string
+		row  records.Dispatch
+	}{
+		{"redo", records.Dispatch{Key: "recommit-1-1", Kind: "recommit", TaskID: "1", Round: intPtr(1), Role: "fixer"}},
+		{"test-fix", records.Dispatch{Key: "test-fix-1", Kind: "test-fix", Round: intPtr(1), Role: "fixer"}},
+		{"visual-check", records.Dispatch{Key: "visual-verify-1", Kind: "visual-verify", Round: intPtr(1), Role: "visual-verifier"}},
+		{"review-1", records.Dispatch{Key: "panel-0-primary", Kind: "panel", Round: intPtr(0), Slot: "primary", Role: "panel-reviewer"}},
+		{"review-fix-1", records.Dispatch{Key: "panel-fix-0", Kind: "panel-fix", Round: intPtr(0), Role: "fixer"}},
+		{"fix-1", records.Dispatch{Key: "fix-1", Kind: "fix", Round: intPtr(1), Role: "fixer"}},
+		{"fix-1", records.Dispatch{Key: "fix-review-1", Kind: "fix-review", Round: intPtr(1), Role: "panel-reviewer"}},
+	}
+	for _, k := range kinds {
+		for _, tc := range []struct {
+			name, token string
+			attempt     int
+			end         *time.Time
+			outcome     string
+			want        string
+		}{
+			{"second attempt open", "a", 2, nil, "", "in_progress"},
+			{"second attempt completed", "a", 2, at(3), "completed", "done"},
+			{"later session open", "b", 1, nil, "", "in_progress"},
+			{"later session completed", "b", 1, at(3), "completed", "done"},
+		} {
+			t.Run(k.step+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
+				first, second := k.row, k.row
+				first.SessionToken, first.Attempt, first.StartedAt, first.EndedAt, first.Outcome = "a", 1, *at(0), at(1), "aborted"
+				second.SessionToken, second.Attempt, second.StartedAt, second.EndedAt, second.Outcome = tc.token, tc.attempt, *at(1), tc.end, tc.outcome
+				for _, ds := range [][]records.Dispatch{{first, second}, {second, first}} {
+					steps := deriveSteps(stepsInput{
+						Change: store.Change{State: store.StateStarted},
+						Run:    records.Run{Dispatches: ds},
+					})
+					i := slices.IndexFunc(steps, func(s StepDTO) bool { return s.ID == k.step })
+					if i < 0 || steps[i].Status != tc.want {
+						t.Errorf("steps = %+v, want %s %s", steps, k.step, tc.want)
+					}
+				}
+			})
+		}
+	}
 }

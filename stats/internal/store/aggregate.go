@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/tweety53/agents/stats/internal/records"
 )
 
@@ -24,13 +26,10 @@ type Period struct {
 // LiveStateRow is one row of the live state board: one change, its current
 // state, and when it was last updated.
 //
-// RunCount, CostUsd, WallClockMs and Errors total the change's runs over
-// its whole life, never bounded by the board's period (design.md's
-// board-run-totals): a run is the stage rows sharing a session token, a
-// token-less stage row is a run of its own; a run's wall clock spans its
-// first start to its last end, and is 0 while any of its stages is open;
-// cost sums each row's numeric cost_usd; errors sum tool and API errors
-// from both the main and sidechain signals.
+// RunCount and CostUsd total the change's runs over its whole life, never
+// bounded by the board's period: a run is the stage rows sharing a session
+// token, a token-less stage row is a run of its own; cost sums each row's
+// numeric cost_usd.
 type LiveStateRow struct {
 	ProjectKey string
 	Name       string
@@ -38,14 +37,12 @@ type LiveStateRow struct {
 	UpdatedAt  time.Time
 	UpdatedBy  string
 
-	RunCount    int
-	CostUsd     float64
-	WallClockMs int64
+	RunCount int
+	CostUsd  float64
 
 	// Cost24h, Cost7d and Cost30d sum only the stage runs started within
 	// that window of now, so a period total never counts older spend.
 	Cost24h, Cost7d, Cost30d float64
-	Errors                   int
 
 	// CurrentStage and CurrentStageStartedAt are the change's latest open
 	// stage run; DoneTasks counts the distinct tasks an implementer
@@ -65,18 +62,8 @@ type LiveStateRow struct {
 	// cleanup removed the worktrees.
 	Subagents []ActiveDispatch
 	RepoRoots []string
-	// SelfReviewRoots are the recorded worktrees of the change's self-review
-	// sub-run, the change self-review-<name> the retired /flow-self-review started in
-	// whichever project hosts the tooling -- where its own plan lives --
-	// then that project's main checkout.
-	SelfReviewRoots []string
 	// CommittedTasks are the task ids an implementer dispatch committed.
 	CommittedTasks []string
-	// SessionSeenAt is when the harvester last read new transcript lines of
-	// the open or latest run's session -- main thread or subagent -- so a
-	// session working with no stage or dispatch open still reads as alive.
-	// Nil for a finished change, which the board never shows as live.
-	SessionSeenAt *time.Time
 	// OpenStageDispatches counts the dispatches begun since the open stage
 	// run started, ended or not; zero without an open stage. With none of
 	// them still running, the stage's agents are done and main is wrapping up.
@@ -87,34 +74,36 @@ type LiveStateRow struct {
 	// State derived by requestState.
 	Command  *string
 	Requests []records.Request
-	// FixRounds is main's highest review-panel round (panel-<N>) plus the
-	// highest verify-fix-<N> or visual-verify-fix-<N> (one In-run fix round
-	// per <N>, counted across both stages) and each other fix
-	// dispatch outside the panel (full-suite-fix-1, a panel-fix row inline and
-	// an implementer row under sdd), ReviewerRuns
-	// its reviewer dispatches outside the self-review; SelfReviewFixRounds is
-	// the self-review's highest -review-<N> or -fix-<N>, SelfReviewReviewerRuns
-	// its reviewer dispatches bar the analysis -pass -- each read from the
-	// change and its self-review-<name> sub-run, zero when none ran.
+	// FixRounds is main's highest review-panel round, plus its highest old
+	// verify fix round (one In-run fix round, counted across lint, tests and
+	// the visual check), plus each other fix dispatch outside the panel.
+	// ReviewerRuns counts main's reviewer dispatches. SelfReviewFixRounds is
+	// the self-review's highest round, SelfReviewReviewerRuns its reviewer
+	// dispatches bar the analysis pass; only old rows carry either.
 	FixRounds, ReviewerRuns, SelfReviewFixRounds, SelfReviewReviewerRuns int
-	// PanelRuns counts main's review-panel rounds (panel-<N>), FullPanelRuns
+	// PanelRuns counts main's review-panel rounds, FullPanelRuns
 	// those whose reviewers covered as many slots as its widest round did.
 	PanelRuns, FullPanelRuns int
 	// Critical, Important and Minor count main's panel findings by severity,
-	// its recorded synonyms folded in (blocking/severe, major/high, the rest);
-	// the SelfReview twins count the change's self-review findings graded so.
-	Critical, Important, Minor                               int
-	SelfReviewCritical, SelfReviewImportant, SelfReviewMinor int
+	// its recorded synonyms folded in (blocking/severe, major/high, the rest).
+	Critical, Important, Minor int
 }
 
 // ActiveDispatch is one running subagent: its role, the plan task it works
-// on, its dispatch key, and the model, exact version and effort it runs at --
+// on, its dispatch key with what that key says (records.Dispatch) and its
+// words (records.Label), and the model, exact version and effort it runs at --
 // Model and Effort the served ones the harvest recorded in its metrics, else
 // the requested labels (readers-prefer-served-metrics).
 type ActiveDispatch struct {
 	Role         string    `json:"role"`
 	TaskID       *string   `json:"taskId,omitempty"`
 	Key          *string   `json:"key,omitempty"`
+	Label        string    `json:"label"`
+	Kind         string    `json:"kind"`
+	Round        *int      `json:"round,omitempty"`
+	Part         string    `json:"part,omitempty"`
+	Slot         string    `json:"slot,omitempty"`
+	Attempt      int       `json:"attempt"`
 	Model        string    `json:"model"`
 	ModelVersion *string   `json:"modelVersion,omitempty"`
 	Effort       *string   `json:"effort,omitempty"`
@@ -128,70 +117,128 @@ type ActiveDispatch struct {
 	CostUsd *float64 `json:"costUsd,omitempty"`
 }
 
-// signalErrorsExpr is one stage run's tool and API errors, main and
-// sidechain, each counted only where the signal is a JSON number. Four
-// plain terms rather than an unnest per row: the board pays this per stage
-// run of every change it lists.
-const signalErrorsExpr = `(CASE WHEN jsonb_typeof(sr.metrics #> '{signals,main,tool_errors}') = 'number' THEN (sr.metrics #>> '{signals,main,tool_errors}')::int ELSE 0 END
-	+ CASE WHEN jsonb_typeof(sr.metrics #> '{signals,main,api_errors}') = 'number' THEN (sr.metrics #>> '{signals,main,api_errors}')::int ELSE 0 END
-	+ CASE WHEN jsonb_typeof(sr.metrics #> '{signals,sidechain,tool_errors}') = 'number' THEN (sr.metrics #>> '{signals,sidechain,tool_errors}')::int ELSE 0 END
-	+ CASE WHEN jsonb_typeof(sr.metrics #> '{signals,sidechain,api_errors}') = 'number' THEN (sr.metrics #>> '{signals,sidechain,api_errors}')::int ELSE 0 END)`
+func (a ActiveDispatch) label() string {
+	return records.Label(records.Dispatch{
+		Role: a.Role, TaskID: derefOrEmpty(a.TaskID), Key: derefOrEmpty(a.Key),
+		Kind: a.Kind, Round: a.Round, Part: a.Part, Slot: a.Slot, Attempt: a.Attempt,
+	})
+}
 
 // LiveStateBoard lists every change updated within period, plus every
 // unfinished change -- or finished one with an open stage run -- whenever
 // it was last updated, optionally
 // restricted to one project. A period containing no changes returns an
-// empty slice, never an error.
+// empty slice, never an error. Its three queries share one snapshot.
 func (s *Store) LiveStateBoard(ctx context.Context, period Period, project, change *string) ([]LiveStateRow, error) {
-	rows, err := s.pool.Query(ctx, `
-		SELECT c.project_key, c.name, c.state, c.updated_at, c.updated_by,
-		       totals.runs, totals.cost, totals.wall_ms, totals.errors,
-		       win.d1, win.d7, win.d30,
-		       open_run.stage, open_run.started_at, last_run.stage, last_run.ended_at, done.tasks, subs.list, roots.list, sr_roots.list, committed.list, seen.at, staged.n,
-		       last_run.command, reqs.list,
-		       rev.fix_rounds, rev.reviewer_runs, rev.sr_fix_rounds, rev.sr_reviewer_runs, panels.runs, panels.full,
-		       cim.c, cim.i, cim.m, sr_cim.c, sr_cim.i, sr_cim.m
+	tx, err := s.pool.BeginTx(ctx, queryTxOptions())
+	if err != nil {
+		return nil, fmt.Errorf("store: live state board: begin: %w", err)
+	}
+	// Rollback after a successful Commit is a documented no-op in pgx; its
+	// error carries nothing actionable here.
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	ids, out, err := boardChanges(ctx, tx, period, project, change)
+	if err != nil {
+		return nil, fmt.Errorf("store: live state board: changes: %w", err)
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	byID := make(map[int64]*LiveStateRow, len(ids))
+	for i, id := range ids {
+		byID[id] = &out[i]
+	}
+	if err := readBoardStages(ctx, tx, ids, byID); err != nil {
+		return nil, fmt.Errorf("store: live state board: stages: %w", err)
+	}
+	if err := readBoardReviews(ctx, tx, ids, byID); err != nil {
+		return nil, fmt.Errorf("store: live state board: reviews: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("store: live state board: commit: %w", err)
+	}
+	return out, nil
+}
+
+// boardChanges reads the board's changes in its order, each with its cost
+// totals and repo roots, and their ids at the same indexes.
+func boardChanges(ctx context.Context, tx pgx.Tx, period Period, project, change *string) ([]int64, []LiveStateRow, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT c.id, c.project_key, c.name, c.state, c.updated_at, c.updated_by,
+		       totals.runs, totals.cost, totals.d1, totals.d7, totals.d30,
+		       ARRAY(SELECT k FROM jsonb_object_keys(CASE WHEN jsonb_typeof(c.worktrees) = 'object' THEN c.worktrees ELSE '{}' END) k ORDER BY k)
+		       || ARRAY(SELECT p.main_checkout_path FROM projects p WHERE p.project_key = c.project_key)
 		FROM changes c
-		LEFT JOIN LATERAL (
-			SELECT COUNT(*)::int AS runs,
-			       COALESCE(SUM(r.cost), 0)::float8 AS cost,
-			       COALESCE(SUM(r.wall_ms), 0)::bigint AS wall_ms,
-			       COALESCE(SUM(r.errors), 0)::int AS errors
-			FROM (
-				SELECT SUM(`+stageRunCostExpr+`) AS cost,
-				       CASE WHEN bool_and(sr.ended_at IS NOT NULL)
-				            THEN floor(EXTRACT(EPOCH FROM MAX(sr.ended_at) - MIN(sr.started_at)) * 1000)
-				            ELSE 0 END AS wall_ms,
-				       SUM(`+signalErrorsExpr+`) AS errors
-				FROM stage_runs sr
-				WHERE sr.change_id = c.id
-				GROUP BY COALESCE(sr.session_token, 'stage-' || sr.id)
-			) r
-		) totals ON true
-		LEFT JOIN LATERAL (
-			SELECT COALESCE(SUM(`+stageRunCostExpr+`) FILTER (WHERE sr.started_at >= now() - interval '1 day'), 0)::float8 AS d1,
+		CROSS JOIN LATERAL (
+			SELECT COUNT(DISTINCT COALESCE(sr.session_token, 'stage-' || sr.id))::int AS runs,
+			       COALESCE(SUM(`+stageRunCostExpr+`), 0)::float8 AS cost,
+			       COALESCE(SUM(`+stageRunCostExpr+`) FILTER (WHERE sr.started_at >= now() - interval '1 day'), 0)::float8 AS d1,
 			       COALESCE(SUM(`+stageRunCostExpr+`) FILTER (WHERE sr.started_at >= now() - interval '7 days'), 0)::float8 AS d7,
 			       COALESCE(SUM(`+stageRunCostExpr+`) FILTER (WHERE sr.started_at >= now() - interval '30 days'), 0)::float8 AS d30
 			FROM stage_runs sr
 			WHERE sr.change_id = c.id
-		) win ON true
+		) totals
+		WHERE ((c.updated_at >= $1 AND c.updated_at < $2) OR c.state <> 'FINISHED'
+		       OR EXISTS (SELECT 1 FROM stage_runs sr WHERE sr.change_id = c.id AND sr.ended_at IS NULL))
+		  AND ($3::text IS NULL OR c.project_key = $3)
+		  AND ($4::text IS NULL OR c.name = $4)
+		ORDER BY c.updated_at DESC, c.project_key, c.name
+	`, period.From, period.To, project, change)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+
+	var (
+		ids []int64
+		out []LiveStateRow
+	)
+	for rows.Next() {
+		var (
+			id  int64
+			row LiveStateRow
+		)
+		if err := rows.Scan(&id, &row.ProjectKey, &row.Name, &row.State, &row.UpdatedAt, &row.UpdatedBy,
+			&row.RunCount, &row.CostUsd, &row.Cost24h, &row.Cost7d, &row.Cost30d, &row.RepoRoots); err != nil {
+			return nil, nil, err
+		}
+		ids = append(ids, id)
+		out = append(out, row)
+	}
+	return ids, out, rows.Err()
+}
+
+// readBoardStages fills each change's open and latest stage run, its running
+// dispatches and its requests.
+func readBoardStages(ctx context.Context, tx pgx.Tx, ids []int64, byID map[int64]*LiveStateRow) error {
+	rows, err := tx.Query(ctx, `
+		SELECT c.id, open_run.stage, open_run.started_at, last_run.stage, last_run.ended_at, last_run.command,
+		       staged.n, subs.list, reqs.list
+		FROM changes c
 		LEFT JOIN LATERAL (
-			SELECT sr.stage, sr.started_at, sr.session_id
+			SELECT sr.stage, sr.started_at
 			FROM stage_runs sr
 			WHERE sr.change_id = c.id AND sr.ended_at IS NULL
 			ORDER BY sr.started_at DESC, sr.id DESC
 			LIMIT 1
 		) open_run ON true
 		LEFT JOIN LATERAL (
-			SELECT sr.stage, sr.ended_at, sr.session_id, sr.command
+			SELECT sr.stage, sr.ended_at, sr.command
 			FROM stage_runs sr
 			WHERE sr.change_id = c.id
 			ORDER BY sr.started_at DESC, sr.id DESC
 			LIMIT 1
 		) last_run ON true
-		LEFT JOIN LATERAL (
+		CROSS JOIN LATERAL (
+			SELECT COUNT(*)::int AS n
+			FROM dispatches d
+			WHERE d.change_id = c.id AND d.started_at >= open_run.started_at
+		) staged
+		CROSS JOIN LATERAL (
 			SELECT COALESCE(jsonb_agg(jsonb_build_object(
 			         'role', d.role, 'taskId', d.task_id, 'key', d.dispatch_key,
+			         'kind', d.kind, 'round', d.round, 'part', d.part, 'slot', d.slot, 'attempt', d.attempt,
 			         'model', COALESCE(NULLIF(d.metrics->>'modelVersion', ''), d.model),
 			         'modelVersion', d.metrics->>'modelVersion',
 			         'effort', COALESCE(NULLIF(d.metrics->>'effort', ''), d.effort), 'startedAt', d.started_at,
@@ -204,35 +251,8 @@ func (s *Store) LiveStateBoard(ctx context.Context, period Period, project, chan
 			  AND d.ended_at IS NULL
 			  AND (EXISTS (SELECT 1 FROM requests rq WHERE rq.change_id = d.change_id AND rq.n = d.request AND rq.outcome IS NULL)
 			       OR NOT EXISTS (SELECT 1 FROM stage_runs sr WHERE sr.id = d.stage_run_id AND sr.ended_at IS NOT NULL))
-		) subs ON true
-		LEFT JOIN LATERAL (
-			SELECT ARRAY(SELECT k FROM jsonb_object_keys(CASE WHEN jsonb_typeof(c.worktrees) = 'object' THEN c.worktrees ELSE '{}' END) k ORDER BY k)
-			       || ARRAY(SELECT p.main_checkout_path FROM projects p WHERE p.project_key = c.project_key) AS list
-		) roots ON true
-		LEFT JOIN LATERAL (
-			SELECT ARRAY(SELECT k FROM changes sr, jsonb_object_keys(CASE WHEN jsonb_typeof(sr.worktrees) = 'object' THEN sr.worktrees ELSE '{}' END) k
-			             WHERE sr.name = 'self-review-' || c.name ORDER BY k)
-			       || ARRAY(SELECT p.main_checkout_path FROM changes sr JOIN projects p ON p.project_key = sr.project_key
-			                WHERE sr.name = 'self-review-' || c.name ORDER BY p.project_key) AS list
-		) sr_roots ON true
-		LEFT JOIN LATERAL (
-			SELECT COALESCE(array_agg(DISTINCT d.task_id), '{}') AS list
-			FROM dispatches d
-			WHERE d.change_id = c.id AND `+implementerRoleSQL+` AND d.commit_sha IS NOT NULL AND d.task_id IS NOT NULL
-		) committed ON true
-		LEFT JOIN LATERAL (
-			SELECT MAX(h.updated_at) AS at
-			FROM harvest_offsets h
-			WHERE c.state <> 'FINISHED'
-			  AND COALESCE(open_run.session_id, last_run.session_id) IS NOT NULL
-			  AND h.transcript_path LIKE '%' || COALESCE(open_run.session_id, last_run.session_id) || '%'
-		) seen ON true
-		LEFT JOIN LATERAL (
-			SELECT COUNT(*)::int AS n
-			FROM dispatches d
-			WHERE d.change_id = c.id AND open_run.started_at IS NOT NULL AND d.started_at >= open_run.started_at
-		) staged ON true
-		LEFT JOIN LATERAL (
+		) subs
+		CROSS JOIN LATERAL (
 			SELECT COALESCE(jsonb_agg(jsonb_build_object(
 			         'n', requests.n, 'title', requests.title, 'brainstormReason', requests.brainstorm_reason,
 			         'receivedAt', requests.received_at, 'endedAt', requests.ended_at, 'outcome', COALESCE(requests.outcome, ''),
@@ -241,102 +261,124 @@ func (s *Store) LiveStateBoard(ctx context.Context, period Period, project, chan
 			       ) ORDER BY requests.n), '[]'::jsonb) AS list
 			FROM requests
 			WHERE requests.change_id = c.id
-		) reqs ON true
-		LEFT JOIN LATERAL (
-			SELECT COALESCE(MAX(substring(d.dispatch_key FROM '^panel-(\d+)-')::int) FILTER (WHERE NOT d.sr), 0)
-			       + COALESCE(MAX(substring(d.dispatch_key FROM '^(?:visual-)?verify-fix-(\d+)')::int) FILTER (WHERE NOT d.sr), 0)
-			       + (COUNT(*) FILTER (WHERE `+panelFixRoleSQL+` AND NOT d.sr AND d.dispatch_key NOT LIKE 'panel%' AND d.dispatch_key NOT LIKE '%verify-fix-%' AND d.dispatch_key !~ '^tasks?-[0-9+]+-implementer-(fix|recommit)-'))::int
-			       + (COUNT(*) FILTER (WHERE NOT d.sr AND d.dispatch_key ~ '^tasks?-[0-9+]+-implementer-fix-[0-9]+$'))::int
-			       + (COUNT(*) FILTER (WHERE `+implementerRoleSQL+` AND NOT d.sr AND d.dispatch_key ~ '^full-suite-fix-[0-9]+$'))::int AS fix_rounds,
-			       (COUNT(*) FILTER (WHERE `+reviewerRoleSQL+` AND NOT d.sr))::int AS reviewer_runs,
-			       COALESCE(MAX(substring(d.dispatch_key FROM '-(?:review-|fix-v?)(\d+)$')::int) FILTER (WHERE d.sr), 0) AS sr_fix_rounds,
-			       (COUNT(*) FILTER (WHERE `+reviewerRoleSQL+` AND d.sr AND d.dispatch_key NOT LIKE '%-pass'))::int AS sr_reviewer_runs
-			FROM (
-				-- Two arms, not one OR: an OR across change ids scans every dispatch per change instead of probing dispatches_change_id.
-				-- No row matches both arms, since a change is never its own self-review-<name>.
-				SELECT d.role, COALESCE(d.dispatch_key, '') AS dispatch_key,
-				       d.dispatch_key LIKE 'self-review-%' AS sr
-				FROM dispatches d
-				WHERE d.change_id = c.id
-				UNION ALL
-				SELECT d.role, COALESCE(d.dispatch_key, ''), true
-				FROM changes s
-				JOIN dispatches d ON d.change_id = s.id
-				WHERE s.name = 'self-review-' || c.name
-			) d
-		) rev ON true
-		LEFT JOIN LATERAL (
-			SELECT COUNT(*)::int AS runs, (COUNT(*) FILTER (WHERE p.slots = p.widest))::int AS full
-			FROM (
-				SELECT COUNT(DISTINCT COALESCE(d.slot, regexp_replace(d.dispatch_key, '^panel-\d+-', ''))) AS slots,
-				       MAX(COUNT(DISTINCT COALESCE(d.slot, regexp_replace(d.dispatch_key, '^panel-\d+-', '')))) OVER () AS widest
-				FROM dispatches d
-				WHERE d.change_id = c.id AND `+reviewerRoleSQL+` AND d.dispatch_key ~ '^panel-\d+-'
-				GROUP BY substring(d.dispatch_key FROM '^panel-(\d+)-')
-			) p
-		) panels ON true
-		LEFT JOIN LATERAL (
-			SELECT (COUNT(*) FILTER (WHERE f.severity = 'critical'))::int AS c,
-			       (COUNT(*) FILTER (WHERE f.severity = 'important'))::int AS i,
-			       (COUNT(*) FILTER (WHERE f.severity = 'minor'))::int AS m
-			FROM findings f
-			WHERE f.change_id = c.id
-		) cim ON true
-		LEFT JOIN LATERAL (
-			SELECT (COUNT(*) FILTER (WHERE s.severity = 'critical'))::int AS c,
-			       (COUNT(*) FILTER (WHERE s.severity = 'important'))::int AS i,
-			       (COUNT(*) FILTER (WHERE s.severity = 'minor'))::int AS m
-			FROM self_review_findings s
-			WHERE s.change = c.name AND s.project_key = c.project_key
-		) sr_cim ON true
-		LEFT JOIN LATERAL (
-			SELECT CASE WHEN COUNT(*) = 0 THEN NULL
-			            ELSE (COUNT(DISTINCT d.task_id) FILTER (WHERE d.commit_sha IS NOT NULL AND d.task_id IS NOT NULL))::int
-			       END AS tasks
-			FROM dispatches d
-			WHERE d.change_id = c.id AND `+implementerRoleSQL+`
-		) done ON true
-		WHERE ((c.updated_at >= $1 AND c.updated_at < $2) OR c.state <> 'FINISHED'
-		       OR EXISTS (SELECT 1 FROM stage_runs sr WHERE sr.change_id = c.id AND sr.ended_at IS NULL))
-		  AND ($3::text IS NULL OR c.project_key = $3)
-		  AND ($4::text IS NULL OR c.name = $4)
-		ORDER BY c.updated_at DESC, c.project_key, c.name
-	`, period.From, period.To, project, change)
+		) reqs
+		WHERE c.id = ANY($1)
+	`, ids)
 	if err != nil {
-		return nil, fmt.Errorf("store: live state board: %w", err)
+		return err
 	}
 	defer rows.Close()
 
-	var out []LiveStateRow
 	for rows.Next() {
 		var (
-			row   LiveStateRow
-			state string
-			subs  []byte
-			reqs  []byte
+			id         int64
+			got        LiveStateRow
+			subs, reqs []byte
 		)
-		if err := rows.Scan(&row.ProjectKey, &row.Name, &state, &row.UpdatedAt, &row.UpdatedBy,
-			&row.RunCount, &row.CostUsd, &row.WallClockMs, &row.Errors,
-			&row.Cost24h, &row.Cost7d, &row.Cost30d,
-			&row.CurrentStage, &row.CurrentStageStartedAt, &row.LastStage, &row.LastStageEndedAt, &row.DoneTasks, &subs, &row.RepoRoots, &row.SelfReviewRoots, &row.CommittedTasks, &row.SessionSeenAt, &row.OpenStageDispatches,
-			&row.Command, &reqs,
-			&row.FixRounds, &row.ReviewerRuns, &row.SelfReviewFixRounds, &row.SelfReviewReviewerRuns, &row.PanelRuns, &row.FullPanelRuns,
-			&row.Critical, &row.Important, &row.Minor, &row.SelfReviewCritical, &row.SelfReviewImportant, &row.SelfReviewMinor); err != nil {
-			return nil, fmt.Errorf("store: live state board: scan: %w", err)
+		if err := rows.Scan(&id, &got.CurrentStage, &got.CurrentStageStartedAt, &got.LastStage, &got.LastStageEndedAt, &got.Command,
+			&got.OpenStageDispatches, &subs, &reqs); err != nil {
+			return err
 		}
+		row := byID[id]
+		row.CurrentStage, row.CurrentStageStartedAt = got.CurrentStage, got.CurrentStageStartedAt
+		row.LastStage, row.LastStageEndedAt, row.Command = got.LastStage, got.LastStageEndedAt, got.Command
+		row.OpenStageDispatches = got.OpenStageDispatches
 		if err := json.Unmarshal(subs, &row.Subagents); err != nil {
-			return nil, fmt.Errorf("store: live state board: subagents: %w", err)
+			return fmt.Errorf("subagents: %w", err)
+		}
+		for i := range row.Subagents {
+			row.Subagents[i].Label = row.Subagents[i].label()
 		}
 		if row.Requests, err = boardRequests(reqs); err != nil {
-			return nil, fmt.Errorf("store: live state board: requests: %w", err)
+			return fmt.Errorf("requests: %w", err)
 		}
-		row.State = State(state)
-		out = append(out, row)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("store: live state board: %w", err)
+	return rows.Err()
+}
+
+// readBoardReviews fills each change's committed tasks, review counts and
+// finding counts. A dispatch without a key counts as no review or fix. The
+// parts it tests are those 0008_dispatch_kind.sql gives old rows, which
+// counted differently.
+func readBoardReviews(ctx context.Context, tx pgx.Tx, ids []int64, byID map[int64]*LiveStateRow) error {
+	rows, err := tx.Query(ctx, `
+		WITH d AS (
+			SELECT change_id, role, kind, round, slot, part, task_id, commit_sha, dispatch_key IS NOT NULL AS keyed
+			FROM dispatches
+			WHERE change_id = ANY($1)
+		), counts AS (
+			SELECT d.change_id,
+			       COUNT(*) FILTER (WHERE `+implementerRoleSQL+`) AS implementers,
+			       COALESCE(array_agg(DISTINCT d.task_id) FILTER (WHERE `+implementerRoleSQL+` AND d.commit_sha IS NOT NULL AND d.task_id IS NOT NULL), '{}') AS committed,
+			       COALESCE(MAX(d.round) FILTER (WHERE d.kind = 'panel' OR (d.kind = 'panel-fix' AND d.part LIKE 'fix%') OR (d.kind = 'minor-fix' AND d.part = 'panel')), 0)
+			       + COALESCE(MAX(CASE WHEN d.kind = 'other' THEN d.round
+			                           WHEN d.kind = 'visual-verify' AND d.part LIKE 'after fix %' THEN d.round - 1 END), 0)
+			       + COUNT(*) FILTER (WHERE d.keyed AND CASE d.kind
+			           WHEN 'task' THEN `+panelFixRoleSQL+` OR (`+implementerRoleSQL+` AND d.round IS NOT NULL)
+			           WHEN 'test-fix' THEN `+panelFixRoleSQL+` OR (`+implementerRoleSQL+` AND d.part = 'full-suite')
+			           WHEN 'recommit' THEN `+panelFixRoleSQL+` AND d.round IS NOT NULL
+			           WHEN 'minor-fix' THEN `+panelFixRoleSQL+` AND d.part IS NULL
+			           ELSE `+panelFixRoleSQL+` AND d.kind NOT IN ('panel-fix', 'self-review', 'other')
+			         END) AS fix_rounds,
+			       COUNT(*) FILTER (WHERE `+reviewerRoleSQL+` AND d.keyed AND (d.kind <> 'self-review' OR d.part = 'unnamed')) AS reviewer_runs,
+			       COALESCE(MAX(d.round) FILTER (WHERE d.kind = 'self-review'), 0) AS sr_fix_rounds,
+			       COUNT(*) FILTER (WHERE `+reviewerRoleSQL+` AND d.kind = 'self-review' AND d.part = 'review') AS sr_reviewer_runs
+			FROM d
+			GROUP BY d.change_id
+		), rounds AS (
+			SELECT change_id, COUNT(DISTINCT concat_ws('-', slot, part)) AS slots
+			FROM d
+			WHERE kind = 'panel' AND round IS NOT NULL
+			GROUP BY change_id, round
+		), panels AS (
+			SELECT change_id, COUNT(*) AS runs, COUNT(*) FILTER (WHERE slots = widest) AS full_runs
+			FROM (SELECT change_id, slots, MAX(slots) OVER (PARTITION BY change_id) AS widest FROM rounds) r
+			GROUP BY change_id
+		), graded AS (
+			SELECT f.change_id,
+			       COUNT(*) FILTER (WHERE f.severity = 'critical') AS critical,
+			       COUNT(*) FILTER (WHERE f.severity = 'important') AS important,
+			       COUNT(*) FILTER (WHERE f.severity = 'minor') AS minor
+			FROM findings f
+			WHERE f.change_id = ANY($1)
+			GROUP BY f.change_id
+		)
+		SELECT id, COALESCE(implementers, 0), COALESCE(committed, '{}'),
+		       COALESCE(fix_rounds, 0), COALESCE(reviewer_runs, 0), COALESCE(sr_fix_rounds, 0), COALESCE(sr_reviewer_runs, 0),
+		       COALESCE(runs, 0), COALESCE(full_runs, 0), COALESCE(critical, 0), COALESCE(important, 0), COALESCE(minor, 0)
+		FROM unnest($1::bigint[]) AS ids(id)
+		LEFT JOIN counts ON counts.change_id = id
+		LEFT JOIN panels ON panels.change_id = id
+		LEFT JOIN graded ON graded.change_id = id
+	`, ids)
+	if err != nil {
+		return err
 	}
-	return out, nil
+	defer rows.Close()
+
+	for rows.Next() {
+		var (
+			id           int64
+			implementers int
+			got          LiveStateRow
+		)
+		if err := rows.Scan(&id, &implementers, &got.CommittedTasks,
+			&got.FixRounds, &got.ReviewerRuns, &got.SelfReviewFixRounds, &got.SelfReviewReviewerRuns,
+			&got.PanelRuns, &got.FullPanelRuns, &got.Critical, &got.Important, &got.Minor); err != nil {
+			return err
+		}
+		row := byID[id]
+		row.CommittedTasks = got.CommittedTasks
+		if implementers > 0 {
+			done := len(got.CommittedTasks)
+			row.DoneTasks = &done
+		}
+		row.FixRounds, row.ReviewerRuns = got.FixRounds, got.ReviewerRuns
+		row.SelfReviewFixRounds, row.SelfReviewReviewerRuns = got.SelfReviewFixRounds, got.SelfReviewReviewerRuns
+		row.PanelRuns, row.FullPanelRuns = got.PanelRuns, got.FullPanelRuns
+		row.Critical, row.Important, row.Minor = got.Critical, got.Important, got.Minor
+	}
+	return rows.Err()
 }
 
 // boardRequests decodes LiveStateBoard's requests list, each with whether
@@ -613,9 +655,7 @@ type TrendChange struct {
 // the sum of stageRunCostExpr over its stage runs, and a change with no
 // costed run is absent, never $0; its week is WeeklyCosts' Wednesday
 // bucket; its command is that of its first stage run by started_at. A
-// change's self-review pass, recorded as its own change
-// self-review-<name> (in whichever project), adds to <name>'s cost; it and a
-// pipeline-fix-<k> tooling change are never rows of their own.
+// pipeline-fix-<k> tooling change is never a row of its own.
 func (s *Store) TrendFinishedChanges(ctx context.Context, period Period) ([]TrendChange, error) {
 	rows, err := s.pool.Query(ctx, `
 		WITH costed AS (
@@ -631,14 +671,12 @@ func (s *Store) TrendFinishedChanges(ctx context.Context, period Period) ([]Tren
 		)
 		SELECT
 			date_trunc('week', c.updated_at - interval '2 days', 'UTC') + interval '2 days',
-			f.command, c.project_key, k.cost + COALESCE((
-				SELECT SUM(sk.cost) FROM changes sc JOIN costed sk ON sk.change_id = sc.id
-				WHERE sc.name = 'self-review-' || c.name), 0)
+			f.command, c.project_key, k.cost
 		FROM changes c
 		JOIN costed k ON k.change_id = c.id
 		JOIN first_cmd f ON f.change_id = c.id
 		WHERE c.state = 'FINISHED' AND NOT c.withdrawn
-		  AND c.name NOT LIKE 'self-review-%' AND c.name NOT LIKE 'pipeline-fix-%'
+		  AND c.name NOT LIKE 'pipeline-fix-%'
 		  AND c.updated_at >= $1 AND c.updated_at < $2
 		ORDER BY c.updated_at, c.id
 	`, period.From, period.To)
@@ -1013,8 +1051,8 @@ func (s *Store) ReviewerProjects(ctx context.Context, period Period) ([]ProjectD
 // reviewers" -- for every dispatch whose slot is set and whose own
 // started_at falls within period (and, when project is non-nil,
 // belongs to it). It scopes on the dispatch's start, never through
-// stage_run_id: that column is nullable -- a begin no stage run holds
-// stays unlinked (dispatch_stage_run) -- so a join on it drops those rows.
+// stage_run_id: that column is nullable -- old rows no stage run held
+// are unlinked -- so a join on it drops those rows.
 //
 // A bundle is one dispatches row whose slot carries several roles
 // "+"-joined (design.md's compound-slot-one-row-per-bundle); scoped_dispatches

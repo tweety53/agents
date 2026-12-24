@@ -5,7 +5,7 @@ Run by `flow.verify` (`skills/flow/verify.md`) after the panel for every worktre
 ## Loop
 
 1. **Ensure stack:** run `flow-guard prepare-workspace --create <worktree>` and export the printed vars; probe the app URL; if down, start it and note that we did. Check `fingerprint` if declared, so QA never runs against a stale build.
-2. **Dispatch** one fresh `qa-tester` (your skill's **Dispatch** section, `Role: qa-tester`, `Key: qa-<k>`, `<k>` from 1) reading `skills/flow/qa/agent.md`, with:
+2. **Dispatch** one fresh `qa-tester` (your skill's **Dispatch** section, `Role: qa-tester`, `Key: qa-<k>`, `<k>` one past the highest in the change) reading `skills/flow/qa/agent.md`, with:
    - `REPORT FILE: <changeRoot>/qa-report-<k>.md`
    - `ARTIFACTS DIR: <changeRoot>/qa-artifacts/qa-<k>/`
    - worktree path(s), merge base, app URL(s), the `qa` settings and `<changeRoot>/plan.md` (`### QA checklist`; if absent, derive it from the rest of `plan.md` and the branch diff);

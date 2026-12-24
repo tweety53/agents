@@ -21,7 +21,6 @@ const run: StageRunDTO = {
   startedAt: "2026-01-01T00:00:00Z",
   endedAt: "2026-01-01T00:26:00Z",
   outcome: "completed",
-  autoOpened: true,
   metrics: {
     cost_usd: 3,
     effort: "low",
@@ -33,20 +32,19 @@ const run: StageRunDTO = {
   },
 };
 const records: RecordDispatch[] = [
-  { id: 1, agentId: "a548eaf33f9b0cb85", key: `${KEY}-fix-2`, role: "implementer", model: "opus", outcome: "completed", startedAt: "2026-01-01T00:01:00Z", endedAt: "2026-01-01T00:11:00Z" },
-  { id: 2, agentId: "aeb9c995f7b6dd74f", key: `${KEY}-review-2`, role: "reviewer", model: "sonnet", startedAt: "2026-01-01T00:12:00Z" },
+  { id: 1, agentId: "a548eaf33f9b0cb85", key: `${KEY}-fix-2`, role: "implementer", label: "Self-review: fix round 2", kind: "fix", round: 2, model: "opus", outcome: "completed", startedAt: "2026-01-01T00:01:00Z", endedAt: "2026-01-01T00:11:00Z" },
+  { id: 2, agentId: "aeb9c995f7b6dd74f", key: `${KEY}-review-2`, role: "reviewer", label: "Self-review: review round 2", kind: "self-review", model: "sonnet", startedAt: "2026-01-01T00:12:00Z" },
 ];
 
 const other: StageRunDTO = { ...run, stageRunId: 2, stage: "flow.verify", metrics: undefined, startedAt: "2026-01-01T01:00:00Z", endedAt: "2026-01-01T01:01:00Z" };
 
 describe("StageRunTable", () => {
-  it("names a run by its dispatches' actions, its agents' models in their own column, no stage lead when its session runs that stage alone, and no jargon tooltip", () => {
+  it("names a run by its dispatches' actions, its agents' models in their own column, no stage lead when its session runs that stage alone", () => {
     render(<StageRunTable stageRuns={[run]} records={records} />);
     const cell = screen.getByRole("button", { name: "Show dispatches" }).closest("td")!;
     expect(cell).toHaveTextContent(/^Fix round 2 → Review round 2$/);
     expect(screen.getByRole("columnheader", { name: "Model · effort" })).toBeInTheDocument();
     expect(screen.getByTestId("run-model")).toHaveTextContent(/^opus 5\.5, sonnet 5\.5$/);
-    expect(cell.title).not.toContain("auto-recorded");
     expect(cell.closest("tr")).toHaveTextContent(/running/);
   });
 
@@ -87,12 +85,19 @@ describe("StageRunTable", () => {
     expect(screen.getByTestId("run-cost").title).toBe("agents $2.15 + main session $0.85");
   });
 
+  it("reads an old task row with a round as fixed, and names an agent with no row by its description's own words", async () => {
+    render(<StageRunTable stageRuns={[run]} records={[{ ...records[0], kind: "task" }]} />);
+    expect(screen.getByRole("button", { name: "Show dispatches" }).closest("td")!).toHaveTextContent(/^Re-review → Fix round 2$/);
+    await userEvent.click(screen.getByRole("button", { name: "Show dispatches" }));
+    expect(screen.getAllByTestId("dispatch-row")[1]).toHaveTextContent("fixed");
+  });
+
   it("opens a run's dispatches as one attached group, says their shared prefix once, and keeps them until their closing animation ends", async () => {
     // No description: the row falls back to its action name.
     const shared = { ...run, stage: "flow.review", metrics: { dispatches: { a548eaf33f9b0cb85: {}, aeb9c995f7b6dd74f: {} } } };
     const recs: RecordDispatch[] = [
-      { ...records[0], key: "panel-2-primary" },
-      { ...records[1], key: "panel-2-mutation" },
+      { ...records[0], label: "Code review round 2: primary" },
+      { ...records[1], label: "Code review round 2: mutation" },
     ];
     render(<StageRunTable stageRuns={[shared]} records={recs} />);
     const toggle = screen.getByRole("button", { name: "Show dispatches" });

@@ -67,52 +67,6 @@ var recordCauses = []string{"environment", "test-failure", "missing-fixture"}
 // than mapped; an empty one stays allowed.
 var recordOutcomes = []string{"completed", "clean", "fix", "blocked", "aborted", "fallback", "timed-out", "skipped"}
 
-// tokenReportKeys maps the hyphenated keys `-tokens` accepts onto the
-// TokenReport field each one fills -- the bag's four figures the ledger's
-// token line renders, spelled the way the ledger itself spells them. The
-// map is the closed set: a key outside it is a caller mistake, refused
-// before the store is ever contacted, the recordCauses precedent.
-var tokenReportKeys = map[string]func(*records.TokenReport, int64){
-	"input":          func(r *records.TokenReport, v int64) { r.Input = v },
-	"output":         func(r *records.TokenReport, v int64) { r.Output = v },
-	"cache-read":     func(r *records.TokenReport, v int64) { r.CacheRead = v },
-	"cache-creation": func(r *records.TokenReport, v int64) { r.CacheCreation = v },
-}
-
-// parseTokenReport parses a `-tokens` value: comma-separated key=value
-// pairs over tokenReportKeys' closed set, no duplicate key, every value a
-// non-negative integer. Empty is not an error -- it is "not reported", the
-// flag's own default -- but any value that is present and wrong is a caller
-// mistake, reported before the store is ever contacted (KAN-525).
-func parseTokenReport(value string) (*records.TokenReport, error) {
-	if strings.TrimSpace(value) == "" {
-		return nil, nil
-	}
-	report := &records.TokenReport{}
-	seen := map[string]bool{}
-	for _, pair := range strings.Split(value, ",") {
-		key, raw, ok := strings.Cut(pair, "=")
-		if !ok {
-			return nil, fmt.Errorf("-tokens %q must be comma-separated key=value pairs", value)
-		}
-		key = strings.TrimSpace(key)
-		set, ok := tokenReportKeys[key]
-		if !ok {
-			return nil, fmt.Errorf("-tokens key %q is not one of: input, output, cache-read, cache-creation", key)
-		}
-		if seen[key] {
-			return nil, fmt.Errorf("-tokens key %q appears more than once", key)
-		}
-		seen[key] = true
-		n, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
-		if err != nil || n < 0 {
-			return nil, fmt.Errorf("-tokens %s=%q is not a non-negative integer", key, raw)
-		}
-		set(report, n)
-	}
-	return report, nil
-}
-
 // greenClaimRe and runExitRe judge a withdrawal's reason: see validateFindingStatus.
 var (
 	greenClaimRe = regexp.MustCompile(`(?i)\b(green|pass(es|ed|ing)?)\b`)
@@ -189,16 +143,14 @@ func validateFindingRef(flagName, ref string) error {
 }
 
 const recordUsage = `usage: flow record dispatch begin [-addr url] [-timeout dur] [-C dir]
-                             -change name [-task id] [-request n] -role role [-slot name]
-                             (an operator-asked begin needs -request and a key the change does not hold)
+                             -change name [-task id] [-request n] -role role
                              -model model -effort level [-agent-id id|none]
-                             [-supersedes agent-id]
                              [-started-at instant]
                              -key key -session-token token
        flow record dispatch end   [-addr url] [-timeout dur] [-C dir]
                              -change name -key key -session-token token
                              [-commit sha] [-outcome outcome] [-cause cause]
-                             [-agent-id id] [-tokens k=v,...] [-ended-at instant]
+                             [-agent-id id] [-ended-at instant]
        flow record finding  [-addr url] [-timeout dur] [-C dir]
                              -change name -ref F<n> [-round n] -slot name
                              -severity sev [-location loc] -status status
@@ -282,8 +234,10 @@ invisible to every harvest tick the dispatch ran through, and a row never
 closed goes on claiming its successors' tokens.
 
 -key names the dispatch within its run: it is what "end" closes, and what
-makes "begin" idempotent. Write it as a literal, unique among the
-dispatches of one -session-token.
+makes "begin" idempotent: a begin at or after the end of the key's latest row
+records a restart as the next attempt, any other returns that row. Each role
+has its own key forms, such as task-<id> for an implementer; any other key is
+refused with the role's forms listed.
 
 -role is a role of the roles table (flow policy get).
 
@@ -295,12 +249,6 @@ it overwrites what "begin" recorded; omitted, it leaves it untouched.
 -cause is why an end closed "-outcome blocked", one of: environment,
 test-failure, missing-fixture; required with -outcome blocked and refused
 with any other (KAN-510).
-
--tokens reports the token usage of a same-session (inline) dispatch
-(KAN-525) as comma-separated key=value pairs -- input, output, cache-read,
-cache-creation, each a non-negative integer. It is refused where
-CLAUDE_CODE_SESSION_ID is set, and by the daemon for any session token
-begun on a harness whose transcript it harvests.
 
 -session-token must be a literal, unique token -- never a shell
 substitution ("$(...)", a backtick, or "$VAR"): the transcript records the
@@ -541,16 +489,16 @@ func runRecordDispatchVerb(ctx context.Context, deps cmdDeps, args []string, get
 // harnessAgentID is the id shape Claude Code writes: a<16 hex>.
 var harnessAgentID = regexp.MustCompile(`^a[0-9a-f]{16}$`)
 
-// validAgentIDFlag reports whether -agent-id is absent, inline, none or a
-// harness id. A dispatch label passed instead blocks the daemon's stamp and
+// validAgentIDFlag reports whether -agent-id is absent, none or a harness
+// id. A dispatch label passed instead blocks the daemon's stamp and
 // leaves the row unmeasured (kan-1009's self-review).
 func validAgentIDFlag(id string) bool {
-	return id == "" || id == "inline" || id == "none" || harnessAgentID.MatchString(id)
+	return id == "" || id == "none" || harnessAgentID.MatchString(id)
 }
 
 // runRecordDispatchBegin implements `flow record dispatch begin`: the
 // opening call, sent as the dispatch starts, carrying everything already
-// known then -- the task, the role, the slot, the model, the harness's
+// known then -- the task, the role, the model, the harness's
 // agent id and the run's session token. The start instant is not among
 // them: the daemon stamps startedAt when it writes the row, at its own
 // clock (KAN-324), so a caller-typed approximation of the time can never
@@ -606,14 +554,12 @@ func runRecordDispatchBegin(ctx context.Context, deps cmdDeps, args []string, ge
 	task := fset.String("task", "", "the task id from the tasks.md heading, where the role runs against a task")
 	request := fset.Int("request", 0, "the /flow-interactive request this dispatch ran for, a positive integer (optional)")
 	role := fset.String("role", "", "a role of the roles table (flow policy get) (required)")
-	slot := fset.String("slot", "", "the review-panel slot, where the role is a panel slot")
 	model := fset.String("model", "", "the model this dispatch ran on, as recorded intent -- the literal \"unknown (agent-defined)\" where it cannot be read, never a guess (required)")
 	effort := fset.String("effort", "", "the effort this dispatch ran at -- one of: "+strings.Join(recordEfforts, ", ")+" -- recorded, never handshaken, since a model cannot report its own effort")
 	agentID := fset.String("agent-id", "", "the harness's own identifier for the dispatched subagent, recorded intent the daemon never overwrites -- optional: omitted, the daemon stamps it from the transcript's launch result; the literal \"none\" records that the harness exposes none")
-	key := fset.String("key", "", "this dispatch's own literal label, unique within the run -- what the end call closes, and what makes a replayed write land on one row (required)")
+	key := fset.String("key", "", "one of the role's key forms, such as task-<id> for an implementer -- what the end call closes, and what makes a replayed write land on one row (required)")
 	sessionToken := fset.String("session-token", "", "the run's own literal session token, unchanged from the mark that opened the run -- never a shell substitution (default: the calling agent's, as flow stage begin infers it; required where none is inferred)")
 	startedAt := fset.String("started-at", "", "a back-filled row's real start instant, RFC 3339 -- optional: omitted, the daemon stamps the moment it writes the row")
-	supersedes := fset.String("supersedes", "", "the agent id of a stopped attempt under -key, its row already ended aborted with that id -- optional: the row moves to <key>-stopped-<seq> and this begin records the restart as its own row")
 
 	if ok, code := parseRecordFlags(deps, fset, &f, args, getenv, stderr); !ok {
 		return code
@@ -677,10 +623,8 @@ func runRecordDispatchBegin(ctx context.Context, deps cmdDeps, args []string, ge
 		Key:          *key,
 		TaskID:       *task,
 		Role:         *role,
-		Slot:         *slot,
 		Model:        *model,
 		Effort:       *effort,
-		Supersedes:   *supersedes,
 		SessionToken: *sessionToken,
 		SessionID:    sessionID,
 		StartedAt:    started,
@@ -698,28 +642,21 @@ func runRecordDispatchBegin(ctx context.Context, deps cmdDeps, args []string, ge
 		fmt.Fprintf(stdout, "recorded: dispatch %d\n", out.Seq)
 	}
 	code := classifyRecordWrite(callErr, "dispatch", stderr)
-	if code == 0 && *startedAt == "" && *agentID != "inline" {
+	if code == 0 && *startedAt == "" {
 		printLaunchLines(stdout, f.dir, f.change, *role, *key)
 	}
 	return code
 }
-
-// launchTaskKey is a task row's key: task-<ids>-implementer…, ids +-joined.
-var launchTaskKey = regexp.MustCompile(`^task-([0-9]+(?:\+[0-9]+)*)-implementer`)
 
 // printLaunchLines prints a live row's Agent-call description opening and,
 // where the row decides it, its prompt's Role line (decision
 // sr3-begin-prints-launch-lines). A task key's opening needs the plan's task
 // count, so an unreadable plan omits it.
 func printLaunchLines(stdout io.Writer, dir, change, role, key string) {
-	if m := launchTaskKey.FindStringSubmatch(key); m != nil {
+	if k, err := records.ParseKey(role, key); err == nil && k.Kind == "task" {
 		if p, err := planPath(dir, change); err == nil {
 			if plan, err := os.ReadFile(p); err == nil {
-				word := "Task"
-				if strings.Contains(m[1], "+") {
-					word = "Tasks"
-				}
-				fmt.Fprintf(stdout, "description: %s %s/%d\n", word, m[1], len(tasksmd.Parse(plan)))
+				fmt.Fprintf(stdout, "description: Task %s/%d\n", k.TaskID, len(tasksmd.Parse(plan)))
 			}
 		}
 	} else {
@@ -750,9 +687,9 @@ func roundBeyondNext(ctx context.Context, deps cmdDeps, f recordIdentityFlags, p
 }
 
 // highestRecordedRound is the highest round over run's passes, findings
-// and panel reviewer dispatches.
+// and panel reviewer dispatches, -1 for a run with none.
 func highestRecordedRound(run records.Run) int {
-	top := 0
+	top := -1
 	for _, p := range run.Passes {
 		top = max(top, p.Round)
 	}
@@ -765,29 +702,6 @@ func highestRecordedRound(run records.Run) int {
 		}
 	}
 	return top
-}
-
-var implementerKey = regexp.MustCompile(`^task-[0-9]+(\+[0-9]+)*-implementer(-fix-[0-9]+)?(-retry)?$`)
-
-// implementerTask returns the "task-<ids>" part of a task implementer key,
-// "" for any other key.
-func implementerTask(key string) string {
-	if !implementerKey.MatchString(key) {
-		return ""
-	}
-	return key[:strings.Index(key, "-implementer")]
-}
-
-// inlineDerivedWindow is an inline row's window derived from its commit:
-// the end is the commit's committer time, the start the newest commit
-// before it in any of the change's worktrees (kan-1003).
-func inlineDerivedWindow(ctx context.Context, deps cmdDeps, f recordIdentityFlags, projectKey, commit string) (start, end time.Time, ok bool) {
-	roots := mutationRoots(ctx, deps, f, projectKey)
-	end, ok = commitTime(deps, commit, roots)
-	if ok {
-		start, ok = commitBefore(deps, end, roots)
-	}
-	return start, end, ok
 }
 
 // runRecordDispatchEnd implements `flow record dispatch end`: the closing
@@ -816,9 +730,8 @@ func runRecordDispatchEnd(ctx context.Context, deps cmdDeps, args []string, gete
 	outcome := fset.String("outcome", "", "how the dispatch ended -- one of: "+strings.Join(recordOutcomes, ", "))
 	cause := fset.String("cause", "", "why the outcome is blocked -- one of: "+strings.Join(recordCauses, ", ")+"; required with -outcome blocked, refused with any other outcome")
 	agentID := fset.String("agent-id", "", "the harness's own identifier for the dispatched subagent, where begin could not carry it -- optional, and never clears an identifier begin already recorded")
-	tokens := fset.String("tokens", "", "the token usage a same-session (inline) dispatch spent, as comma-separated key=value pairs over: input, output, cache-read, cache-creation (optional -- for a harness that writes no transcript the harvester could credit the inline row from)")
 	endedAt := fset.String("ended-at", "", "a back-filled row's real end instant, RFC 3339 -- optional: omitted, the daemon stamps the moment it closes the row")
-	request := fset.Int("request", 0, "the /flow-interactive request whose row under -key ends, a positive integer -- optional: omitted, the row of -agent-id, else the open one, else the latest")
+	request := fset.Int("request", 0, "the /flow-interactive request whose row under -key ends, a positive integer -- optional: omitted, any request's; of a restarted key, the attempt of -agent-id, else the latest")
 
 	if ok, code := parseRecordFlags(deps, fset, &f, args, getenv, stderr); !ok {
 		return code
@@ -845,8 +758,7 @@ func runRecordDispatchEnd(ctx context.Context, deps cmdDeps, args []string, gete
 	) {
 		return 2
 	}
-	report, ok := checkDispatchEndFields(*outcome, *cause, *tokens, stderr, getenv)
-	if !ok {
+	if !checkDispatchEndFields(*outcome, *cause, stderr) {
 		return 2
 	}
 	if err := validateSessionToken(*sessionToken); err != nil {
@@ -875,49 +787,14 @@ func runRecordDispatchEnd(ctx context.Context, deps cmdDeps, args []string, gete
 
 	// EndedAt is sent as nothing at all unless backfilled: the daemon
 	// stamps it at the moment it closes the row.
-	var commitAt *time.Time
-	if *commit != "" {
-		t, ok := commitTime(deps, *commit, []string{f.dir})
-		if !ok {
-			t, ok = commitTime(deps, *commit, mutationRoots(ctx, deps, f, projectKey))
-		}
-		if ok {
-			commitAt = &t
-		}
-	}
-	// A live inline task implementer end derives its start from its commit,
-	// so a row begun at its commit records the work before it; the store
-	// moves the start earlier only (kan-1044 self-review, F1-b).
-	var derivedStart *time.Time
-	if *outcome == "completed" && *commit != "" && ended.IsZero() && implementerTask(*key) != "" {
-		run, err := callRecord(ctx, deps, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (records.Run, error) {
-			return cl.GetRunRecord(ctx, projectKey, f.change)
-		})
-		if err == nil && (*agentID == "inline" || slices.ContainsFunc(run.Dispatches, func(d records.Dispatch) bool {
-			return d.Key == *key && d.SessionToken == *sessionToken && d.AgentID == "inline"
-		})) {
-			if start, end, ok := inlineDerivedWindow(ctx, deps, f, projectKey, *commit); ok {
-				// Work any other row ended by the commit was not this row's.
-				for _, d := range run.Dispatches {
-					if d.Key != *key && d.EndedAt != nil && !d.EndedAt.After(end) && d.EndedAt.After(start) {
-						start = *d.EndedAt
-					}
-				}
-				derivedStart = &start
-			}
-		}
-	}
 	in := records.DispatchEnd{
-		StartedAt:    derivedStart,
 		SessionToken: *sessionToken,
 		Key:          *key,
 		CommitSHA:    *commit,
 		Outcome:      *outcome,
 		Cause:        *cause,
 		AgentID:      *agentID,
-		Tokens:       report,
 		EndedAt:      ended,
-		CommitAt:     commitAt,
 	}
 	if *request > 0 {
 		in.Request = request
@@ -955,41 +832,27 @@ func recordModelAlias(model string) string {
 	return model
 }
 
-// checkDispatchEndFields validates `dispatch end`'s -outcome, -cause and
-// -tokens and returns the parsed token report.
-func checkDispatchEndFields(outcome, cause, tokens string, stderr io.Writer, getenv func(string) string) (*records.TokenReport, bool) {
+// checkDispatchEndFields validates `dispatch end`'s -outcome and -cause.
+func checkDispatchEndFields(outcome, cause string, stderr io.Writer) bool {
 	if outcome != "" && !slices.Contains(recordOutcomes, outcome) {
 		fmt.Fprintf(stderr, "flow: -outcome %q is not one of: %s\n", outcome, strings.Join(recordOutcomes, ", "))
-		return nil, false
+		return false
 	}
 	if outcome == "blocked" && cause == "" {
 		fmt.Fprintf(stderr, "flow: -cause is required when -outcome is blocked -- one of: %s\n", strings.Join(recordCauses, ", "))
-		return nil, false
+		return false
 	}
 	if cause != "" {
 		if outcome != "blocked" {
 			fmt.Fprintf(stderr, "flow: -cause is only valid with -outcome blocked, not -outcome %q\n", outcome)
-			return nil, false
+			return false
 		}
 		if !slices.Contains(recordCauses, cause) {
 			fmt.Fprintf(stderr, "flow: -cause %q is not one of: %s\n", cause, strings.Join(recordCauses, ", "))
-			return nil, false
+			return false
 		}
 	}
-	report, err := parseTokenReport(tokens)
-	if err != nil {
-		fmt.Fprintf(stderr, "flow: %v\n", err)
-		return nil, false
-	}
-	if tokens != "" && caller.SessionID(getenv) != "" {
-		if getenv("CLAUDE_CODE_SESSION_ID") != "" {
-			fmt.Fprintln(stderr, "flow: -tokens is refused where CLAUDE_CODE_SESSION_ID is set -- the harvester credits this row from the Claude Code transcript")
-		} else {
-			fmt.Fprintln(stderr, "flow: -tokens is refused where ANTIGRAVITY_CONVERSATION_ID is set -- the harvester credits this row from the Antigravity transcript")
-		}
-		return nil, false
-	}
-	return report, true
+	return true
 }
 
 // parseBackfillInstant reads -started-at or -ended-at: empty is the zero
@@ -1534,20 +1397,7 @@ func runRecordNextRound(ctx context.Context, deps cmdDeps, args []string, getenv
 		return code
 	}
 
-	next := 0
-	for _, r := range run.Passes {
-		next = max(next, r.Round+1)
-	}
-	for _, r := range run.Findings {
-		next = max(next, r.Round+1)
-	}
-	// A round whose re-review raised nothing may have dispatch rows alone.
-	for _, d := range run.Dispatches {
-		if n, ok := records.PanelDispatchRound(d); ok {
-			next = max(next, n+1)
-		}
-	}
-	fmt.Fprintln(stdout, next)
+	fmt.Fprintln(stdout, highestRecordedRound(run)+1)
 	return 0
 }
 
@@ -1842,38 +1692,6 @@ func changeCheckouts(deps cmdDeps, dir, change string) (carrying []string, err e
 		}
 	}
 	return carrying, nil
-}
-
-// commitTime is sha's committer time in the first of roots that knows it.
-func commitTime(deps cmdDeps, sha string, roots []string) (time.Time, bool) {
-	for _, r := range roots {
-		out, err := deps.git(r, "show", "-s", "--format=%cI", sha)
-		if err != nil {
-			continue
-		}
-		if t, err := time.Parse(time.RFC3339, strings.TrimSpace(out)); err == nil {
-			return t, true
-		}
-	}
-	return time.Time{}, false
-}
-
-// commitBefore is the newest committer time strictly before t on any of
-// roots' HEAD.
-func commitBefore(deps cmdDeps, t time.Time, roots []string) (time.Time, bool) {
-	var best time.Time
-	found := false
-	for _, r := range roots {
-		out, err := deps.git(r, "log", "-1", "--format=%cI", "--before="+t.Add(-time.Second).Format(time.RFC3339), "HEAD")
-		if err != nil {
-			continue
-		}
-		c, err := time.Parse(time.RFC3339, strings.TrimSpace(out))
-		if err == nil && (!found || c.After(best)) {
-			best, found = c, true
-		}
-	}
-	return best, found
 }
 
 // findingLineBeyondFile judges a finding's file:line: path is the text

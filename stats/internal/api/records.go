@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -94,36 +93,9 @@ var _ RecordStore = (*store.Store)(nil)
 // It deliberately does not cover the checks cmd/flow makes for itself --
 // a session token carrying a shell substitution. Those are the spec's
 // *first* kind of caller mistake, judged before any network call. It does
-// cover a dispatch role absent from the roles table (role_pairs), which
-// ApplyDispatchRecord refuses.
+// cover a dispatch role absent from the roles table (role_pairs) and a key
+// its role does not allow, which ApplyDispatchRecord refuses.
 var ErrInvalidRecord = errors.New("api: invalid record")
-
-var panelKey = regexp.MustCompile(`^panel-[0-9]+-(.+)$`)
-
-// panelSlotFromKey is the slot a panel-<round>-<slot>[+<slot>...] key names,
-// each part's trailing -<suffix> (a part, repository or unread marker)
-// dropped, or "" when any part names no panel slot. Rows begun before it were
-// rewritten to the same reading.
-func panelSlotFromKey(key string) string {
-	m := panelKey.FindStringSubmatch(key)
-	if m == nil {
-		return ""
-	}
-	parts := strings.Split(m[1], "+")
-	for i, p := range parts {
-		found := ""
-		for _, s := range records.PanelSlots() {
-			if (p == s || strings.HasPrefix(p, s+"-")) && len(s) > len(found) {
-				found = s
-			}
-		}
-		if found == "" {
-			return ""
-		}
-		parts[i] = found
-	}
-	return strings.Join(parts, "+")
-}
 
 // ApplyDispatchRecord records one dispatch against rw, refusing a record
 // whose required fields are empty before the store is touched at all.
@@ -142,18 +114,13 @@ func ApplyDispatchRecord(ctx context.Context, rw RecordWriter, projectKey, chang
 	if _, ok := roles[in.Role]; !ok {
 		return records.Dispatch{}, fmt.Errorf("%w: role %q is not a role of the roles table (flow policy get); a lint or test run is a guard run (flow-guard run-verify-list <wt> <list> <change>), a visual verify records visual-verifier", ErrInvalidRecord, in.Role)
 	}
-	// A reviewer row names a panel slot or an experimental "exp-<name>" one. A gated per-task
-	// reviewer (task-<n>-reviewer) or a self-review pass is a reviewer row with no slot.
-	if records.Class(in.Role) == "reviewer" && in.Slot != "" {
-		for _, slot := range strings.Split(strings.ToLower(strings.TrimSpace(in.Slot)), "+") {
-			if !slices.Contains(records.PanelSlots(), slot) && !(strings.HasPrefix(slot, "exp-") && len(slot) > len("exp-")) {
-				return records.Dispatch{}, fmt.Errorf("%w: slot %q is not a review-panel slot: pass -slot as one of %s or exp-<name>, and record a self-review reviewer without -slot", ErrInvalidRecord, slot, strings.Join(records.CurrentPanelSlots, ", "))
-			}
-		}
+	key, err := records.ParseKey(in.Role, in.Key)
+	if err != nil {
+		return records.Dispatch{}, fmt.Errorf("%w: %w", ErrInvalidRecord, err)
 	}
-	// A panel row the dispatch hook begins carries no -slot; its key names it.
-	if records.Class(in.Role) == "reviewer" && in.Slot == "" {
-		in.Slot = panelSlotFromKey(in.Key)
+	in.Kind, in.Round, in.Slot, in.Part = key.Kind, key.Round, key.Slot, key.Part
+	if key.TaskID != "" {
+		in.TaskID = key.TaskID
 	}
 	if in.StartedAt.IsZero() {
 		// The caller-typed instant was an agent's approximation of the
@@ -370,7 +337,7 @@ func (h *recordHandler) endDispatch(w http.ResponseWriter, r *http.Request) {
 // finish (kan-1026's self-review: the parent derived it from report-file
 // mtimes in Bash).
 func agentEndOf(out records.Dispatch, err error, stamped bool, agentEnd func(agentID string) (time.Time, bool)) (time.Time, bool) {
-	if err != nil || !stamped || agentEnd == nil || out.AgentID == "" || out.AgentID == "inline" || out.EndedAt == nil {
+	if err != nil || !stamped || agentEnd == nil || out.AgentID == "" || out.EndedAt == nil {
 		return time.Time{}, false
 	}
 	at, ok := agentEnd(out.AgentID)
@@ -515,6 +482,20 @@ func (h *recordHandler) recordPass(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, out)
 }
 
+// dispatchDTO is a dispatch row as the dashboard reads it: with its words.
+type dispatchDTO struct {
+	records.Dispatch
+	Label string `json:"label"`
+}
+
+func toDispatchDTOs(ds []records.Dispatch) []dispatchDTO {
+	out := make([]dispatchDTO, len(ds))
+	for i, d := range ds {
+		out[i] = dispatchDTO{Dispatch: d, Label: records.Label(d)}
+	}
+	return out
+}
+
 // runRecord serves GET /api/v1/records/{project}/{change}: the change's
 // whole derived record, in the order a render reads it. A change that
 // exists and holds no rows is an empty record with a 200; only a change
@@ -531,8 +512,10 @@ func (h *recordHandler) runRecord(w http.ResponseWriter, r *http.Request) {
 	}
 	out := struct {
 		records.Run
-		Headless []store.HeadlessRow `json:"headless"`
-	}{Run: rec, Headless: []store.HeadlessRow{}}
+		// Dispatches replaces Run's own.
+		Dispatches []dispatchDTO       `json:"dispatches"`
+		Headless   []store.HeadlessRow `json:"headless"`
+	}{Run: rec, Dispatches: toDispatchDTOs(rec.Dispatches), Headless: []store.HeadlessRow{}}
 	// Optional: a store without the headless read answers the record alone.
 	if hs, ok := h.store.(interface {
 		ChangeHeadless(ctx context.Context, projectKey, change string) ([]store.HeadlessRow, error)

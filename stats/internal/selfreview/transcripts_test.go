@@ -67,8 +67,8 @@ func TestBundleListsDispatchTranscriptsWorthOpening(t *testing.T) {
 		{Seq: 5, Key: "operator-3", Role: "operator-asked", Request: intp(3), AgentID: "a-op1", SessionID: "s1", Outcome: "completed", Metrics: costed(1)},
 		{Seq: 6, Key: "operator-3", Role: "operator-asked", Request: intp(3), AgentID: "a-op2", SessionID: "s1", Outcome: "completed", Metrics: costed(1)},
 		{Seq: 7, Key: "panel-fix-1", Role: "fixer", AgentID: "a-fix", SessionID: "s1", Outcome: "completed", Metrics: costed(1)},
-		{Seq: 10, Key: "impl-5-stopped-2", Role: "implementer", AgentID: "a-st", SessionID: "s1", Outcome: "completed", Metrics: costed(1)},
-		{Seq: 11, Key: "impl-5", Role: "implementer", AgentID: "a-st2", Outcome: "completed", Metrics: costed(1)},
+		{Seq: 10, Key: "impl-5", Role: "implementer", Attempt: 1, AgentID: "a-st", SessionID: "s1", Outcome: "completed", Metrics: costed(1)},
+		{Seq: 11, Key: "impl-5", Role: "implementer", Attempt: 2, AgentID: "a-st2", Outcome: "completed", Metrics: costed(1)},
 		{Seq: 12, Key: "fix-review-1", Role: "panel-reviewer", AgentID: "a-fr", Outcome: "completed", Metrics: costed(1)},
 		{Seq: 13, Key: "fix-2", Role: "fixer", AgentID: "a-fx", Outcome: "completed", Metrics: costed(1)},
 		{Seq: 8, Key: "review-primary-1", Role: "reviewer", AgentID: "a-rev", SessionID: "s1", Outcome: "completed", Metrics: costed(1)},
@@ -85,8 +85,6 @@ func TestBundleListsDispatchTranscriptsWorthOpening(t *testing.T) {
 	for key, want := range map[string][]string{
 		"impl-2":           {"role implementer", "outcome failed", "$1.00", "transcript not on disk (agent a-gone)"},
 		"impl-3":           {"cost outlier", "$9.00", costly},
-		"impl-5-stopped-2": {"retry", stopped},
-		"impl-5":           {"retry", "transcript not on disk (agent a-st2)"},
 		"fix-2":            {"fix round"},
 		"panel-fix-1":      {"fix round", fix},
 		"review-primary-1": {"raised 1 finding", rev},
@@ -102,7 +100,7 @@ func TestBundleListsDispatchTranscriptsWorthOpening(t *testing.T) {
 			}
 		}
 	}
-	for _, p := range []string{retry1, retry2} {
+	for _, p := range []string{retry1, retry2, stopped, "transcript not on disk (agent a-st2)"} {
 		if !strings.Contains(bundle, p) {
 			t.Errorf("same-key retry transcript %s not listed:\n%s", p, bundle)
 		}
@@ -194,8 +192,8 @@ func TestBundleRetryIsPerRequest(t *testing.T) {
 	run := records.Run{Change: "demo", Dispatches: []records.Dispatch{
 		{Seq: 1, Key: "panel-1-primary", Role: "panel-reviewer", Request: intp(1), AgentID: "a", Outcome: "completed", Metrics: costed(1)},
 		{Seq: 2, Key: "panel-1-primary", Role: "panel-reviewer", Request: intp(2), AgentID: "a", Outcome: "completed", Metrics: costed(1)},
-		{Seq: 3, Key: "operator-5-stopped-3", Role: "operator-asked", Request: intp(5), AgentID: "a", Outcome: "completed", Metrics: costed(1)},
-		{Seq: 4, Key: "operator-5", Role: "operator-asked", Request: intp(5), AgentID: "a", Outcome: "completed", Metrics: costed(1)},
+		{Seq: 3, Key: "operator-5", Role: "operator-asked", Request: intp(5), Attempt: 1, AgentID: "a", Outcome: "completed", Metrics: costed(1)},
+		{Seq: 4, Key: "operator-5", Role: "operator-asked", Request: intp(5), Attempt: 2, AgentID: "a", Outcome: "completed", Metrics: costed(1)},
 	}}
 	bundle, err := Bundle("demo", run, false, "", t.TempDir(), nil, nil, &fakeGit{})
 	if err != nil {

@@ -51,21 +51,6 @@ func (f *fakeWindowSource) WindowsForSession(_ context.Context, sessionID string
 
 var _ harvest.WindowSource = (*fakeWindowSource)(nil)
 
-// fakeDispatchWindowSource is the dispatch-grain twin of fakeWindowSource.
-type fakeDispatchWindowSource struct {
-	bySession map[string][]harvest.DispatchWindow
-	err       error
-	calls     int
-}
-
-func (f *fakeDispatchWindowSource) DispatchWindowsForSession(_ context.Context, sessionID string) ([]harvest.DispatchWindow, error) {
-	f.calls++
-	if f.err != nil {
-		return nil, f.err
-	}
-	return f.bySession[sessionID], nil
-}
-
 const mainSessionID = "session-main-a1b2c3"
 
 // mainThreadRecords parses the main-thread fixture: six mainSessionID records
@@ -99,24 +84,8 @@ func stageDeltas(t *testing.T, windows []harvest.Window, recs []harvest.Record) 
 	return deltas
 }
 
-// dispatchDeltas attributes records at the dispatch grain.
-func dispatchDeltas(t *testing.T, windows []harvest.DispatchWindow, recs []harvest.Record) map[int64]harvest.DispatchDelta {
-	t.Helper()
-	src := &fakeDispatchWindowSource{bySession: map[string][]harvest.DispatchWindow{mainSessionID: windows}}
-	deltas, err := harvest.NewDispatchAttributor(src).Attribute(context.Background(), recs)
-	if err != nil {
-		t.Fatalf("Attribute: %v", err)
-	}
-	return deltas
-}
-
 func wideWindow(id int64) harvest.Window {
 	return harvest.Window{StageRunID: id, SessionID: mainSessionID, StartedAt: time.Date(2025, 12, 1, 0, 0, 0, 0, time.UTC),
-		EndedAt: ptrTime(time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC))}
-}
-
-func wideDispatchWindow(id int64, agentID string) harvest.DispatchWindow {
-	return harvest.DispatchWindow{DispatchID: id, AgentID: agentID, StartedAt: time.Date(2025, 12, 1, 0, 0, 0, 0, time.UTC),
 		EndedAt: ptrTime(time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC))}
 }
 
@@ -384,133 +353,6 @@ func TestAttributeCapturesSpeedAndMainSessionEffort(t *testing.T) {
 
 // ---- dispatch grain ----
 
-func sidechainWindow(t *testing.T, id int64) harvest.DispatchWindow {
-	t.Helper()
-	// The sidechain fixture's span widened by a minute: it holds every
-	// sidechain record and no main-thread one.
-	return harvest.DispatchWindow{DispatchID: id, StartedAt: clk(t, "00:04:00"), EndedAt: ptrTime(clk(t, "00:06:00"))}
-}
-
-// A dispatch is charged sidechain usage only, even when its window also
-// holds every main-thread record.
-func TestDispatchWindowAttributesSidechainUsageOnly(t *testing.T) {
-	t.Parallel()
-	deltas := dispatchDeltas(t, []harvest.DispatchWindow{wideDispatchWindow(77, "")}, bothFixtures(t))
-	if tok := deltas[77].Tokens; len(deltas) != 1 || tok.Sidechain != fixtureSide || tok.Main != (harvest.Bucket{}) {
-		t.Errorf("deltas = %+v, want only dispatch 77 with the fixture's sidechain bucket and no main", deltas)
-	}
-	if sig := deltas[77].Signals; len(sig.ServedModels) == 0 {
-		t.Errorf("launched signals = %+v, want the sidechain records' served models", sig)
-	}
-}
-
-func TestInlineDispatchTakesMainThreadUsageOnly(t *testing.T) {
-	t.Parallel()
-	deltas := dispatchDeltas(t, []harvest.DispatchWindow{wideDispatchWindow(9, harvest.InlineAgentID)}, bothFixtures(t))
-	if tok := deltas[9].Tokens; tok.Main != fixtureMain || tok.Sidechain != (harvest.Bucket{}) {
-		t.Errorf("tokens = %+v, want the whole main-thread fixture and no sidechain", tok)
-	}
-	if sig := deltas[9].Signals; len(sig.ServedModels) != 0 || sig.ContextEnd != "" {
-		t.Errorf("inline signals = %+v, want none: only sidechain records count as dispatch signals", sig)
-	}
-}
-
-func TestInlineAndLaunchedWindowsPartitionUsage(t *testing.T) {
-	t.Parallel()
-	start := mustParse(t, "2026-01-01T00:00:00Z")
-	at := start.Add(time.Minute)
-	side := opusInput(at, 20)
-	side.IsSidechain, side.AgentID = true, "agent-x"
-	deltas := dispatchDeltas(t, []harvest.DispatchWindow{
-		{DispatchID: 1, AgentID: harvest.InlineAgentID, StartedAt: start},
-		{DispatchID: 2, AgentID: "agent-x", StartedAt: start},
-	}, []harvest.Record{opusInput(at, 10), side})
-	if got := deltas[1].Tokens; got.Main.Input != 10 || got.Sidechain != (harvest.Bucket{}) {
-		t.Errorf("inline row tokens = %+v, want main input 10 only", got)
-	}
-	if got := deltas[2].Tokens; got.Sidechain.Input != 20 || got.Main != (harvest.Bucket{}) {
-		t.Errorf("launched row tokens = %+v, want sidechain input 20 only", got)
-	}
-}
-
-func TestOverlappingInlineWindowsApportionMainThreadUsage(t *testing.T) {
-	t.Parallel()
-	start := mustParse(t, "2026-01-01T00:00:00Z")
-	end := start.Add(10 * time.Minute)
-	deltas := dispatchDeltas(t, []harvest.DispatchWindow{
-		{DispatchID: 3, AgentID: harvest.InlineAgentID, StartedAt: start, EndedAt: &end},
-		{DispatchID: 4, AgentID: harvest.InlineAgentID, StartedAt: start, EndedAt: &end},
-	}, []harvest.Record{opusInput(start.Add(5*time.Minute), 100)})
-	for _, id := range []int64{3, 4} {
-		if d := deltas[id]; d.Tokens.Main.Input != 50 || d.ApportionedRecords != 1 {
-			t.Errorf("dispatch %d = %+v, want main input 50 and one apportioned record", id, d)
-		}
-	}
-}
-
-func TestMainThreadSignalsAreNotCreditedAndSkipTheWindowsQuery(t *testing.T) {
-	t.Parallel()
-	start := mustParse(t, "2026-01-01T00:00:00Z")
-	r := harvest.Record{SessionID: mainSessionID, Timestamp: start.Add(time.Minute), Signal: &harvest.Signal{Kind: harvest.SignalToolUse, ToolName: "Bash"}}
-	src := &fakeDispatchWindowSource{bySession: map[string][]harvest.DispatchWindow{
-		mainSessionID: {{DispatchID: 5, AgentID: harvest.InlineAgentID, StartedAt: start}},
-	}}
-	deltas, err := harvest.NewDispatchAttributor(src).Attribute(context.Background(), []harvest.Record{r})
-	if err != nil || len(deltas) != 0 || src.calls != 0 {
-		t.Errorf("deltas = %+v, err = %v, windows queried %d times, want none and 0", deltas, err, src.calls)
-	}
-}
-
-func TestInlineWindowMeasuresZeroOnlyOnceTheBatchReadPastIt(t *testing.T) {
-	t.Parallel()
-	start, end := mustParse(t, "2026-10-26T13:31:27.823Z"), mustParse(t, "2026-10-26T13:37:25.519Z")
-	late := mustParse(t, "2026-10-26T13:37:30Z")
-	recs := []harvest.Record{
-		{SessionID: mainSessionID, Timestamp: mustParse(t, "2026-10-26T13:31:25.743Z"), Model: "claude-opus-5-5", Effort: "low", Usage: harvest.Usage{InputTokens: 3, OutputTokens: 40}},
-		{SessionID: mainSessionID, Timestamp: mustParse(t, "2026-10-26T13:37:28.709Z"), Model: "claude-opus-5-5", Effort: "high", Usage: harvest.Usage{InputTokens: 5, OutputTokens: 70}},
-	}
-	deltas := dispatchDeltas(t, []harvest.DispatchWindow{
-		{DispatchID: 5, AgentID: harvest.InlineAgentID, StartedAt: start, EndedAt: ptrTime(end), Measured: true}, // same span as 6: only Measured excludes it
-		{DispatchID: 6, AgentID: harvest.InlineAgentID, StartedAt: start, EndedAt: ptrTime(end)},
-		{DispatchID: 7, AgentID: harvest.InlineAgentID, StartedAt: late, EndedAt: ptrTime(mustParse(t, "2026-10-26T13:40:00Z"))},
-		{DispatchID: 8, AgentID: harvest.InlineAgentID, StartedAt: late},
-		{DispatchID: 9, AgentID: "agent-x", StartedAt: start, EndedAt: ptrTime(end)},
-	}, recs)
-	// Zero tokens, but the session's model and effort as of the window's start.
-	if d, ok := deltas[6]; !ok || !reflect.DeepEqual(d, harvest.DispatchDelta{ModelVersion: "claude-opus-5-5", Effort: "low"}) {
-		t.Errorf("dispatch 6 delta = %+v (present %v), want a zero entry carrying opus-5-5 at low", d, ok)
-	}
-	for _, id := range []int64{5, 7, 8, 9} { // measured, open and launched windows get none
-		if d, ok := deltas[id]; ok {
-			t.Errorf("dispatch %d delta = %+v, want no entry", id, d)
-		}
-	}
-
-	// A window whose records came in an earlier batch is never measured here.
-	got := dispatchDeltas(t, []harvest.DispatchWindow{{DispatchID: 6, AgentID: harvest.InlineAgentID, StartedAt: start, EndedAt: ptrTime(end)}}, recs[1:])
-	if _, ok := got[6]; ok {
-		t.Errorf("dispatch 6 measured from a batch holding only records past its end: %+v", got[6])
-	}
-}
-
-func TestInlineWindowCarriesTheSessionsEffort(t *testing.T) {
-	t.Parallel()
-	start, end := mustParse(t, "2026-10-26T13:00:00Z"), mustParse(t, "2026-10-26T13:10:00Z")
-	deltas := dispatchDeltas(t, []harvest.DispatchWindow{
-		{DispatchID: 1, AgentID: harvest.InlineAgentID, StartedAt: start, EndedAt: ptrTime(end)},
-		{DispatchID: 2, AgentID: "agent-x", StartedAt: start, EndedAt: ptrTime(end)},
-	}, []harvest.Record{
-		{SessionID: mainSessionID, Timestamp: mustParse(t, "2026-10-26T13:05:00Z"), Model: "claude-opus-5-5", Effort: "medium", Usage: harvest.Usage{OutputTokens: 9}},
-		{SessionID: mainSessionID, Timestamp: mustParse(t, "2026-10-26T13:06:00Z"), Model: "claude-sonnet-5-5", Effort: "high", IsSidechain: true, AgentID: "agent-x", Usage: harvest.Usage{OutputTokens: 4}},
-	})
-	if d := deltas[1]; d.Effort != "medium" || d.ModelVersion != "claude-opus-5-5" {
-		t.Errorf("inline delta = %+v, want opus-5-5 at medium", d)
-	}
-	if d := deltas[2]; d.Effort != "" || d.ModelVersion != "claude-sonnet-5-5" {
-		t.Errorf("launched delta = %+v, want its model and no effort", d)
-	}
-}
-
 // A sidechain record with only its stream-start usage still adds the output
 // it recorded; the dispatch keeps the newest record's model whatever the batch order.
 func TestDispatchCountsStreamStartOutputAndKeepsNewestModel(t *testing.T) {
@@ -519,7 +361,7 @@ func TestDispatchCountsStreamStartOutputAndKeepsNewestModel(t *testing.T) {
 	mk := func(ts time.Time, model string, u harvest.Usage) harvest.Record {
 		return harvest.Record{Timestamp: ts, SessionID: mainSessionID, IsSidechain: true, Model: model, Usage: u}
 	}
-	deltas := dispatchDeltas(t, []harvest.DispatchWindow{{DispatchID: 5, StartedAt: at.Add(-5 * time.Second), EndedAt: ptrTime(at.Add(4 * time.Second))}}, []harvest.Record{
+	deltas := harvest.AttributeAgentFileRecordsForTest([]harvest.DispatchWindow{{DispatchID: 5, StartedAt: at.Add(-5 * time.Second)}}, []harvest.Record{
 		mk(at, "claude-opus-5-5", harvest.Usage{InputTokens: 5, OutputTokens: 28, ThinkingTokens: 9}),
 		mk(at.Add(-3*time.Second), "claude-opus-5", harvest.Usage{InputTokens: 7, OutputTokens: 400, ThinkingTokens: 50}),
 	})
@@ -531,207 +373,27 @@ func TestDispatchCountsStreamStartOutputAndKeepsNewestModel(t *testing.T) {
 	}
 }
 
-// The dispatch pass reads the batch without changing what the stage pass records.
-func TestDispatchAttributionLeavesStageAttributionUnchanged(t *testing.T) {
-	t.Parallel()
-	recs := bothFixtures(t)
-	stage := harvest.NewAttributor(&fakeWindowSource{bySession: map[string][]harvest.Window{mainSessionID: {wideWindow(9)}}})
-	before, err := stage.Attribute(context.Background(), recs)
-	if err != nil {
-		t.Fatalf("stage Attribute: %v", err)
-	}
-	dispatchDeltas(t, []harvest.DispatchWindow{sidechainWindow(t, 77)}, recs)
-	after, err := stage.Attribute(context.Background(), recs)
-	if err != nil {
-		t.Fatalf("stage Attribute: %v", err)
-	}
-	if !reflect.DeepEqual(before, after) {
-		t.Errorf("stage deltas changed after the dispatch pass:\nbefore = %+v\nafter  = %+v", before, after)
-	}
-}
-
-func TestDispatchWindowIntervalIsHalfOpenAndOutsideIsNotAttributed(t *testing.T) {
-	t.Parallel()
-	if deltas := dispatchDeltas(t, []harvest.DispatchWindow{{DispatchID: 12, StartedAt: mustParse(t, "2020-01-01T00:00:00Z"),
-		EndedAt: ptrTime(mustParse(t, "2020-01-01T00:00:01Z"))}}, sidechainRecords(t)); len(deltas) != 0 {
-		t.Fatalf("deltas = %v, want empty: every record falls outside the one window", deltas)
-	}
-	seam := mustParse(t, "2026-01-01T00:05:01.5Z")
-	first := harvest.DispatchWindow{DispatchID: 1, StartedAt: mustParse(t, "2026-01-01T00:05:00Z"), EndedAt: ptrTime(seam)}
-	second := harvest.DispatchWindow{DispatchID: 2, StartedAt: seam, EndedAt: ptrTime(mustParse(t, "2026-01-01T00:06:00Z"))}
-	for _, order := range [][]harvest.DispatchWindow{{first, second}, {second, first}} {
-		deltas := dispatchDeltas(t, order, sidechainRecords(t))
-		// Only the fixture's first record precedes the seam.
-		if got1, got2 := deltas[1].Tokens.Sidechain, deltas[2].Tokens.Sidechain; got1.Output != 30 || got1.CacheCreation != 20000 || got2.Output != 95 || got2.CacheCreation != 15348 {
-			t.Errorf("order %v: dispatch 1 = %+v, dispatch 2 = %+v, want the seam record on dispatch 2", dispatchIDs(order), got1, got2)
-		}
-	}
-}
-
-// ---- agent identity and apportionment ----
-
-func panelWindow(t *testing.T, dispatchID int64, agentID string, startedAt string) harvest.DispatchWindow {
-	t.Helper()
-	return harvest.DispatchWindow{DispatchID: dispatchID, AgentID: agentID, StartedAt: mustParse(t, startedAt), EndedAt: ptrTime(clk(t, "00:11:00"))}
-}
-
-func sidechainRecord(t *testing.T, agentID string, at string, input int64) harvest.Record {
-	t.Helper()
-	r := opusInput(mustParse(t, at), input)
-	r.IsSidechain, r.AgentID = true, agentID
-	return r
-}
-
-func dispatchIDs(windows []harvest.DispatchWindow) []int64 {
-	out := make([]int64, len(windows))
-	for i, w := range windows {
-		out[i] = w.DispatchID
-	}
-	return out
-}
-
-// permuteWindows returns every ordering of in (Heap's algorithm).
-func permuteWindows(in []harvest.DispatchWindow) [][]harvest.DispatchWindow {
-	var out [][]harvest.DispatchWindow
-	cur := append([]harvest.DispatchWindow(nil), in...)
-	var generate func(k int)
-	generate = func(k int) {
-		if k == 1 {
-			out = append(out, append([]harvest.DispatchWindow(nil), cur...))
-			return
-		}
-		for i := range k {
-			generate(k - 1)
-			if k%2 == 0 {
-				cur[i], cur[k-1] = cur[k-1], cur[i]
-			} else {
-				cur[0], cur[k-1] = cur[k-1], cur[0]
-			}
-		}
-	}
-	generate(len(cur))
-	return out
-}
-
-// dw is a dispatch window on 2026-01-01; to "" means still open.
-func dw(t *testing.T, id int64, agent, from, to string) harvest.DispatchWindow {
-	t.Helper()
-	w := harvest.DispatchWindow{DispatchID: id, AgentID: agent, StartedAt: clk(t, from)}
-	if to != "" {
-		w.EndedAt = ptrTime(clk(t, to))
-	}
-	return w
-}
-
-// Each case is attributed under every window order: the answer may not
-// depend on the order the store lists the rows in.
-func TestDispatchAttributionByAgentIdentityAndInterval(t *testing.T) {
-	t.Parallel()
-	rec := func(agent, clock string, input int64) []harvest.Record {
-		return []harvest.Record{sidechainRecord(t, agent, "2026-01-01T"+clock+"Z", input)}
-	}
-	for _, tc := range []struct {
-		name       string
-		windows    []harvest.DispatchWindow
-		recs       []harvest.Record
-		want       map[int64]int64 // sidechain input by dispatch (zero entries omitted)
-		apportions bool            // every dispatch in want received one apportioned share
-	}{
-		{"concurrent slots are separated by agent id",
-			[]harvest.DispatchWindow{panelWindow(t, 1, "slot-a", "2026-01-01T00:10:00Z"), panelWindow(t, 2, "slot-b", "2026-01-01T00:10:00.5Z")},
-			append(rec("slot-a", "00:10:30", 5), rec("slot-b", "00:10:31", 9)...), map[int64]int64{1: 5, 2: 9}, false},
-		{"an agent id matching no dispatch falls back to the interval",
-			[]harvest.DispatchWindow{dw(t, 1, "slot-a", "00:10:00", "00:10:15"), dw(t, 2, "slot-b", "00:10:15", "00:11:00")},
-			rec("nobody", "00:10:30", 7), map[int64]int64{2: 7}, false},
-		{"an absent agent id never matches a dispatch with none",
-			[]harvest.DispatchWindow{dw(t, 1, "", "00:10:00", "00:10:15"), dw(t, 2, "slot-b", "00:10:15", "00:11:00")},
-			rec("", "00:10:30", 4), map[int64]int64{2: 4}, false},
-		{"a dispatch with no agent id still receives records by interval",
-			[]harvest.DispatchWindow{dw(t, 1, "slot-a", "00:10:00", "00:10:15"), dw(t, 2, "", "00:10:15", "00:11:00")},
-			rec("unrelated", "00:10:30", 6), map[int64]int64{2: 6}, false},
-		{"identity beats interval",
-			[]harvest.DispatchWindow{dw(t, 1, "agent-one", "10:00:00", "10:05:00")},
-			rec("agent-one", "10:07:00", 42), map[int64]int64{1: 42}, false},
-		{"a lone containing window attributes with no agent id on either side",
-			[]harvest.DispatchWindow{dw(t, 31, "", "00:10:00", "00:11:00")},
-			rec("", "00:10:30", 9), map[int64]int64{31: 9}, false},
-		{"a shared agent id is narrowed to the window containing the record",
-			[]harvest.DispatchWindow{dw(t, 41, "a1", "00:10:00", "00:11:00"), dw(t, 42, "a1", "00:20:00", "00:21:00")},
-			rec("a1", "00:20:30", 5), map[int64]int64{42: 5}, false},
-		{"a shared agent id outside both windows splits the odd token to the lower id",
-			[]harvest.DispatchWindow{dw(t, 41, "a1", "00:10:00", "00:11:00"), dw(t, 42, "a1", "00:20:00", "00:21:00")},
-			rec("a1", "00:15:00", 5), map[int64]int64{41: 3, 42: 2}, true},
-		{"an ambiguous record splits pro rata by duration",
-			[]harvest.DispatchWindow{dw(t, 1, "agent-one", "00:10:00", "00:11:00"), dw(t, 2, "agent-one", "00:10:00", "00:13:00")},
-			rec("agent-one", "00:10:30", 8), map[int64]int64{1: 2, 2: 6}, true},
-		{"zero-duration candidates split equally",
-			[]harvest.DispatchWindow{dw(t, 31, "a1", "00:10:00", "00:10:00"), dw(t, 32, "a1", "00:10:00", "00:10:00")},
-			rec("a1", "00:15:00", 4), map[int64]int64{31: 2, 32: 2}, true},
-		{"an open window weights only what it has already covered",
-			[]harvest.DispatchWindow{dw(t, 41, "a1", "00:10:00", "00:11:00"), dw(t, 42, "a1", "00:10:00", "")},
-			rec("a1", "00:10:30", 9), map[int64]int64{41: 6, 42: 3}, true},
-		{"the remainder spreads one unit per largest share across three",
-			[]harvest.DispatchWindow{dw(t, 51, "", "00:10:00", "00:11:00"), dw(t, 52, "", "00:10:00", "00:11:00"), dw(t, 53, "", "00:10:00", "00:11:00")},
-			rec("", "00:10:30", 5), map[int64]int64{51: 2, 52: 2, 53: 1}, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			for _, order := range permuteWindows(tc.windows) {
-				deltas := dispatchDeltas(t, order, tc.recs)
-				got := inputByRun(deltas, func(d harvest.DispatchDelta) int64 { return d.Tokens.Sidechain.Input })
-				if !reflect.DeepEqual(got, tc.want) {
-					t.Errorf("order %v: sidechain input = %v, want %v", dispatchIDs(order), got, tc.want)
-				}
-				var wantShares int64
-				if tc.apportions {
-					wantShares = 1
-				}
-				for id := range tc.want {
-					if got := deltas[id].ApportionedRecords; got != wantShares {
-						t.Errorf("order %v: dispatch %d apportioned records = %d, want %d", dispatchIDs(order), id, got, wantShares)
-					}
-				}
-			}
-		})
-	}
-}
-
-func TestApportionmentConservesEveryTokenKind(t *testing.T) {
-	t.Parallel()
-	r := harvest.Record{Timestamp: clk(t, "00:10:30"), SessionID: mainSessionID, IsSidechain: true, Usage: harvest.Usage{InputTokens: 5, OutputTokens: 7}}
-	deltas := dispatchDeltas(t, []harvest.DispatchWindow{dw(t, 21, "", "00:10:00", "00:11:00"), dw(t, 22, "", "00:10:00", "00:11:00")}, []harvest.Record{r})
-	a, b := deltas[21].Tokens.Sidechain, deltas[22].Tokens.Sidechain
-	if a.Input+b.Input != 5 || a.Output+b.Output != 7 {
-		t.Errorf("shares = %+v and %+v, want input 5 and output 7 conserved", a, b)
-	}
-}
-
-func TestSplitInt64LargestRemainderSpreads(t *testing.T) {
-	t.Parallel()
-	if got := harvest.SplitInt64ForTest(5, []float64{1, 1, 1}); !reflect.DeepEqual(got, []int64{2, 2, 1}) {
-		t.Errorf("split(5, [1 1 1]) = %v, want [2 2 1]", got)
-	}
-	if got := harvest.SplitInt64ForTest(100, []float64{1, 2, 3.3}); !reflect.DeepEqual(got, []int64{16, 32, 52}) {
-		t.Errorf("split(100, [1 2 3.3]) = %v, want [16 32 52]", got)
-	}
-}
-
-func TestBestDispatchWindowSplitsAResumedAgentByTime(t *testing.T) {
+// One agent id on two rows: each record goes to the latest row begun by its
+// time, main-thread records to neither.
+func TestAttributeAgentFileRecordsSplitsAResumedAgentByTime(t *testing.T) {
 	t.Parallel()
 	t0 := mustParse(t, "2026-11-14T12:00:00Z")
 	at := func(m int) time.Time { return t0.Add(time.Duration(m) * time.Minute) }
-	e1, e2 := at(10), at(14)
 	windows := []harvest.DispatchWindow{
-		{DispatchID: 1, AgentID: "a1", StartedAt: t0, EndedAt: &e1},
-		{DispatchID: 2, AgentID: "a1", StartedAt: at(12), EndedAt: &e2},
+		{DispatchID: 1, AgentID: "a1", StartedAt: t0, EndedAt: ptrTime(at(10))},
+		{DispatchID: 2, AgentID: "a1", StartedAt: at(12), EndedAt: ptrTime(at(14))},
 	}
-	for _, tc := range []struct {
-		m    int
-		want int64
-	}{{13, 2}, {5, 1}} {
-		if w, ok, _ := harvest.BestDispatchWindow(windows, "a1", at(tc.m)); !ok || w.DispatchID != tc.want {
-			t.Errorf("record at t0+%dm: window %d ok=%v, want %d", tc.m, w.DispatchID, ok, tc.want)
-		}
+	rec := func(m int, input int64) harvest.Record {
+		r := opusInput(at(m), input)
+		r.IsSidechain, r.AgentID = true, "a1"
+		return r
+	}
+	deltas := harvest.AttributeAgentFileRecordsForTest(windows, []harvest.Record{
+		rec(13, 200), rec(5, 1), rec(11, 4), rec(12, 30), opusInput(at(5), 1000),
+	})
+	got := inputByRun(deltas, func(d harvest.DispatchDelta) int64 { return d.Tokens.Main.Input + d.Tokens.Sidechain.Input })
+	if want := map[int64]int64{1: 5, 2: 230}; !reflect.DeepEqual(got, want) {
+		t.Errorf("input by row = %v, want %v", got, want)
 	}
 }
 
@@ -765,8 +427,7 @@ func agentLine(ts, session, agent, model string) string {
 }
 
 // A batch read from a per-agent transcript credits the dispatch rows its
-// file's agentId resolves to, never entering the session-keyed window
-// inference (which holds no windows here: a merge on row 7 proves the route).
+// file's agentId resolves to.
 func TestAttributeDispatchesRoutesAgentFileBatchesDirectly(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -791,12 +452,70 @@ func TestAttributeDispatchesRoutesAgentFileBatchesDirectly(t *testing.T) {
 	}
 }
 
+// A coordinator's run and a later executor's run, begun under different session
+// tokens, are open at once in one session. A Window carries no token: messages
+// after the executor's begin go to its run, whichever agent sent them, and the
+// executor's dispatch row gets its own usage by agent id.
+func TestConcurrentCoordinatorAndExecutorRunsAttributeByStart(t *testing.T) {
+	t.Parallel()
+	const session, coordinator, executor = "sess-parent", 1, 2
+	dir := t.TempDir()
+	sub := filepath.Join(dir, session, "subagents")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatalf("mkdir subagents: %v", err)
+	}
+	mainLine := func(ts string, input int) string {
+		return fmt.Sprintf(`{"type":"assistant","timestamp":%q,"sessionId":%q,"message":{"model":"claude-opus-5","usage":{"input_tokens":%d}}}`+"\n", ts, session, input)
+	}
+	for path, body := range map[string]string{
+		filepath.Join(dir, session+".jsonl"):        mainLine("2026-01-01T10:01:00Z", 3) + mainLine("2026-01-01T10:06:00Z", 5),
+		filepath.Join(sub, "agent-agent-one.jsonl"): agentLine("2026-01-01T10:07:00Z", session, "agent-one", "claude-opus-5"),
+	} {
+		// The harness writes an effort on every line; only a served one is a dispatch row's.
+		body = strings.ReplaceAll(body, `{"type":"assistant",`, `{"type":"assistant","effort":"high",`)
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatalf("write %s: %v", path, err)
+		}
+	}
+	stages := &fakeWindowSource{bySession: map[string][]harvest.Window{session: {
+		{StageRunID: coordinator, SessionID: session, StartedAt: clk(t, "10:00:00")},
+		{StageRunID: executor, SessionID: session, StartedAt: clk(t, "10:05:00")},
+	}}}
+	agents := &fakeAgentWindowSource{byAgent: map[string][]harvest.DispatchWindow{
+		"agent-one": {{DispatchID: 7, AgentID: "agent-one", StartedAt: clk(t, "10:05:00")}},
+	}}
+	sink, dispatchSink := newFakeHarvestSink(), &fakeDispatchMetricsSink{}
+	w := harvest.NewWatcher([]harvest.Source{harvest.NewClaudeSource(dir)}, sink,
+		harvest.NewAttributor(stages), agentFileDeps{src: agents, sink: dispatchSink}, nil)
+	if _, err := w.RunOnce(context.Background()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	if got := sink.totals[coordinator]; got.Main.Input != 3 || got.Sidechain.Input != 0 {
+		t.Errorf("coordinator's run = %+v, want main input 3 only", got)
+	}
+	if got := sink.totals[executor]; got.Main.Input != 5 || got.Sidechain.Input != 9 {
+		t.Errorf("executor's run = %+v, want main input 5, sidechain input 9", got)
+	}
+	if len(dispatchSink.patches) != 1 || len(dispatchSink.patches[7]) != 1 {
+		t.Fatalf("dispatch patches = %v, want one, on row 7", dispatchSink.patches)
+	}
+	var patch harvest.MetricsPatch
+	if err := json.Unmarshal(dispatchSink.patches[7][0], &patch); err != nil {
+		t.Fatalf("unmarshal the row's patch: %v", err)
+	}
+	if patch.Tokens.Main.Input+patch.Tokens.Sidechain.Input != 9 {
+		t.Errorf("dispatch row's tokens = %+v, want the agent's own input 9", patch.Tokens)
+	}
+	if patch.Effort != "" {
+		t.Errorf("dispatch row's effort = %q, want none from a Claude transcript", patch.Effort)
+	}
+}
+
 // internal/records restates the unattributed reason strings because it must
 // not import this package; a renamed reason would fall through to its verbatim branch.
 func TestUnattributedReasonStringsMatchTheLedgersCopy(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ reason, extra, want string }{
-		{harvest.ReasonSettleDroppedForTest, "", "cost unattributed — settle candidates overflowed"},
 		{harvest.ReasonDispatchMetaGaveUpForTest, "", "cost unattributed — dispatch-meta sidecar never arrived"},
 	} {
 		t.Run(tc.reason, func(t *testing.T) {

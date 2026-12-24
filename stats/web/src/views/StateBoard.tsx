@@ -45,9 +45,9 @@ export const NO_FILTERS: Filters = { project: null, states: new Set(), period: "
 /** A row's key: project and change name, joined by a character neither may hold, so no two rows share one. */
 export const rowKey = (r: Pick<StateBoardRow, "projectKey" | "name">) => `${r.projectKey}\u0000${r.name}`;
 
-/** Pipeline-fix and self-review sub-runs are not changes of their own. */
+/** Pipeline-fix runs are not changes of their own. */
 export function isPipelineFix(row: Pick<StateBoardRow, "name">): boolean {
-  return row.name.startsWith("pipeline-fix-") || row.name.startsWith("self-review-");
+  return row.name.startsWith("pipeline-fix-");
 }
 
 /** The rows in the period, those also matching project and search, and those also in a chosen state. */
@@ -109,7 +109,6 @@ export function StatePill({ row }: { row: Parameters<typeof phase>[0] & Pick<Sta
 function RunningCard({ row, now }: { row: StateBoardRow; now: number }) {
   if (isInteractive(row) && interactiveWaiting(row)) return <WaitingCard row={row} now={now} />;
   const { done, total } = taskCount(row);
-  const review = row.selfReviewTasks;
   const request = isInteractive(row) ? currentRequest(row) : undefined;
   const task = request ? `Request ${request.n}: ${request.title}` : runningTask(row);
   // The subagents running beside main.
@@ -170,7 +169,8 @@ function RunningCard({ row, now }: { row: StateBoardRow; now: number }) {
         <span title={row.projectKey}>{projectLabel(row.projectKey)}</span>
         <span className="lb-num">
           {isInteractive(row) ? "requests" : "tasks"} {total === undefined ? "—" : `${done}/${total}`}
-          {review && ` · self-review tasks ${review.filter((t) => t.state === "done").length}/${review.length}`} · {formatUsd(row.costUsd)}
+          {" · "}
+          {formatUsd(row.costUsd)}
         </span>
       </div>
     </div>

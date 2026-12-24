@@ -95,7 +95,7 @@ func TestResidualLeavesUnheaderedRunsOutOfMain(t *testing.T) {
 		rcRun(t, "flow.review", `{"cost_usd":10,"dispatches":{"a":{"cost_usd":3}}}`),
 		rcRun(t, "flow.review", `{"dispatches":{"b":{"cost_usd":100}}}`),
 	}
-	r := residualCosts(runs, nil, rcCosts("a", 3.0, "b", 100.0), nil)
+	r := residualCosts(runs, nil, rcCosts("a", 3.0, "b", 100.0))
 	if r.main == nil || *r.main != 7 {
 		t.Errorf("main = %v, want 7", r.main)
 	}
@@ -106,122 +106,38 @@ func TestResidualCountsAMultiRunAgentOnce(t *testing.T) {
 		rcRun(t, "flow.review", `{"cost_usd":10,"dispatches":{"a":{"cost_usd":1}}}`),
 		rcRun(t, "flow.review", `{"cost_usd":10,"dispatches":{"a":{"cost_usd":2}}}`),
 	}
-	r := residualCosts(runs, nil, rcCosts("a", 3.0), nil)
-	rcJSON(t, r.unrecorded, `[{"role":"other","count":1,"cost":3,"models":"unknown ×1"}]`)
+	r := residualCosts(runs, nil, rcCosts("a", 3.0))
+	rcJSON(t, r.unrecorded, `{"count":1,"cost":3,"models":"unknown ×1"}`)
 }
 
 func TestResidualLabelsAnUnrecordedAgentByModelVersion(t *testing.T) {
-	runs := []store.StageRun{rcRun(t, "flow.review", `{"cost_usd":1,"dispatches":{"a":{"cost_usd":1,"description":"runner-4 x","model":"haiku","modelVersion":"claude-haiku-5-5","agent_type":"flow-medium"}}}`)}
-	r := residualCosts(runs, nil, rcCosts("a", 1.0), nil)
-	if got := r.unrecorded[0].Models; got != "haiku 5.5 · medium ×1" {
+	runs := []store.StageRun{rcRun(t, "flow.review", `{"cost_usd":1,"dispatches":{"a":{"cost_usd":1,"model":"haiku","modelVersion":"claude-haiku-5-5","agent_type":"flow-medium"}}}`)}
+	r := residualCosts(runs, nil, rcCosts("a", 1.0))
+	if got := r.unrecorded.Models; got != "haiku 5.5 · medium ×1" {
 		t.Errorf("models = %q", got)
 	}
 }
 
-func TestResidualTakesAnExplorersEffortFromThePolicy(t *testing.T) {
-	runs := []store.StageRun{rcRun(t, "flow.plan", `{"dispatches":{"a":{"cost_usd":1,"description":"Explore x","model":"claude-opus-5-5"}}}`)}
-	for name, c := range map[string]struct {
-		pairs []string
-		want  string
-	}{
-		"one effort":     {[]string{"opus/Explore@low", "sonnet/Explore@high"}, "opus 5.5 · low ×1"},
-		"two efforts":    {[]string{"opus/Explore@low", "opus/Explore@high"}, "opus 5.5 ×1"},
-		"one unnamed":    {[]string{"opus/Explore@low", "opus/Explore"}, "opus 5.5 ×1"},
-		"flow agent":     {[]string{"opus/flow-planner-high"}, "opus 5.5 · high ×1"},
-		"no such family": {[]string{"sonnet/Explore@high"}, "opus 5.5 ×1"},
-		"agy pairs too":  {[]string{"opus/Explore@low", "agy/flash_lite", "agy/flash", "agy/pro", "agy/inherit"}, "opus 5.5 · low ×1"},
-	} {
-		r := residualCosts(runs, nil, rcCosts("a", 1.0), map[string][]string{"explorer": c.pairs})
-		if got := r.unrecorded[0].Models; got != c.want {
-			t.Errorf("%s: models = %q, want %q", name, got, c.want)
-		}
-	}
-}
-
 func TestResidualSumsTheUnclaimedAgentsAsUnattributed(t *testing.T) {
-	r := residualCosts(nil, []costStep{{agentID: "c"}}, rcCosts("a", 1.0, "b", 2.0, "c", 4.0), nil)
+	r := residualCosts(nil, []costStep{{agentID: "c"}}, rcCosts("a", 1.0, "b", 2.0, "c", 4.0))
 	if r.unattributed == nil || *r.unattributed != 3 {
 		t.Errorf("unattributed = %v, want 3", r.unattributed)
 	}
 }
 
-func TestResidualKeepsThePolicyEffortToExplorers(t *testing.T) {
-	runs := []store.StageRun{rcRun(t, "flow.review", `{"dispatches":{"a":{"cost_usd":1,"description":"runner-4 x","model":"claude-opus-5-5"}}}`)}
-	r := residualCosts(runs, nil, rcCosts("a", 1.0), map[string][]string{"runner": {"opus/Explore@low"}, "explorer": {"opus/Explore@low"}})
-	rcJSON(t, r.unrecorded, `[{"role":"runner","count":1,"cost":1,"models":"opus 5.5 ×1"}]`)
-}
-
-func TestUnrecordedRole(t *testing.T) {
-	cases := []struct{ desc, agentType, want string }{
-		{"fix-visual-4 remaining frame copy and TF3", "", "fixer"},
-		{"rebaseline-2 CC11 CC12", "", "fixer"},
-		{"runner-4 re-run visual list after rebaseline", "", "runner"},
-		{"live check re-run scenario 2 on fresh build", "", "live-check"},
-		{"gated-status-sweep old findings F1-F48", "", "other"},
-		{"Explore frontend screens", "", "explorer"},
-		{"pipeline-fix-98 fix-r1 stale citations", "", "pipeline-fix"},
-		{"pipeline-fix-98 review-r1", "", "pipeline-fix"},
-		{"Frontend runner gap table", "Explore", "explorer"},
-		{"panel-1-primary review r26", "", "panel-reviewer"},
-		{"panel-1-failure-modes review r27", "", "panel-reviewer"},
-		{"panel-2-primary rerun r26", "", "panel-rerun"},
-		{"panel-2-mutation re-run r27", "", "panel-rerun"},
-		{"operator-3 request 28", "", "operator-asked"},
-		{"designer-2 draw empty state", "", "designer"},
-		{"visual-verify-1 screenshots", "", "visual-verifier"},
-		{"qa-1 checklist", "", "qa-tester"},
-		{"self-review-kan-1-pass", "", "self-review-pass"},
+func TestUnrecordedSpendIsOneLine(t *testing.T) {
+	runs := []store.StageRun{rcRun(t, "flow.implement", `{"cost_usd":10,"dispatches":{
+		"a":{"cost_usd":1,"description":"runner-4 x","model":"claude-opus-5-5"},
+		"b":{"cost_usd":2,"description":"Explore x","model":"claude-sonnet-5-5","agent_type":"flow-low"},
+		"c":{"cost_usd":3,"description":"fix-1","model":"claude-opus-5-5"}}}`)}
+	got := attributeRunCosts(runCostInput{runs: runs})
+	rcJSON(t, got.Main.Unrecorded, `{"count":3,"models":"opus 5.5 ×2, sonnet 5.5 · low ×1","cost":6}`)
+	if len(got.Main.Roles) != 0 || *got.Main.Cost != 10 || *got.Main.Main != 4 {
+		t.Errorf("roles %v cost %v main %v", got.Main.Roles, *got.Main.Cost, *got.Main.Main)
 	}
-	for _, c := range cases {
-		if got := unrecordedRole(c.desc, c.agentType); got != c.want {
-			t.Errorf("unrecordedRole(%q, %q) = %q, want %q", c.desc, c.agentType, got, c.want)
-		}
+	if got.SelfReview.Unrecorded != nil {
+		t.Errorf("self-review unrecorded = %+v", got.SelfReview.Unrecorded)
 	}
-}
-
-func TestPanelBucketDispatches(t *testing.T) {
-	runs := []store.StageRun{rcRun(t, "flow.review", `{"dispatches":{
-		"b":{"description":"panel-1-test-sanity rerun","model":"sonnet","agent_type":"flow-low"},
-		"a":{"description":"panel-0-primary review","model":"opus","agent_type":"flow-high"},
-		"c":{"description":"panel-0-x review","model":"opus","agent_type":"flow-high"},
-		"d":{"description":"fix-visual-4 something","model":"opus"},
-		"e":{"description":"panel-2-Bad review","model":"opus"},
-		"f":{"description":"panel-0-explore review","model":"opus"},
-		"g":{"description":"panel-0-no-model review"}}}`)}
-	rows := panelBucketDispatches(runs, []records.Dispatch{{ID: 1, AgentID: "c", Role: "reviewer", Key: "panel-0-x", Model: "opus"}})
-	var got [][4]string
-	for _, r := range rows {
-		got = append(got, [4]string{r.Key, r.Role, r.Model, r.Effort})
-		if r.ID >= 0 {
-			t.Errorf("id %d is not negative", r.ID)
-		}
-	}
-	want := [][4]string{
-		{"panel-0-primary", "reviewer", "opus", "high"},
-		{"panel-0-explore", "reviewer", "opus", ""},
-		{"panel-1-test-sanity", "reviewer", "sonnet", "low"},
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("rows = %v, want %v", got, want)
-	}
-	if !rows[2].StartedAt.After(rows[0].StartedAt) {
-		t.Error("round 1 does not start after round 0")
-	}
-}
-
-func TestMergeUnrecorded(t *testing.T) {
-	roles := []runRoleCost{{Role: "fixer", Count: 1, Models: "opus ×1 (—)"}, {Role: "runner", Count: 2, Models: "haiku ×2 ($1.00)", Cost: rcFloat(1)}}
-	merged, rest := mergeUnrecorded(roles, []unrecordedCost{
-		{Role: "fixer", Count: 2, Models: "opus ×1, sonnet ×1", Cost: 3},
-		{Role: "other", Count: 1, Models: "unknown ×1", Cost: 2},
-	})
-	if m := merged[0]; m.Count != 3 || m.Cost == nil || *m.Cost != 3 || m.Models != "opus ×1 (—), opus ×1 unrecorded, sonnet ×1 unrecorded" {
-		t.Errorf("fixer = %+v", m)
-	}
-	if !reflect.DeepEqual(merged[1], roles[1]) {
-		t.Errorf("runner changed: %+v", merged[1])
-	}
-	rcJSON(t, rest, `[{"role":"other","count":1,"models":"unknown ×1","cost":2}]`)
 }
 
 func TestHeadlessRoles(t *testing.T) {
@@ -287,7 +203,7 @@ func TestRoleSummaryListsTheCommonestModelFirst(t *testing.T) {
 func TestPhaseStepsPutsADispatchStartingWithARunInThatRun(t *testing.T) {
 	plan, impl := rcRun(t, "flow.plan", `{}`), rcRun(t, "flow.implement", `{}`)
 	impl.StartedAt = plan.StartedAt.Add(time.Minute + 200*time.Microsecond)
-	got := phaseSteps([]store.StageRun{plan, impl}, []records.Dispatch{{StartedAt: plan.StartedAt.Add(time.Minute)}}, false)
+	got := phaseSteps([]store.StageRun{plan, impl}, []records.Dispatch{{StartedAt: plan.StartedAt.Add(time.Minute)}})
 	if len(got) != 1 || got[0].stage != "flow.implement" {
 		t.Errorf("steps = %+v, want one in flow.implement", got)
 	}
@@ -312,7 +228,7 @@ func TestPanelMainResidual(t *testing.T) {
 		"at":    {`{"cost_usd":0.005}`, true},
 		"above": {`{"cost_usd":0.006}`, true},
 	} {
-		p := panelCosts([]store.StageRun{rcRun(t, "flow.plan", `{"cost_usd":0.005}`), rcRun(t, "flow.implement", c.other)}, nil, nil, nil)
+		p := panelCosts([]store.StageRun{rcRun(t, "flow.plan", `{"cost_usd":0.005}`), rcRun(t, "flow.implement", c.other)}, nil, nil)
 		if p.Planner == nil || p.Planner.Cost == nil || *p.Planner.Cost != 0.005 {
 			t.Fatalf("%s: planner = %+v", name, p.Planner)
 		}
@@ -323,8 +239,8 @@ func TestPanelMainResidual(t *testing.T) {
 }
 
 func TestPanelCostsHeaderCarriesHeadless(t *testing.T) {
-	p := panelCosts([]store.StageRun{rcRun(t, "flow.review", `{"cost_usd":1}`)}, nil, []store.HeadlessRow{{Role: "decider", Model: "opus", Effort: "low", CostUSD: rcFloat(0.5)}}, nil)
-	rcJSON(t, p, `{"cost":1.5,"planner":null,"roles":[],"unrecorded":[],"headless":[{"role":"decider","count":1,"models":"opus · low ×1","cost":0.5}],"unattributed":null,"main":1}`)
+	p := panelCosts([]store.StageRun{rcRun(t, "flow.review", `{"cost_usd":1}`)}, nil, []store.HeadlessRow{{Role: "decider", Model: "opus", Effort: "low", CostUSD: rcFloat(0.5)}})
+	rcJSON(t, p, `{"cost":1.5,"planner":null,"roles":[],"unrecorded":null,"headless":[{"role":"decider","count":1,"models":"opus · low ×1","cost":0.5}],"unattributed":null,"main":1}`)
 }
 
 func TestAttributeRunCostsSplitsPanelsByPhase(t *testing.T) {
@@ -339,15 +255,13 @@ func TestAttributeRunCostsSplitsPanelsByPhase(t *testing.T) {
 		run("flow.self-review", "11:00:00", `{"cost_usd":2}`),
 	}
 	in := runCostInput{
-		change: "kan-1",
-		runs:   runs,
+		runs: runs,
 		dispatches: []records.Dispatch{
 			{AgentID: "b", Role: "self-review-pass", Model: "opus", StartedAt: at("11:30:00")},
 			{AgentID: "a", Role: "implementer", Model: "opus", StartedAt: at("10:30:00")},
 			{Role: "early", Model: "opus", StartedAt: at("09:00:00")},
+			{Role: "fixer", Model: "opus", StartedAt: at("11:40:00")},
 		},
-		subRuns:       []store.StageRun{run("flow.self-review", "12:00:00", `{"cost_usd":4}`)},
-		subDispatches: []records.Dispatch{{Role: "fixer", Model: "opus", StartedAt: at("12:30:00")}},
 	}
 	got := attributeRunCosts(in)
 	roles := func(p *panelCost) (out []string) {
@@ -359,18 +273,8 @@ func TestAttributeRunCostsSplitsPanelsByPhase(t *testing.T) {
 	if r := roles(&got.Main); !reflect.DeepEqual(r, []string{"implementer"}) || *got.Main.Cost != 3 {
 		t.Errorf("main roles %v cost %v", r, *got.Main.Cost)
 	}
-	if r := roles(got.SelfReview); !reflect.DeepEqual(r, []string{"self-review-pass", "fixer"}) || *got.SelfReview.Cost != 6 {
+	if r := roles(&got.SelfReview); !reflect.DeepEqual(r, []string{"self-review-pass", "fixer"}) || *got.SelfReview.Cost != 2 {
 		t.Errorf("self-review roles %v cost %v", r, *got.SelfReview.Cost)
-	}
-	if len(got.PanelDispatches) != 1 || got.PanelDispatches[0].Key != "panel-0-primary" {
-		t.Errorf("panel dispatches = %+v", got.PanelDispatches)
-	}
-
-	// A sub-run's own page is one Main panel over every phase.
-	in.change, in.subRuns, in.subDispatches = "self-review-kan-1", nil, nil
-	got = attributeRunCosts(in)
-	if got.SelfReview != nil || *got.Main.Cost != 5 || len(got.Main.Roles) != 2 {
-		t.Errorf("sub-run page = %+v", got)
 	}
 }
 
@@ -409,13 +313,13 @@ func TestAttributeRunCostsServesEachDispatchsPhaseAndModelLabels(t *testing.T) {
 	sr.StartedAt = plan.StartedAt.Add(time.Hour)
 	before := records.Dispatch{Key: "early", Role: "explorer", Model: "haiku", StartedAt: plan.StartedAt.Add(-time.Minute)}
 	inPlan := records.Dispatch{Key: "plan-1", Role: "planner", Model: "opus", Effort: "default", StartedAt: plan.StartedAt.Add(time.Minute), Metrics: json.RawMessage(`{"effort":"high","modelVersion":"claude-opus-5-5"}`)}
-	inSub := records.Dispatch{Key: "self-review-1", Role: "reviewer", Model: "sonnet", Effort: "low", StartedAt: sr.StartedAt.Add(time.Minute)}
-	got := attributeRunCosts(runCostInput{change: "kan-1-a", runs: []store.StageRun{plan}, dispatches: []records.Dispatch{inPlan, before}, subRuns: []store.StageRun{sr}, subDispatches: []records.Dispatch{inSub}})
+	inReview := records.Dispatch{Key: "self-review-1", Role: "reviewer", Model: "sonnet", Effort: "low", StartedAt: sr.StartedAt.Add(time.Minute)}
+	got := attributeRunCosts(runCostInput{runs: []store.StageRun{plan, sr}, dispatches: []records.Dispatch{inPlan, before, inReview}})
 	var steps []string
 	for _, s := range got.Steps {
-		steps = append(steps, fmt.Sprintf("%d %t %s %s", s.Dispatch, s.Sub, s.Stage, s.Effort))
+		steps = append(steps, fmt.Sprintf("%d %s %s", s.Dispatch, s.Stage, s.Effort))
 	}
-	rcJSON(t, steps, `["0 false flow.plan high","0 true flow.self-review low"]`)
+	rcJSON(t, steps, `["0 flow.plan high","2 flow.self-review low"]`)
 	rcJSON(t, got.Models, `{"haiku":"haiku","opus":"opus 5.5","sonnet":"sonnet"}`)
 	b, err := json.Marshal(got.Steps[0])
 	if err != nil {

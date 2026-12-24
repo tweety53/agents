@@ -83,13 +83,15 @@ func TestProjectSettingsLoad(t *testing.T) {
 	}
 }
 
-// unskilledRoles are the roles no skill dispatches: the main session's planner and the two a guard
-// runs itself.
-var unskilledRoles = []string{"planner", "decider", "pair-judge"}
+// mainSessionRole is the main session's own role: nothing dispatches it, so it needs no caller.
+const mainSessionRole = "planner"
+
+// guardRoles are the roles a guard runs itself, so no skill dispatches them.
+var guardRoles = []string{"decider", "pair-judge"}
 
 // TestEveryPolicyRoleHasACaller: every role of modelpolicy.Roles is dispatched by a skill's
-// `Role: <id>` line or `pair-judge <id>` call, or, for unskilledRoles, named as a string literal in
-// a guard — so a role nothing dispatches is retired rather than left in the policy.
+// `Role: <id>` line or `pair-judge <id>` call, or, for guardRoles, named as a string literal in
+// a guard; mainSessionRole is exempt — so a role nothing dispatches is retired rather than left in the policy.
 func TestEveryPolicyRoleHasACaller(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
@@ -106,7 +108,10 @@ func TestEveryPolicyRoleHasACaller(t *testing.T) {
 	}
 	for _, e := range modelpolicy.Roles {
 		id := e.Role
-		if slices.Contains(unskilledRoles, id) {
+		if id == mainSessionRole {
+			continue
+		}
+		if slices.Contains(guardRoles, id) {
 			if !strings.Contains(code.String(), `"`+id+`"`) {
 				t.Errorf("role %s has no caller: no guard names it", id)
 			}

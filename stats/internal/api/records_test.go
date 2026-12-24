@@ -333,6 +333,9 @@ func recordsPath(project, change string) string {
 	return "/api/v1/records/" + project + "/" + change
 }
 
+// dispatchKeys is a valid key of each role the tests dispatch.
+var dispatchKeys = map[string]string{"implementer": "task-3", "fixer": "fix-1", "panel-reviewer": "panel-1-primary"}
+
 // dispatchBody is the wire body a dispatch POST carries: every field the
 // dispatcher knows at close, with seq deliberately absent -- the store
 // allocates it.
@@ -341,7 +344,7 @@ func dispatchBody(role, model string) map[string]any {
 		"taskId":       "3",
 		"role":         role,
 		"model":        model,
-		"key":          "task-3-" + role,
+		"key":          dispatchKeys[role],
 		"commitSha":    "abc1234",
 		"outcome":      "completed",
 		"sessionToken": "mf-record-api",
@@ -491,6 +494,18 @@ func TestRecordDispatchRoute(t *testing.T) {
 	if next.Seq != 2 || len(fs.dispatches) != 2 {
 		t.Errorf("second seq = %d with %d rows, want 2 and 2", next.Seq, len(fs.dispatches))
 	}
+	if next.Kind != "panel" || next.Round == nil || *next.Round != 1 || next.Slot != "primary" {
+		t.Errorf("panel row = %+v, want kind panel, round 1 and slot primary from its key", next)
+	}
+	body := dispatchBody("fixer", "opus")
+	body["key"] = "recommit-7-2" // the body's own task is 3
+	if got := decodeBody[records.Dispatch](t, recPost(t, ts, "/dispatches", body, http.StatusCreated)); got.Kind != "recommit" || got.TaskID != "7" {
+		t.Errorf("recommit row = %+v, want kind recommit and task 7 from its key", got)
+	}
+	body["key"] = "panel-fix-1-2"
+	if got := decodeBody[records.Dispatch](t, recPost(t, ts, "/dispatches", body, http.StatusCreated)); got.Kind != "panel-fix" || got.Part != "2" {
+		t.Errorf("chunked panel fix row = %+v, want kind panel-fix and part 2 from its key", got)
+	}
 }
 
 // Caller mistakes answer 400 (never the 500 the client would journal for a
@@ -499,9 +514,9 @@ func TestRecordDispatchRoute(t *testing.T) {
 func TestRecordRoutesRefuseBadRequests(t *testing.T) {
 	t.Parallel()
 	ts, fs := recordTestServer(t, "proj", "kan-1")
-	slot := func(s string) map[string]any {
-		b := dispatchBody("panel-reviewer", "opus")
-		b["slot"], b["key"] = s, "panel-1-"+s
+	keyed := func(role, key string) map[string]any {
+		b := dispatchBody(role, "opus")
+		b["key"] = key
 		return b
 	}
 	for _, tc := range []struct {
@@ -514,12 +529,13 @@ func TestRecordRoutesRefuseBadRequests(t *testing.T) {
 		{"finding, not JSON", "/findings", `{"ref":`, ""},
 		{"finding, an unknown field", "/findings", `{"ref":"F1","round":0,"slot":"principles","severity":"important","note":"n","status":"open","blame":"me"}`, ""},
 		{"dispatch without a model", "/dispatches", dispatchBody("implementer", ""), "both required"},
-		{"bare exp- slot", "/dispatches", slot("exp-"), "not a review-panel slot"},
+		{"another role's key", "/dispatches", keyed("implementer", "fix-1"), "task-"},
+		{"an invented key", "/dispatches", keyed("fixer", "panel-fix-3-be"), "panel-fix-"},
+		{"a retired slot", "/dispatches", keyed("panel-reviewer", "panel-1-principles"), "fix-review-"},
+		{"no key", "/dispatches", keyed("implementer", ""), "task-"},
 		{"verifier role", "/dispatches", dispatchBody("verifier", "opus"), "not a role of the roles table"},
 		{"legacy reviewer role", "/dispatches", dispatchBody("reviewer", "opus"), "not a role of the roles table"},
 		{"finding severity High", "/findings", findingWith("High"), "not critical, important or minor"},
-		{"per-task reviewer key as slot", "/dispatches", slot("task-27+28-reviewer"), ""},
-		{"self-review pass as slot", "/dispatches", slot("primary+self-review-pass"), ""},
 		{"end without a key", "/dispatches/end", map[string]any{"sessionToken": "mf-record-api"}, ""},
 		{"end without a session token", "/dispatches/end", map[string]any{"key": "task-3-implementer"}, ""},
 	} {
@@ -542,9 +558,6 @@ func TestRecordRoutesRefuseBadRequests(t *testing.T) {
 		t.Errorf("the store was called %d times, want 0", fs.recordCalls)
 	}
 
-	for _, s := range []string{"primary+principles", "mutation+exp-test-sanity", "primary+test-proof"} {
-		recPost(t, ts, "/dispatches", slot(s), http.StatusCreated)
-	}
 	fs.recordDispatchErr = fmt.Errorf("%w: %q is a placeholder word", store.ErrAgentIDInvalid, "pending")
 	body := dispatchBody("implementer", "opus")
 	body["agentId"] = "pending"
@@ -570,7 +583,7 @@ func TestDispatchRouteStampsAZeroInstant(t *testing.T) {
 		t.Errorf("supplied startedAt = %s, want %s kept", got, supplied)
 	}
 
-	end := dispatchEndBody("task-3-implementer")
+	end := dispatchEndBody("task-3")
 	delete(end, "endedAt")
 	recPost(t, ts, "/dispatches/end", end, http.StatusOK)
 	closed := fs.dispatches[0].dispatch
@@ -585,7 +598,7 @@ func TestEndDispatchRouteClosesTheRowItsBeginOpened(t *testing.T) {
 	t.Parallel()
 	ts, _ := recordTestServer(t, "proj", "kan-1")
 	opened := decodeBody[records.Dispatch](t, recPost(t, ts, "/dispatches", dispatchBody("implementer", "opus"), http.StatusCreated))
-	closed := decodeBody[records.Dispatch](t, recPost(t, ts, "/dispatches/end", dispatchEndBody("task-3-implementer"), http.StatusOK))
+	closed := decodeBody[records.Dispatch](t, recPost(t, ts, "/dispatches/end", dispatchEndBody("task-3"), http.StatusOK))
 	if closed.ID != opened.ID || closed.Seq != opened.Seq || closed.EndedAt == nil || closed.CommitSHA != "def5678" || closed.Outcome != "completed" {
 		t.Errorf("closed = %+v, want the opened row %d/seq %d closed with def5678/completed", closed, opened.ID, opened.Seq)
 	}
@@ -607,7 +620,7 @@ func TestDispatchEndAgentID(t *testing.T) {
 				begin["agentId"] = tc.begin
 			}
 			recPost(t, ts, "/dispatches", begin, http.StatusCreated)
-			end := dispatchEndBody("task-3-implementer")
+			end := dispatchEndBody("task-3")
 			if tc.end != "" {
 				end["agentId"] = tc.end
 			}
@@ -639,9 +652,8 @@ func TestEndDispatchRouteTakesAStampedRowsEndFromItsAgent(t *testing.T) {
 
 	begin := dispatchBody("panel-reviewer", "opus")
 	begin["agentId"] = "a-slot"
-	begin["key"] = "task-3-reviewer"
 	recPost(t, ts, "/dispatches", begin, http.StatusCreated)
-	end := dispatchEndBody("task-3-reviewer")
+	end := dispatchEndBody("panel-1-primary")
 	delete(end, "endedAt")
 	recPost(t, ts, "/dispatches/end", end, http.StatusOK)
 	if got := fs.dispatches[0].dispatch.EndedAt; got == nil || !got.Equal(finished) {
@@ -691,6 +703,12 @@ func TestRunRecordRouteReturnsDispatchesAndFindingsInOrder(t *testing.T) {
 		t.Fatalf("GET record = %d (%s), want 200", code, body)
 	}
 	got := decodeBody[records.Run](t, []byte(body))
+	served := decodeBody[struct {
+		Dispatches []struct{ Label, Kind, Slot string }
+	}](t, []byte(body)).Dispatches
+	if want := "[{Implementing task 3 task } {Code review round 1: primary panel primary} {Fixing defect, round 1 fix }]"; fmt.Sprint(served) != want {
+		t.Errorf("served dispatches = %v, want %s", served, want)
+	}
 	var seqs []int
 	for _, d := range got.Dispatches {
 		seqs = append(seqs, d.Seq)

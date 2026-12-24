@@ -50,12 +50,6 @@ func assertAllRegistered(t *testing.T, path string) {
 	}
 }
 
-func backups(t *testing.T, dir string) []string {
-	t.Helper()
-	m, _ := filepath.Glob(filepath.Join(dir, "settings.json.*.bak"))
-	return m
-}
-
 func TestRegisterHooksIntoMissingFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")
 	out, err := runRegister(t, path)
@@ -66,9 +60,6 @@ func TestRegisterHooksIntoMissingFile(t *testing.T) {
 		t.Fatalf("want %d added lines, got %d:\n%s", registrationCount(), got, out)
 	}
 	assertAllRegistered(t, path)
-	if b := backups(t, filepath.Dir(path)); len(b) != 0 {
-		t.Fatalf("no file existed, so no backup is due; got %v", b)
-	}
 }
 
 func TestRegisterHooksIntoEmptyObject(t *testing.T) {
@@ -83,12 +74,8 @@ func TestRegisterHooksIntoEmptyObject(t *testing.T) {
 	if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o600 {
 		t.Fatalf("mode not kept: %v", fi.Mode())
 	}
-	b := backups(t, filepath.Dir(path))
-	if len(b) != 1 {
-		t.Fatalf("want one backup, got %v", b)
-	}
-	if got, _ := os.ReadFile(b[0]); string(got) != "{}\n" {
-		t.Fatalf("backup is not the old file: %q", got)
+	if got := entries(filepath.Dir(path)); !slices.Equal(got, []string{"settings.json"}) {
+		t.Fatalf("the merge left files behind: %v", got)
 	}
 }
 
@@ -227,9 +214,6 @@ func TestRegisterHooksTwiceIsIdempotent(t *testing.T) {
 	second, _ := os.ReadFile(path)
 	if !bytes.Equal(first, second) {
 		t.Fatalf("second run changed the file:\n%s\n---\n%s", first, second)
-	}
-	if b := backups(t, filepath.Dir(path)); len(b) != 0 {
-		t.Fatalf("an unchanged file needs no backup; got %v", b)
 	}
 }
 
@@ -602,32 +586,32 @@ func TestSetupGlobalInstallsTheRealRepo(t *testing.T) {
 	})
 }
 
-func TestSetupMovesAPreexistingSkillDirOutOfTheSkillsTree(t *testing.T) {
-	repo, home := fixtureRepo(t), t.TempDir()
-	stale := filepath.Join(home, ".claude/skills/demo-skill")
-	writeFile(t, filepath.Join(stale, "SKILL.md"), 0o644, "# stale copy\nSENTINEL-PREEXISTING-SKILL\n")
-	mustInstall(t, repo, home, "global")
-	mustSymlink(t, stale)
-	// `<name>.bak` beside it would still be found by a SKILL.md walk: two loadable skills of one name.
-	mustBeAbsent(t, stale+".bak")
-	kept, _ := filepath.Glob(filepath.Join(home, ".claude/skills-backup/demo-skill-*/SKILL.md"))
-	if len(kept) != 1 {
-		t.Fatalf("want one preserved copy outside the skills tree, got %v", kept)
+func TestSetupRefusesARealFileWhereItLinks(t *testing.T) {
+	repo := fixtureRepo(t)
+	writeFile(t, filepath.Join(repo, "agents/demo-agent.md"), 0o644, "# demo agent\n")
+	for _, c := range []struct{ inTheWay, file, command string }{
+		{".claude/skills/demo-skill", "/SKILL.md", "global"},
+		{".claude/agents/demo-agent.md", "", "global"},
+		{".claude/rules/agent-baseline.md", "", "global"},
+		{".gemini/config/skills/demo-skill", "/SKILL.md", "global"},
+		{".gemini/config/skills/demo-skill", "/SKILL.md", "antigravity"},
+		{".gemini/config/rules/agent-baseline.md", "", "antigravity"},
+		{".local/bin/flow-guard", "", "global"},
+		{".local/bin/flow-guard", "", "antigravity"},
+	} {
+		t.Run(c.inTheWay+" under "+c.command, func(t *testing.T) {
+			home := t.TempDir()
+			writeFile(t, filepath.Join(home, c.inTheWay+c.file), 0o644, "mine\n")
+			code, out := install(t, repo, home, nil, c.command)
+			if code == 0 {
+				t.Error("the run did not abort")
+			}
+			mustContain(t, "the refusal", out, "ERROR: ", filepath.Join(home, c.inTheWay))
+			if got := homeFiles(t, home); !reflect.DeepEqual(got, map[string]string{c.inTheWay + c.file: "mine\n"}) {
+				t.Errorf("the refused run changed the home: %q", got)
+			}
+		})
 	}
-	mustContain(t, "the preserved copy", readFile(t, kept[0]), "SENTINEL-PREEXISTING-SKILL")
-	mustNotContain(t, "the linked skill", readFile(t, filepath.Join(stale, "SKILL.md")), "SENTINEL-PREEXISTING-SKILL")
-}
-
-func TestSetupChecksTheRegisteredHooksTimeout(t *testing.T) {
-	home := t.TempDir()
-	settings := filepath.Join(home, ".claude/settings.json")
-	writeFile(t, settings, 0o644, `{"hooks":{"PreToolUse":[
-  {"matcher":"*","hooks":[{"type":"command","command":"\"$HOME/.claude/hooks/flow-guard-hook\" hook block-unsafe-commands || true"}]},
-  {"matcher":"Agent|Task","hooks":[{"type":"command","command":"\"$HOME/.claude/hooks/flow-guard-hook\" hook dispatch-tracker || true","timeout":300}]}
-]}}`)
-	out := mustInstall(t, fixtureRepo(t), home, "global")
-	mustContain(t, "the install output", out, "block-unsafe-commands hook is registered in "+settings+` without "timeout": 300`)
-	mustNotContain(t, "the install output", out, "dispatch-tracker hook is registered in")
 }
 
 func TestSetupAntigravityInstallsSkillsRulesAndHooks(t *testing.T) {
@@ -653,11 +637,16 @@ func TestSetupAntigravityKeepsUserContentAndRefusesBadJSON(t *testing.T) {
 	repo, home := fixtureRepo(t), t.TempDir()
 	ag := filepath.Join(home, ".gemini/config")
 	writeFile(t, filepath.Join(ag, "AGENTS.md"), 0o644, "# My personal notes\n")
-	writeFile(t, filepath.Join(ag, "hooks.json"), 0o644, `{"my-custom-hook":{"PreInvocation":[{"type":"command","command":"echo hi"}]}}`+"\n")
+	dotfile := filepath.Join(home, "dotfiles/hooks.json")
+	writeFile(t, dotfile, 0o644, `{"my-custom-hook":{"PreInvocation":[{"type":"command","command":"echo hi"}]}}`+"\n")
+	if err := os.Symlink(dotfile, filepath.Join(ag, "hooks.json")); err != nil {
+		t.Fatal(err)
+	}
 	mustInstall(t, repo, home, "antigravity")
 	mustContain(t, "AGENTS.md", readFile(t, filepath.Join(ag, "AGENTS.md")), "# My personal notes", claudeMDBegin)
+	mustSymlink(t, filepath.Join(ag, "hooks.json"))
 	var hooks map[string]any
-	if err := json.Unmarshal([]byte(readFile(t, filepath.Join(ag, "hooks.json"))), &hooks); err != nil {
+	if err := json.Unmarshal([]byte(readFile(t, dotfile)), &hooks); err != nil {
 		t.Fatalf("hooks.json invalid JSON: %v", err)
 	}
 	for k, want := range map[string]bool{"my-custom-hook": true, "flow-dispatch-tracker": true} {
@@ -665,6 +654,18 @@ func TestSetupAntigravityKeepsUserContentAndRefusesBadJSON(t *testing.T) {
 			t.Errorf("hooks.json key %q present = %v, want %v", k, ok, want)
 		}
 	}
+
+	dangling := t.TempDir()
+	agents := filepath.Join(dangling, ".gemini/config/AGENTS.md")
+	if err := os.MkdirAll(filepath.Dir(agents), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../notes.md", agents); err != nil {
+		t.Fatal(err)
+	}
+	mustInstall(t, repo, dangling, "antigravity")
+	mustSymlink(t, agents)
+	mustContain(t, "the dangling link's target", readFile(t, filepath.Join(dangling, ".gemini/notes.md")), claudeMDBegin)
 
 	bad := t.TempDir()
 	writeFile(t, filepath.Join(bad, ".gemini/config/hooks.json"), 0o644, "{not json")
@@ -746,27 +747,22 @@ func TestSetupGlobalRemovesTheClaudeBlock(t *testing.T) {
 	for _, c := range []struct{ name, before, after string }{
 		{"text before and after", "# Mine\r\n\nABOVE  \n\n", "\n\nBELOW without a final newline"},
 		{"nothing else", "", ""},
+		{"a second complete block", "# Mine\n", block + "BELOW\n"},
+		{"an incomplete marker above", "# Mine\n" + claudeMDBegin + "\nABOVE\n", "BELOW\n"},
+		{"an incomplete marker below", "ABOVE\n", "BELOW\n" + claudeMDEnd + "\nMORE\n"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			repo, home := fixtureRepo(t), t.TempDir()
 			target := filepath.Join(home, ".claude/CLAUDE.md")
-			original := c.before + block + c.after
-			writeFile(t, target, 0o640, original)
-			// The first install's copy, older than the text above: the removal needs its own.
-			writeFile(t, target+".flow.bak", 0o640, "first install\n")
+			writeFile(t, target, 0o640, c.before+block+c.after)
+			want := c.before + strings.ReplaceAll(c.after, block, "")
 
 			mustInstall(t, repo, home, "global")
-			if got := readFile(t, target); got != c.before+c.after {
-				t.Errorf("CLAUDE.md = %q, want %q", got, c.before+c.after)
+			if got := readFile(t, target); got != want {
+				t.Errorf("CLAUDE.md = %q, want %q", got, want)
 			}
-			copies, _ := filepath.Glob(target + ".*-*.bak")
-			if len(copies) != 1 || readFile(t, copies[0]) != original {
-				t.Fatalf("backups = %v, want one holding the original", copies)
-			}
-			for _, p := range []string{target, copies[0]} {
-				if fi, err := os.Stat(p); err != nil || fi.Mode().Perm() != 0o640 {
-					t.Errorf("%s does not keep mode 640", p)
-				}
+			if fi, err := os.Stat(target); err != nil || fi.Mode().Perm() != 0o640 {
+				t.Errorf("%s does not keep mode 640", target)
 			}
 			after := homeFiles(t, home)
 			mustInstall(t, repo, home, "global")
@@ -776,6 +772,20 @@ func TestSetupGlobalRemovesTheClaudeBlock(t *testing.T) {
 		})
 	}
 
+	t.Run("lone markers that would pair up", func(t *testing.T) {
+		repo, home := fixtureRepo(t), t.TempDir()
+		target := filepath.Join(home, ".claude/CLAUDE.md")
+		want := claudeMDBegin + "\nABOVE\n" + block + "BELOW\n" + claudeMDEnd + "\n"
+		writeFile(t, target, 0o644, want)
+		for run := 1; run <= 2; run++ {
+			out := mustInstall(t, repo, home, "global")
+			if got := readFile(t, target); got != want {
+				t.Errorf("run %d: CLAUDE.md = %q, want it unchanged", run, got)
+			}
+			mustContain(t, "the output", out, "⚠ "+target)
+		}
+	})
+
 	t.Run("no block", func(t *testing.T) {
 		home := t.TempDir()
 		target := filepath.Join(home, ".claude/CLAUDE.md")
@@ -783,9 +793,6 @@ func TestSetupGlobalRemovesTheClaudeBlock(t *testing.T) {
 		mustInstall(t, fixtureRepo(t), home, "global")
 		if got := readFile(t, target); got != "# Mine\n" {
 			t.Errorf("CLAUDE.md changed: %q", got)
-		}
-		if copies, _ := filepath.Glob(target + ".*"); len(copies) != 0 {
-			t.Errorf("an untouched file was backed up: %v", copies)
 		}
 	})
 
@@ -807,35 +814,31 @@ func TestSetupGlobalRemovesTheClaudeBlock(t *testing.T) {
 	})
 }
 
-func TestSetupMalformedDelimitersAbortWithTheTargetUntouched(t *testing.T) {
-	repo := fixtureRepo(t)
+func TestSetupReplacesOnlyACompleteBlock(t *testing.T) {
 	b, e := claudeMDBegin, claudeMDEnd
-	for _, c := range []struct{ name, body, hint string }{
-		// End above begin counts 1 and 1, which is what made it dangerous.
-		{"reversed", "# My own notes\nkeep-me-above\n\n" + e + "\ngenerated-looking content\n" + b + "\n\n# More\nkeep-me-below\n", "not one begin followed by one end"},
-		{"duplicated", "# My own notes\n\n" + b + "\nfirst block\n" + e + "\n\n" + b + "\nsecond block\n" + e + "\n", ""},
-		// The installer matches LF-terminated lines, so CRLF markers count zero and would append.
-		{"crlf", "# My own notes\r\n\r\n" + b + "\r\nold block\r\n" + e + "\r\n", "Convert the file to LF endings"},
-		// A lone marker once took the append branch, which never converges (1/0 became 2/1 became 3/2).
-		{"lone begin", "# My own notes\n\n" + b + "\nhalf a block\n", ""},
-		{"lone end", "# My own notes\n\nhalf a block\n" + e + "\n", ""},
+	const old = claudeMDBegin + "\nold rules\n" + claudeMDEnd + "\n"
+	// BLOCK in want is the rendered block.
+	for _, c := range []struct{ name, body, want string }{
+		{"reversed", "above\n" + e + "\nmine\n" + b + "\nbelow\n", "above\n" + e + "\nmine\n" + b + "\nbelow\n\nBLOCK"},
+		{"crlf", "above\r\n" + b + "\r\nmine\r\n" + e + "\r\n", "above\r\n" + b + "\r\nmine\r\n" + e + "\r\n\nBLOCK"},
+		{"lone begin", "above\n" + b + "\nmine\n", "above\n" + b + "\nmine\n\nBLOCK"},
+		{"lone end", "above\n" + e + "\nmine", "above\n" + e + "\nmine\nBLOCK"},
+		{"lone markers around a block", b + "\nabove\n" + old + "below\n" + e + "\n", b + "\nabove\nBLOCKbelow\n" + e + "\n"},
+		{"two complete blocks", "above\n" + old + "mine\n" + old + "below\n", "above\nBLOCKmine\n" + old + "below\n"},
 	} {
-		for _, run := range []struct{ command, file string }{
-			{"global", ".claude/CLAUDE.md"},
-			{"global", ".gemini/config/AGENTS.md"},
-			{"antigravity", ".gemini/config/AGENTS.md"},
-		} {
-			t.Run(c.name+" in "+run.file+" under "+run.command, func(t *testing.T) {
-				home := t.TempDir()
-				target := filepath.Join(home, run.file)
+		for _, command := range []string{"global", "antigravity"} {
+			t.Run(c.name+" under "+command, func(t *testing.T) {
+				repo, home := fixtureRepo(t), t.TempDir()
+				target := filepath.Join(home, ".gemini/config/AGENTS.md")
 				writeFile(t, target, 0o644, c.body)
-				code, out := install(t, repo, home, nil, run.command)
-				if code == 0 {
-					t.Error("the run did not abort")
-				}
-				mustContain(t, "the abort", out, c.hint)
-				if got := homeFiles(t, home); !reflect.DeepEqual(got, map[string]string{run.file: c.body}) {
-					t.Errorf("the refused run wrote into the home: %q", got)
+				for _, rules := range []string{"FIRST RULES", "SECOND RULES"} {
+					writeFile(t, filepath.Join(repo, "rules/agent-baseline.md"), 0o644, rules+"\n")
+					mustInstall(t, repo, home, command)
+					block := (&installer{repo: repo}).renderManagedBlock()
+					mustContain(t, "the block", block, rules)
+					if got, want := readFile(t, target), strings.Replace(c.want, "BLOCK", block, 1); got != want {
+						t.Errorf("AGENTS.md = %q, want %q", got, want)
+					}
 				}
 			})
 		}
@@ -864,19 +867,15 @@ func TestSetupAgentsMDRunsConverge(t *testing.T) {
 	}
 }
 
-func TestSetupKeepsHandWrittenContentModeAndFirstBackup(t *testing.T) {
+func TestSetupKeepsHandWrittenContentAndMode(t *testing.T) {
 	repo, home := fixtureRepo(t), t.TempDir()
 	target := filepath.Join(home, ".gemini/config/AGENTS.md")
-	// Mode 640 matches nothing the installer creates on its own, so a wholesale rewrite or a
-	// redirect-made backup cannot land on it by accident.
+	// Mode 640 matches nothing the installer creates on its own, so a wholesale rewrite cannot land
+	// on it by accident.
 	original := "# My own global instructions\n\nHANDWRITTEN-ABOVE.\n"
 	writeFile(t, target, 0o640, original)
 
 	mustInstall(t, repo, home, "global")
-	if got := readFile(t, target+".flow.bak"); got != original {
-		t.Errorf("the pre-install backup is not the original: %q", got)
-	}
-	// Content after the end marker is what the reversed-delimiter defect destroyed.
 	f, err := os.OpenFile(target, os.O_APPEND|os.O_WRONLY, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -891,13 +890,8 @@ func TestSetupKeepsHandWrittenContentModeAndFirstBackup(t *testing.T) {
 		mustInstall(t, repo, home, "global")
 		body := readFile(t, target)
 		mustContain(t, "AGENTS.md", body, "HANDWRITTEN-ABOVE", "HANDWRITTEN-BELOW")
-		for _, p := range []string{target, target + ".flow.bak"} {
-			if fi, _ := os.Stat(p); fi.Mode().Perm() != 0o640 {
-				t.Errorf("run %d: %s mode %o, want 640", run, p, fi.Mode().Perm())
-			}
-		}
-		if got := readFile(t, target+".flow.bak"); got != original {
-			t.Errorf("run %d overwrote the pre-install backup: %q", run, got)
+		if fi, _ := os.Stat(target); fi.Mode().Perm() != 0o640 {
+			t.Errorf("run %d: mode %o, want 640", run, fi.Mode().Perm())
 		}
 		if run == 2 {
 			run2 = body
@@ -907,14 +901,16 @@ func TestSetupKeepsHandWrittenContentModeAndFirstBackup(t *testing.T) {
 	}
 }
 
-func TestSetupBacksUpUserTextAroundABlockItRefreshes(t *testing.T) {
+func TestSetupKeepsUserTextAroundABlockItRefreshes(t *testing.T) {
 	repo, home := fixtureRepo(t), t.TempDir()
 	target := filepath.Join(home, ".gemini/config/AGENTS.md")
-	original := "# Mine\n" + claudeMDBegin + "\nold rules\n" + claudeMDEnd + "\n"
-	writeFile(t, target, 0o644, original)
+	writeFile(t, target, 0o644, "# Mine\n"+claudeMDBegin+"\nold rules\n"+claudeMDEnd+"\nBELOW\n")
 	mustInstall(t, repo, home, "global")
-	if got := readFile(t, target+".flow.bak"); got != original {
-		t.Errorf("the backup is not the original: %q", got)
+	if got, want := readFile(t, target), "# Mine\n"+(&installer{repo: repo}).renderManagedBlock()+"BELOW\n"; got != want {
+		t.Errorf("AGENTS.md = %q, want %q", got, want)
+	}
+	if got := entries(filepath.Dir(target)); !slices.Equal(got, []string{"AGENTS.md", "hooks", "hooks.json", "rules", "skills"}) {
+		t.Errorf("the refresh left files behind: %v", got)
 	}
 }
 
@@ -944,63 +940,6 @@ func TestSetupRefusesABadBaselineBeforeInstallingAnything(t *testing.T) {
 			})
 		}
 	}
-}
-
-func TestSetupReinstallPrunesDeletedSourceLinks(t *testing.T) {
-	repo, home := fixtureRepo(t), t.TempDir()
-	doomed := map[string]string{
-		"skills/doomed-skill/SKILL.md": "---\nname: doomed-skill\n---\nbody\n",
-		"agents/doomed-agent.md":       "---\nname: doomed-agent\n---\nbody\n",
-	}
-	for p, body := range doomed {
-		writeFile(t, filepath.Join(repo, p), 0o644, body)
-	}
-	mustInstall(t, repo, home, "global")
-	links := []string{".claude/skills/doomed-skill", ".claude/agents/doomed-agent.md"}
-	for _, l := range links {
-		mustSymlink(t, filepath.Join(home, l))
-	}
-	// What an install that still had rules/global.mdc left behind.
-	for _, l := range []string{".claude/rules/global.md", ".gemini/config/rules/global.md"} {
-		if err := os.Symlink(filepath.Join(repo, "rules/global.mdc"), filepath.Join(home, l)); err != nil {
-			t.Fatal(err)
-		}
-		links = append(links, l)
-	}
-
-	// What an install that still had commands-claude/ left behind.
-	commands := filepath.Join(home, ".claude/commands")
-	if err := os.MkdirAll(commands, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(filepath.Join(repo, "commands-claude/flow.md"), filepath.Join(commands, "flow.md")); err != nil {
-		t.Fatal(err)
-	}
-	links = append(links, ".claude/commands/flow.md")
-
-	// The user's own: a real file, and a BROKEN symlink pointing outside the repo, which looks like
-	// a stale installer link unless the prune checks where it points.
-	writeFile(t, filepath.Join(commands, "my-own-note.md"), 0o644, "mine\n")
-	if err := os.Symlink(filepath.Join(t.TempDir(), "not-mounted/thing.md"), filepath.Join(commands, "user-own-broken.md")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.RemoveAll(filepath.Join(repo, "skills/doomed-skill")); err != nil {
-		t.Fatal(err)
-	}
-	for _, p := range []string{"agents/doomed-agent.md"} {
-		if err := os.Remove(filepath.Join(repo, p)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	mustInstall(t, repo, home, "global")
-
-	for _, l := range links {
-		mustBeAbsent(t, filepath.Join(home, l))
-	}
-	if !isRegular(filepath.Join(commands, "my-own-note.md")) {
-		t.Error("a real file the user put there was pruned")
-	}
-	mustSymlink(t, filepath.Join(commands, "user-own-broken.md"), filepath.Join(home, ".claude/skills/demo-skill"))
 }
 
 func TestSetupRefusesRetiredModes(t *testing.T) {
@@ -1035,16 +974,12 @@ func TestSetupInstallsTheGuardBinaryAndLeavesTheUsersOwnFiles(t *testing.T) {
 		t.Errorf("an unrelated file changed: %q", got)
 	}
 
-	// A regular file in flow-guard's place is replaced by the symlink to flow; a re-run leaves it.
-	other := t.TempDir()
-	writeFile(t, filepath.Join(other, ".local/bin/flow-guard"), 0o755, "#!/bin/sh\necho users own flow-guard\n")
-	mustInstall(t, repo, other, "global")
-	link := filepath.Join(other, ".local/bin/flow-guard")
+	link := filepath.Join(bin, "flow-guard")
 	if to, err := os.Readlink(link); err != nil || to != "flow" {
 		t.Errorf("flow-guard = %q, %v; want a symlink to flow", to, err)
 	}
 	before, _ := os.Lstat(link)
-	mustInstall(t, repo, other, "global")
+	mustInstall(t, repo, home, "global")
 	if after, _ := os.Lstat(link); !os.SameFile(before, after) {
 		t.Errorf("a re-run replaced the flow-guard symlink")
 	}

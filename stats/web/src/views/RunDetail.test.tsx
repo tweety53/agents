@@ -8,18 +8,17 @@
 // zero-length, the header totals and each panel's cost lines are the
 // server's own (GET /api/v1/runs), and that one read is polled while the
 // tab is shown (every 30 s once the change is finished).
-import { act, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type PanelCost, type PlanTask, type RecordDispatch, type RunDetailResponse, type RunMetric, type RunTimings, type StageRunDTO, type StateBoardRow } from "../api";
-import { RunDetail, barWidth, requestCosts, topCosts, latestTasks, groupByStage, roleGroups, doneOf, requestLook, uniqueKeys, workStatus } from "./RunDetail";
+import { type PanelCost, type PlanTask, type RecordDispatch, type RunDetailResponse, type StageRunDTO, type StateBoardRow } from "../api";
+import { barWidth, requestCosts, topCosts, latestTasks, groupByStage, roleGroups, doneOf, requestLook, uniqueKeys, workStatus, phaseSteps } from "../lib/runDetail";
+import { RunDetail } from "./RunDetail";
 
-const { getRunMock, otherReadMock, listStagesMock, listFindingsMock, findChangesMock, fetchRolesMock } = vi.hoisted(() => ({
+const { getRunMock, otherReadMock, listStagesMock, fetchRolesMock } = vi.hoisted(() => ({
   getRunMock: vi.fn(),
   // Every per-source read the run page used to poll: none may be called now.
   otherReadMock: vi.fn(() => Promise.reject(new Error("the run page reads GET /api/v1/runs only"))),
   fetchRolesMock: vi.fn((): Promise<unknown[]> => Promise.reject(new Error("no roles"))),
-  findChangesMock: vi.fn((_name: string) => Promise.resolve({ records: [] as unknown[] })),
-  listFindingsMock: vi.fn((_project: string, _change: string) => Promise.resolve([] as unknown[])),
   listStagesMock: vi.fn(() => Promise.resolve({ stages: ["flow.plan", "flow.implement", "flow.review", "flow.verify"] })),
 }));
 
@@ -31,8 +30,6 @@ vi.mock("../api", async (importOriginal) => {
     fetchStatsView: otherReadMock,
     getPolicy: otherReadMock,
     listStages: listStagesMock,
-    listSelfReviewFindings: listFindingsMock,
-    findChanges: findChangesMock,
     fetchRoles: fetchRolesMock,
   };
 });
@@ -40,86 +37,7 @@ vi.mock("../api", async (importOriginal) => {
 const PROJECT = "kan-16-stats-app";
 const CHANGE = "kan-16-stats-app";
 
-const H = 3_600_000;
-const FROM = Date.parse("2026-11-16T16:47:00Z");
-const at = (h: number) => new Date(FROM + h * H).toISOString();
-const m = <T,>(value: T, definition: string, kind: RunMetric<T>["kind"]): RunMetric<T> => ({ value, definition, kind });
-
-const columns: RunTimings["breakdowns"]["category"]["columns"] = [
-  { name: "Time share", definition: "Each instant split equally among the rows active in it; rows sum to wall clock.", kind: "derived" },
-  { name: "Busy", definition: "Union of the row's own intervals; not additive.", kind: "derived" },
-  { name: "Cost", definition: "Sum of the rows' priced cost_usd.", kind: "measured" },
-];
-const tail = [
-  { label: "parent commands", rows: 412, shareMs: 6 * H, busyMs: 6 * H, cost: 0, noTokens: 0 },
-  { label: "idle / parent", rows: 0, shareMs: 12 * H, busyMs: 12 * H, cost: 8.51, noTokens: 0 },
-];
-const total = { label: "Total", rows: 460, shareMs: 49 * H, busyMs: 0, cost: 348.51, noTokens: 2 };
-
-/** The payload's timings: one run's time and cost, as the server computes it. */
-function timingsFixture(): RunTimings {
-  return {
-    project: PROJECT,
-    change: CHANGE,
-    from: at(0),
-    to: at(49.35),
-    open: false,
-    totals: {
-      wallClockMs: m(49.35 * H, "First stage begin to last stage end (now while a stage is open).", "derived"),
-      agentTimeMs: m(30 * H, "Union of every dispatch row's [begin, end).", "derived"),
-      parentCommandsMs: m(6.2 * H, "Union of recorded parent-side runs.", "measured"),
-      idleMs: m(12.47 * H, "Wall clock minus the union of dispatches and parent commands.", "derived"),
-      cost: m(348.51, "Sum of every dispatch row's priced cost_usd plus the parent session's own cost.", "measured"),
-      parentSessionCost: m(8.51, "The parent session's own cost.", "measured"),
-      visualVerifyShare: m(0.28, "Union of visual verifier rows over wall clock.", "derived"),
-      dispatches: 183,
-      noTokens: 2,
-      parentCommandRuns: 412,
-    },
-    lanes: [
-      { label: "flow.brainstorm", kind: "stage", intervals: [{ from: at(0), to: at(2), class: "completed" }] },
-      { label: "planned implementer", kind: "category", intervals: [{ from: at(3), to: at(6), class: "completed" }] },
-      { label: "visual verifier", kind: "category", intervals: [{ from: at(33), to: at(34), class: "completed" }] },
-      { label: "parent commands", kind: "parent", intervals: [{ from: at(2), to: at(3), class: "parent" }] },
-      { label: "idle / parent", kind: "idle", intervals: [{ from: at(6), to: at(7), class: "idle" }] },
-    ],
-    breakdowns: {
-      category: { columns, rows: [{ label: "planned implementer", rows: 31, shareMs: 7 * H, busyMs: 7 * H, cost: 95.47, noTokens: 0 }, ...tail], total },
-      role: { columns, rows: [{ label: "implementer", rows: 58, shareMs: 24 * H, busyMs: 21 * H, cost: 235.69, noTokens: 0 }, ...tail], total },
-      model: { columns, rows: [...tail], total },
-      repo: { columns, rows: [{ label: "gymie-frontend", rows: 51, shareMs: 9 * H, busyMs: 8 * H, cost: 112.6, noTokens: 1 }, ...tail], total },
-      round: { columns, rows: [...tail], total },
-    },
-    costPerTask: [
-      { task: "31", rows: 3, shareMs: 1 * H, cost: 9.88, estimated: false },
-      { task: "13", rows: 5, shareMs: 0.5 * H, cost: 3.68, estimated: true, group: "13+14+16+20" },
-    ],
-    costPerVerifyRound: [
-      { round: "verify", rows: 2, shareMs: 1.5 * H, cost: 6.2 },
-      { round: "visual-verify-fix-1-rest", rows: 3, shareMs: 2 * H, cost: 13.95 },
-    ],
-    counts: {
-      fixRounds: m({ verify: 13, panel: 3 }, "Distinct verify fix rounds N (fix-N fixer rows, visual-verify-fix-N, historic verify-fix-N), plus panel-fix rounds.", "derived"),
-      departures: m([{ round: "visual-verify-fix-1-rest-gymie", departures: 9 }, { round: "visual-verify-fix-2-gymie", departures: 0 }], "The departures: line of each visual-verify report, by round.", "measured"),
-      findings: m({ critical: 2, important: 11, minor: 19 }, "Recorded review findings by canonical severity.", "measured"),
-      rows: m({ open: 0, aborted: 5, blocked: 15 }, "Dispatch rows by outcome.", "measured"),
-    },
-    dataQuality: [
-      { id: "open-stage-runs", label: "open stage runs", count: 0, detail: [] },
-      { id: "superseded-stage-runs", label: "superseded stage runs", count: 0, detail: [] },
-      { id: "unlinked", label: "dispatch rows with no stage link", count: 0, detail: [] },
-      { id: "no-tokens", label: "dispatch rows with no tokens — reason stated", count: 2, detail: ["task-13+14-reviewer · transcript harvested late", "verify-fix-13-gymie · skipped, 0 s"] },
-      { id: "aborted-ran", label: "aborted rows that ran", count: 0, detail: [] },
-      { id: "uncategorised", label: "uncategorised dispatch keys", count: 0, detail: [] },
-      { id: "unreadable-openers", label: "unreadable openers", count: 0, detail: [] },
-      { id: "unreconciled-cost", label: "unreconciled cost", count: 1, detail: [] },
-      { id: "retimed", label: "retimed dispatch rows", count: 0, detail: [] },
-    ],
-    definitions: [],
-  };
-}
-
-const EMPTY_PANEL: PanelCost = { cost: null, planner: null, roles: [], unrecorded: [], headless: [], unattributed: null, main: null };
+const EMPTY_PANEL: PanelCost = { cost: null, planner: null, roles: [], unrecorded: null, headless: [], unattributed: null, main: null };
 
 /** A GET /api/v1/runs payload: the given stage runs, an all-null summary and no records, unless overridden. */
 function payload(stageRuns: StageRunDTO[], extra: Partial<RunDetailResponse> = {}): RunDetailResponse {
@@ -132,8 +50,7 @@ function payload(stageRuns: StageRunDTO[], extra: Partial<RunDetailResponse> = {
     dispatches: [],
     headless: [],
     findings: [],
-    costs: { main: EMPTY_PANEL, selfReview: EMPTY_PANEL, panelDispatches: null, steps: [], models: {} },
-    timings: timingsFixture(),
+    costs: { main: EMPTY_PANEL, selfReview: EMPTY_PANEL, steps: [], models: {} },
     degraded: [],
     ...extra,
   };
@@ -152,11 +69,16 @@ const stageRun = (id: number, stage: string, extra: Partial<StageRunDTO> = {}): 
   ...extra,
 });
 
+/** Opens the Details section, which holds Decisions, Timeline and Stage runs and starts closed. */
+async function openDetails() {
+  const details = await screen.findByRole("region", { name: "Details" });
+  fireEvent.click(within(details).getByRole("button", { name: "Show" }));
+  return details;
+}
+
 beforeEach(() => {
   getRunMock.mockReset();
   otherReadMock.mockClear();
-  findChangesMock.mockClear();
-  listFindingsMock.mockClear();
 });
 
 describe("a change with runs across several commands", () => {
@@ -169,6 +91,8 @@ describe("a change with runs across several commands", () => {
     );
 
     render(<RunDetail project={PROJECT} change={CHANGE} />);
+
+    await openDetails();
 
     // No sessionId: both runs group under their command, as one session.
     expect(await screen.findByRole("row", { name: /^Session 1 · Other/ })).toBeInTheDocument();
@@ -186,6 +110,8 @@ describe("a stage run that recorded no token metrics", () => {
 
     render(<RunDetail project={PROJECT} change={CHANGE} />);
 
+    await openDetails();
+
     const row = (await screen.findByRole("cell", { name: "SDD + TDD per task" })).closest("tr") as HTMLElement;
     expect(within(row).getByText("5m")).toBeInTheDocument();
     // Cost and input tokens are both unmeasured on this run.
@@ -200,6 +126,8 @@ describe("an open stage run", () => {
     getRunMock.mockResolvedValue(payload([stageRun(4, "SDD + TDD per task", { endedAt: undefined, outcome: undefined })]));
 
     render(<RunDetail project={PROJECT} change={CHANGE} />);
+
+    await openDetails();
 
     const stageRuns = within(await screen.findByRole("region", { name: "Stage runs" }));
     const row = (await stageRuns.findByRole("cell", { name: "SDD + TDD per task" })).closest("tr") as HTMLElement;
@@ -243,7 +171,7 @@ describe("the work panels render the server's cost attribution", () => {
       { role: "implementer", count: 2, models: "opus 5.5 · high ×2 ($2.22)", unpriced: "—", effortUnknown: false, cost: 2.22, failures: [], running: false },
       { role: "fixer", count: 1, models: "sonnet 4.6 ×1 (in main session)", unpriced: "inline", effortUnknown: true, cost: null, failures: [{ key: "fix-1", agentId: "f1", role: "fixer", outcome: "failed", cause: "tests" }], running: true },
     ],
-    unrecorded: [{ role: "explorer", count: 3, models: "sonnet 4.6 · low ×3", cost: 3.33 }],
+    unrecorded: { count: 3, models: "sonnet 4.6 · low ×2, opus 5.5 ×1", cost: 3.33 },
     headless: [{ role: "pair-judge", count: 1, models: "haiku 4.5 · low ×1", cost: 0.44 }],
     unattributed: 3.33,
     main: 4.44,
@@ -256,7 +184,7 @@ describe("the work panels render the server's cost attribution", () => {
   ];
 
   it("shows each panel's header cost, planner line, role lines, unrecorded, headless and main-session lines", async () => {
-    getRunMock.mockResolvedValue(payload(runs, { costs: { main, selfReview, panelDispatches: null, steps: [], models: {} } }));
+    getRunMock.mockResolvedValue(payload(runs, { costs: { main, selfReview, steps: [], models: {} } }));
     render(<RunDetail project={PROJECT} change={CHANGE} />);
 
     const panel = within(await screen.findByRole("region", { name: "Main" }));
@@ -266,12 +194,12 @@ describe("the work panels render the server's cost attribution", () => {
       "planner ×1opus 5.5 · medium ×1$1.11",
       "implementer ×2opus 5.5 · high ×2 ($2.22)$2.22",
       "fixer ×1sonnet 4.6 ×1 (in main session)in main session1 failedrunning",
-      "explorer ×3sonnet 4.6 · low ×3$3.33",
+      "unrecorded ×3sonnet 4.6 · low ×2, opus 5.5 ×1$3.33",
       "pair-judge ×1haiku 4.5 · low ×1$0.44",
       "main session$4.44",
     ]);
     expect(panel.getByTestId("phase-fail")).toHaveTextContent("fix-1 failed (tests)");
-    // The unattributed residual is not a line of its own: it is the unrecorded lines' share.
+    // The unattributed residual is not a line of its own: it is the unrecorded line's share.
     expect(panel.queryByText("$3.33 unattributed")).not.toBeInTheDocument();
 
     const sr = within(screen.getByRole("region", { name: "Self-review" }));
@@ -281,15 +209,16 @@ describe("the work panels render the server's cost attribution", () => {
   });
 
   it("places each dispatch in the phase the server assigns it", async () => {
-    const fix = { id: 1, seq: 1, role: "fixer", key: "self-review-fix-2", model: "opus", startedAt: "2026-01-01T00:00:30Z", endedAt: "2026-01-01T00:01:00Z" } as RecordDispatch;
-    getRunMock.mockResolvedValue(payload(runs, { dispatches: [fix], costs: { main, selfReview, panelDispatches: null, steps: [{ dispatch: 0, stage: "flow.self-review" }], models: {} } }));
+    const fix = { id: 1, seq: 1, role: "fixer", kind: "self-review", label: "", model: "opus", startedAt: "2026-01-01T00:00:30Z" } as RecordDispatch;
+    const open = [...runs.slice(0, 2), stageRun(3, "flow.self-review", { startedAt: "2026-01-01T00:10:00Z", endedAt: undefined })];
+    getRunMock.mockResolvedValue(payload(open, { dispatches: [fix], costs: { main, selfReview, steps: [{ dispatch: 0, stage: "flow.self-review" }], models: {} } }));
     render(<RunDetail project={PROJECT} change={CHANGE} />);
-    // Started during flow.plan by the clock, the step still counts toward Self-review's fix rounds.
-    expect(await screen.findByTestId("main-self-review")).toHaveTextContent("fixes round 2");
+    // Started during flow.plan by the clock, the step is still the Self-review's running one.
+    expect(await screen.findByTestId("self-review-now")).toHaveTextContent("Fixing");
   });
 
   it("drops the planner and main-session lines the server leaves null", async () => {
-    getRunMock.mockResolvedValue(payload(runs, { costs: { main: { ...main, planner: null, main: null }, selfReview, panelDispatches: null, steps: [], models: {} } }));
+    getRunMock.mockResolvedValue(payload(runs, { costs: { main: { ...main, planner: null, main: null }, selfReview, steps: [], models: {} } }));
     render(<RunDetail project={PROJECT} change={CHANGE} />);
     const panel = within(await screen.findByRole("region", { name: "Main" }));
     const lines = panel.getAllByTestId("phase-role").map((li) => li.textContent ?? "");
@@ -318,12 +247,7 @@ describe("the reworked run view (kan-1048)", () => {
     critical: 1,
     important: 4,
     minor: 7,
-    selfReviewCritical: 0,
-    selfReviewImportant: 2,
-    selfReviewMinor: 5,
     costUsd: 6.5,
-    wallClockMs: 0,
-    errors: 0,
     currentStage: "flow.implement",
     currentStageStartedAt: "2026-01-01T02:00:00Z",
     tasks: [
@@ -376,6 +300,7 @@ describe("the run view stays live", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     getRunMock.mockResolvedValue(payload([stageRun(1, "SDD + TDD per task", { endedAt: undefined })], { stateBoard: board("IN_PROGRESS") }));
     render(<RunDetail project={PROJECT} change={CHANGE} />);
+    await openDetails();
     await screen.findAllByRole("cell", { name: "SDD + TDD per task" });
 
     getRunMock.mockResolvedValue(payload([stageRun(1, "SDD + TDD per task", { endedAt: undefined }), stageRun(2, "Review panel")], { stateBoard: board("IN_PROGRESS") }));
@@ -467,6 +392,7 @@ describe("the run view stays live", () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     getRunMock.mockResolvedValue(payload([stageRun(1, "flow.plan")], { stateBoard: null }));
     render(<RunDetail project={PROJECT} change={CHANGE} />);
+    await openDetails();
     await settle();
     expect(screen.getAllByRole("cell", { name: "Planning the change" }).length).toBeGreaterThan(0);
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -502,6 +428,7 @@ describe("the run view stays live", () => {
     getRunMock.mockResolvedValueOnce(payload([stageRun(1, "flow.plan")]));
     getRunMock.mockRejectedValue(new Error("down"));
     render(<RunDetail project={PROJECT} change={CHANGE} />);
+    await openDetails();
     await settle();
     await act(async () => vi.advanceTimersByTime(5000));
     await settle();
@@ -513,105 +440,6 @@ describe("the run view stays live", () => {
     getRunMock.mockRejectedValue(new Error("not found"));
     render(<RunDetail project={PROJECT} change={CHANGE} />);
     expect(await screen.findByRole("alert")).toHaveTextContent("Failed to load: not found");
-  });
-});
-
-describe("a self-review sub-run's own page", () => {
-  afterEach(() => vi.useRealTimers());
-
-  it("reads its parent's findings once per load, outside the polled payload", async () => {
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-    const sub = "self-review-kan-16-stats-app";
-    findChangesMock.mockResolvedValueOnce({ records: [{ projectKey: "p", name: CHANGE }] });
-    getRunMock.mockResolvedValue(payload([stageRun(1, "flow.self-review")], { costs: { main: EMPTY_PANEL, selfReview: null, panelDispatches: null, steps: [], models: {} } }));
-    render(<RunDetail project={PROJECT} change={sub} />);
-    await screen.findByRole("region", { name: "Main" });
-    expect(findChangesMock).toHaveBeenCalledWith(CHANGE);
-    expect(listFindingsMock).toHaveBeenCalledWith("p", CHANGE);
-    await act(async () => vi.advanceTimersByTime(15000));
-    await act(async () => {});
-    expect(getRunMock.mock.calls.length).toBeGreaterThan(1);
-    expect(findChangesMock).toHaveBeenCalledTimes(1);
-    expect(listFindingsMock).toHaveBeenCalledTimes(1);
-  });
-});
-
-
-
-describe("the Time & cost breakdown section", () => {
-  const tasks = [{ n: 13, title: "Fold the guards in-process", state: "done" }, { n: 14, title: "Drop the old guard", state: "done" }, { n: 31, title: "Price the run", state: "done" }];
-  const board = { projectKey: PROJECT, name: CHANGE, state: "FINISHED", updatedAt: "2026-11-18T18:00:00Z", tasks } as unknown as StateBoardRow;
-  const section = async () => {
-    getRunMock.mockResolvedValue(payload([stageRun(1, "flow.implement")], { stateBoard: board }));
-    render(<RunDetail project={PROJECT} change={CHANGE} />);
-    const root = await screen.findByRole("region", { name: "Time & cost breakdown" });
-    await act(async () => within(root).getByRole("button", { name: "Show" }).click());
-    return root;
-  };
-
-  it("is collapsed on first render, with only its header and a Show toggle", async () => {
-    getRunMock.mockResolvedValue(payload([stageRun(1, "flow.implement")], { stateBoard: board }));
-    render(<RunDetail project={PROJECT} change={CHANGE} />);
-    const root = await screen.findByRole("region", { name: "Time & cost breakdown" });
-    expect(within(root).getByRole("button", { name: "Show" })).toHaveAttribute("aria-expanded", "false");
-    expect(within(root).queryByRole("region")).toBeNull();
-  });
-
-  it("sits at the bottom of the run page, expanded, with no button to a separate page", async () => {
-    const root = await section();
-    const page = screen.getByRole("region", { name: `Run detail: ${PROJECT}/${CHANGE}` });
-    expect(page.lastElementChild).toBe(root);
-    expect(within(root).getByRole("region", { name: "Time and cost by" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Timings and costs/ })).toBeNull();
-  });
-
-  it("draws the totals strip with its src badges", async () => {
-    const root = await section();
-    const totals = within(root).getByRole("region", { name: "Time & cost" });
-    const labels = [...totals.querySelectorAll(".lb-fig > .lb-lbl")].map((l) => l.firstChild?.textContent);
-    expect(labels).toEqual(["Wall clock", "Agent time", "Parent commands", "Idle / parent", "Cost", "Visual-verify loops"]);
-    const vals = [...totals.querySelectorAll(".lb-fig-val")].map((v) => v.textContent);
-    expect(vals).toEqual(["49h 21m", "30h 00m", "6h 12m", "12h 28m", "$348.51", "28%"]);
-    const wall = totals.querySelector(".lb-fig .src");
-    expect(wall).toHaveTextContent("derived");
-    expect(wall).toHaveAttribute("title", "First stage begin to last stage end (now while a stage is open).");
-    expect(within(totals).getByText("183 dispatches · 2 unpriced")).toBeInTheDocument();
-  });
-
-  it("regroups the breakdown table by the chosen chip", async () => {
-    const panel = within(await section()).getByRole("region", { name: "Time and cost by" });
-    const labels = () => within(panel).getAllByRole("row").slice(1).map((r) => r.querySelector("td")?.textContent);
-    expect(labels()).toEqual(["planned implementer", "parent commands", "idle / parent", "Total"]);
-    await act(async () => within(panel).getByRole("button", { name: "Repo" }).click());
-    expect(labels()).toEqual(["gymie-frontend", "parent commands", "idle / parent", "Total"]);
-  });
-
-  it("lists every data-quality gap and the run's counts", async () => {
-    const root = await section();
-    const dq = within(root).getByRole("region", { name: "Data quality" });
-    expect(within(dq).getByText("dispatch rows with no tokens — reason stated")).toBeInTheDocument();
-    expect(within(dq).getByText("unreconciled cost")).toBeInTheDocument();
-    expect(within(dq).queryByText("unreadable openers")).toBeNull();
-    const counts = within(root).getByRole("region", { name: "Counts" });
-    expect([...counts.querySelectorAll(".lb-fig-val")].map((v) => v.textContent)).toEqual(["13 · 3", "9 → 0", "2 · 11 · 19", "0 · 5 · 15"]);
-  });
-
-  it("lists each task's cost, its title beneath, and each verify round's", async () => {
-    const root = await section();
-    const panel = within(root).getByRole("region", { name: "Cost per task" });
-    expect(within(panel).getByText("2 tasks")).toBeInTheDocument();
-    const rows = within(panel).getAllByRole("row").slice(1).map((r) => [...r.querySelectorAll("td")].map((c) => c.textContent));
-    expect(rows).toEqual([
-      ["Task 31Price the run", "1h 00m", "$9.88"],
-      ["Task 13Fold the guards in-process", "0h 30m", "$3.68"],
-    ]);
-    const rounds = within(root).getByRole("region", { name: "Cost per verify round" });
-    expect(within(rounds).getByText("2 rounds")).toBeInTheDocument();
-    const cells = within(rounds).getAllByRole("row").slice(1).map((r) => [...r.querySelectorAll("td")].map((c) => c.textContent));
-    expect(cells).toEqual([
-      ["verify", "verify", "—", "1h 30m", "$6.20"],
-      ["1", "visual-verify-fix-1-rest", "9", "2h 00m", "$13.95"],
-    ]);
   });
 });
 
@@ -665,6 +493,11 @@ describe("runGroups", () => {
 });
 
 describe("taskStates", () => {
+  it("phaseSteps keeps a dispatch's round and part, which the Main summary counts by", () => {
+    const d = { id: 1, label: "", kind: "fix", role: "implementer", model: "opus", startedAt: "2026-01-01T00:00:00Z", round: 2, part: "api" };
+    expect(phaseSteps([{ dispatch: 0, stage: "flow.review" }], [d])).toMatchObject([{ round: 2, part: "api" }]);
+  });
+
   it("workStatus is idle without runs, running while one is open, else done", () => {
     expect(workStatus([])).toBe("idle");
     expect(workStatus([{ endedAt: "x" }, {}])).toBe("running");
@@ -681,7 +514,7 @@ describe("taskStates", () => {
       updatedAt: "2026-01-01T00:10:00Z",
       currentStage: "flow.self-review",
       tasks: [{ n: 1, title: "One", state: "done" }],
-      subagents: [{ role: "implementer", key: "task-1-implementer", model: "opus", startedAt: "2026-01-01T00:05:00Z" }],
+      subagents: [{ role: "implementer", key: "task-1", label: "Implementing task 1", kind: "task", model: "opus", startedAt: "2026-01-01T00:05:00Z" }],
     } as unknown as StateBoardRow;
     getRunMock.mockResolvedValue(
       payload([
@@ -716,12 +549,12 @@ describe("taskStates", () => {
         { n: 2, title: "Two", state: "in progress" },
       ],
     } as unknown as StateBoardRow;
-    const openDispatch = { id: 1, seq: 1, role: "implementer", key: "task-2-implementer", taskId: "2", model: "opus", startedAt: "2026-01-01T00:01:00Z" } as RecordDispatch;
+    const openDispatch = { id: 1, seq: 1, role: "implementer", key: "task-2", label: "Implementing task 2", kind: "task", taskId: "2", model: "opus", startedAt: "2026-01-01T00:01:00Z" } as RecordDispatch;
     getRunMock.mockResolvedValue(
       payload([stageRun(1, "flow.implement", { endedAt: undefined })], {
         stateBoard: finishedBoard,
         dispatches: [openDispatch],
-        costs: { main: EMPTY_PANEL, selfReview: EMPTY_PANEL, panelDispatches: null, steps: [{ dispatch: 0, stage: "flow.implement" }], models: {} },
+        costs: { main: EMPTY_PANEL, selfReview: EMPTY_PANEL, steps: [{ dispatch: 0, stage: "flow.implement" }], models: {} },
       }),
     );
     render(<RunDetail project={PROJECT} change={CHANGE} />);
@@ -792,33 +625,6 @@ describe("taskStates", () => {
     expect(screen.queryByRole("region", { name: "Agents" })).not.toBeInTheDocument();
   });
 
-  it("treats a self-review sub-run FINISHED change as done even if stage runs, currentStage, or subagents appear open", async () => {
-    const sub = "self-review-kan-16-stats-app";
-    findChangesMock.mockResolvedValueOnce({ records: [{ projectKey: "p", name: CHANGE }] });
-    const finishedBoard = {
-      projectKey: PROJECT,
-      name: sub,
-      state: "FINISHED",
-      updatedAt: "2026-01-01T00:10:00Z",
-      currentStage: "flow.self-review",
-      tasks: [{ n: 1, title: "Fix one", state: "done" }],
-      subagents: [{ role: "fixer", key: "self-review-fix-1", model: "opus", startedAt: "2026-01-01T00:05:00Z" }],
-    } as unknown as StateBoardRow;
-    getRunMock.mockResolvedValue(
-      payload([stageRun(1, "flow.self-review", { endedAt: undefined })], {
-        stateBoard: finishedBoard,
-        costs: { main: EMPTY_PANEL, selfReview: null, panelDispatches: null, steps: [], models: {} },
-      }),
-    );
-    render(<RunDetail project={PROJECT} change={sub} />);
-
-    const main = await screen.findByRole("region", { name: "Main" });
-    expect(within(main).getByTestId("main-now")).toHaveTextContent("Now: Done");
-    expect(within(main).getByText(/· done ·/)).toBeInTheDocument();
-    expect(within(main).queryByText(/· running ·/)).not.toBeInTheDocument();
-    expect(within(main).getByTestId("main-progress")).not.toHaveTextContent("●");
-    expect(screen.queryByRole("region", { name: "Agents" })).not.toBeInTheDocument();
-  });
   it("requestLook marks by state and outcome", () => {
     const t = { n: 1, title: "t" };
     expect(requestLook({ ...t, state: "in progress" })).toEqual({ cls: "current", mark: "●" });
@@ -831,5 +637,28 @@ describe("taskStates", () => {
     const keys = uniqueKeys(["1", "2", "1", "1"]);
     expect(new Set(keys).size).toBe(4);
     expect(keys.slice(0, 2)).toEqual(["1", "2"]);
+  });
+});
+
+describe("the Details section", () => {
+  const board = (command: string) => ({ projectKey: PROJECT, name: CHANGE, command, state: "IN_PROGRESS", updatedAt: "2026-01-01T00:10:00Z", tasks: [], subagents: [] }) as unknown as StateBoardRow;
+  const decisions = [{ decision: { class: "big", implementer: { model: "opus", effort: "low", reason: "r" } } }] as unknown as RunDetailResponse["decisions"];
+  const panels = ["Decisions", "Timeline", "Stage runs"];
+
+  it.each(["/flow", "/flow-interactive"])("on a %s page is closed on first render and opens to the three panels", async (command) => {
+    getRunMock.mockResolvedValue(payload([stageRun(1, "flow.implement", { command })], { stateBoard: board(command), decisions }));
+    render(<RunDetail project={PROJECT} change={CHANGE} />);
+
+    const details = await screen.findByRole("region", { name: "Details" });
+    const show = within(details).getByRole("button", { name: "Show" });
+    expect(show).toHaveAttribute("aria-expanded", "false");
+    for (const name of panels) expect(screen.queryByRole("region", { name })).not.toBeInTheDocument();
+
+    fireEvent.click(show);
+    expect(within(details).getByRole("button", { name: "Hide" })).toHaveAttribute("aria-expanded", "true");
+    expect(within(details).getAllByRole("region").map((r) => r.getAttribute("aria-label"))).toEqual(panels);
+    // Each panel shows its content, with no toggle of its own.
+    expect(within(details).getByTestId("decision-row")).toBeInTheDocument();
+    expect(within(details).queryByRole("button", { name: /timeline|^Show/i })).not.toBeInTheDocument();
   });
 });

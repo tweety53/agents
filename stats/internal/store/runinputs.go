@@ -5,22 +5,11 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
-
-	"github.com/tweety53/agents/stats/internal/records"
 )
 
 // ChangeRef names one change.
 type ChangeRef struct {
 	ProjectKey, Name string
-}
-
-// RunInputs is one change's stored rows the per-run computation reads.
-type RunInputs struct {
-	Dispatches []records.Dispatch
-	Findings   []records.Finding
-	Stages     []StageRun
-	// Files is the change's saved tasks.md and reports.* files, by path.
-	Files map[string]string
 }
 
 // changeIDsOf resolves refs to change ids, in refs' order.
@@ -57,12 +46,11 @@ func changeIDsOf(ctx context.Context, tx pgx.Tx, refs []ChangeRef) ([]int64, err
 	return ids, nil
 }
 
-// readRunFilesOf reads the saved files a run reads: tasks.md and the
-// reports.* copies.
+// readRunFilesOf reads the saved file a run reads, tasks.md.
 func readRunFilesOf(ctx context.Context, tx pgx.Tx, ids []int64) (map[int64]map[string]string, error) {
 	rows, err := tx.Query(ctx, `
 		SELECT change_id, path, body FROM change_files
-		WHERE change_id = ANY($1) AND (path = 'tasks.md' OR path LIKE 'reports.%')
+		WHERE change_id = ANY($1) AND path = 'tasks.md'
 	`, ids)
 	if err != nil {
 		return nil, fmt.Errorf("read change files: %w", err)
@@ -88,8 +76,8 @@ func readRunFilesOf(ctx context.Context, tx pgx.Tx, ids []int64) (map[int64]map[
 	return out, nil
 }
 
-// RunFiles reads the saved files one change's run reads: tasks.md and the
-// reports.* copies, by path. An unknown change is ErrChangeNotFound.
+// RunFiles reads the saved file one change's run reads, tasks.md, by path.
+// An unknown change is ErrChangeNotFound.
 func (s *Store) RunFiles(ctx context.Context, projectKey, change string) (map[string]string, error) {
 	tx, err := s.pool.BeginTx(ctx, queryTxOptions())
 	if err != nil {

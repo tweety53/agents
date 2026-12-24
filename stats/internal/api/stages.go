@@ -177,10 +177,8 @@ type EndStageMark struct {
 
 // harvestedHarnesses is the set of harness values whose sessions write a
 // machine-readable transcript for internal/harvest to read -- design.md's
-// "Harvesting" section and its "Claude Code gets full telemetry; other
-// harnesses degrade honestly" decision. claude-code's transcripts under
-// ~/.claude/projects are the source the harvester reads; every other
-// harness degrades honestly.
+// "Harvesting" section. The harvester reads both harnesses' transcripts;
+// any other harness degrades honestly.
 //
 // ApplyEndStageMark reads this against the stage run's own recorded
 // Harness -- the value BeginStage stored at `stage begin`, immutable
@@ -192,6 +190,7 @@ type EndStageMark struct {
 // differently on every call.
 var harvestedHarnesses = map[string]bool{
 	"claude-code": true,
+	"antigravity": true,
 }
 
 // stages.SyntheticChangeUpdatedBy marks a change row PutChange creates

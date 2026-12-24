@@ -124,17 +124,12 @@ type StageRun struct {
 	EndedAt      *time.Time
 	Outcome      *string
 	Metrics      json.RawMessage
-	// AutoOpened marks a run the store opened itself: a dispatch began
-	// while the change had no open stage run (openAutoStageRun).
-	AutoOpened bool
 	// RequestN is the /flow-interactive request this run worked on
 	// (0001_schema.sql), nil for a run of no request.
 	RequestN *int
-	// TranscriptPath and TimeSplit are the run's transcript link and its
-	// stored harvest.TimeSplit (0001_schema.sql), read by
-	// stageRunSelect only; nil where none was stored.
+	// TranscriptPath is the run's transcript link, read by stageRunSelect
+	// only; nil where none was stored.
 	TranscriptPath *string
-	TimeSplit      json.RawMessage
 	// SupersededRuns is set only by BeginStage, naming the still-open runs
 	// its own begin closed as superseded; every read path leaves it nil.
 	// See SupersededRun.
@@ -248,8 +243,7 @@ func (s *Store) BeginStage(ctx context.Context, in BeginStageInput) (StageRun, e
 // it can have run to. It ends at the earlier of the request's end and this
 // begin (never before its own start). A request's end itself closes nothing:
 // a stage's own end mark may still follow it. A run with no
-// request is not touched by that rule, and neither is one of an open request. The
-// change's auto-opened placeholder is closed whatever its request.
+// request is not touched by that rule, and neither is one of an open request.
 //
 // ended_at is set to this run's own started_at, not now(): it is the
 // truthful boundary (the superseded stage ended no later than the moment
@@ -383,20 +377,20 @@ func (s *Store) insertStageRunAndSupersede(ctx context.Context, in BeginStageInp
 	// requires of a transaction that still holds an open rows handle.
 	rows, err := tx.Query(ctx, `
 		UPDATE stage_runs sr
-		SET ended_at = CASE WHEN sr.request_n IS NOT DISTINCT FROM $5 THEN $2
+		SET ended_at = CASE WHEN sr.request_n IS NOT DISTINCT FROM $4 THEN $2
 		                    ELSE GREATEST(sr.started_at, LEAST($2, (
 		                      SELECT r.ended_at FROM requests r WHERE r.change_id = sr.change_id AND r.n = sr.request_n))) END,
 		    outcome = 'superseded'
-		WHERE (sr.session_token = $1 OR (sr.auto_opened AND sr.change_id = $4))
-		  AND (sr.request_n IS NOT DISTINCT FROM $5
-		       OR sr.session_token = $1 AND EXISTS (
+		WHERE sr.session_token = $1
+		  AND (sr.request_n IS NOT DISTINCT FROM $4
+		       OR EXISTS (
 		            SELECT 1 FROM requests r
 		            WHERE r.change_id = sr.change_id AND r.n = sr.request_n AND r.ended_at IS NOT NULL))
 		  AND sr.ended_at IS NULL
 		  AND sr.id <> $3
 		  AND sr.started_at <= $2
 		RETURNING sr.id, sr.command, sr.stage, sr.attempt
-	`, in.SessionToken, run.StartedAt, run.ID, run.ChangeID, in.RequestN)
+	`, in.SessionToken, run.StartedAt, run.ID, in.RequestN)
 	if err != nil {
 		return StageRun{}, err
 	}
@@ -531,12 +525,12 @@ func (s *Store) GetStageRun(ctx context.Context, id int64) (StageRun, error) {
 	)
 	err := s.pool.QueryRow(ctx, `
 		SELECT id, COALESCE(change_id, 0), repo_root, harness, session_id, session_token, command, stage, attempt,
-		       started_at, ended_at, outcome, metrics, auto_opened, request_n
+		       started_at, ended_at, outcome, metrics, request_n
 		FROM stage_runs
 		WHERE id = $1
 	`, id).Scan(
 		&run.ID, &run.ChangeID, &run.RepoRoot, &run.Harness, &sessionID, &sessionToken, &run.Command, &run.Stage,
-		&run.Attempt, &run.StartedAt, &run.EndedAt, &run.Outcome, &metrics, &run.AutoOpened, &run.RequestN,
+		&run.Attempt, &run.StartedAt, &run.EndedAt, &run.Outcome, &metrics, &run.RequestN,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -683,8 +677,8 @@ const nextStageStart = `(SELECT min(s2.started_at) FROM stage_runs s2
 // stageRunSelect is the column list scanStageRuns scans, over stage_runs sr
 // LEFT JOIN changes c.
 const stageRunSelect = `sr.id, COALESCE(sr.change_id, 0), sr.repo_root, sr.harness, sr.session_id, sr.session_token, sr.command, sr.stage,
-		       sr.attempt, sr.started_at, sr.ended_at, sr.outcome, sr.metrics, sr.auto_opened, sr.request_n,
-		       sr.transcript_path, sr.time_split, c.name, ` + projectKeyExpr
+		       sr.attempt, sr.started_at, sr.ended_at, sr.outcome, sr.metrics, sr.request_n,
+		       sr.transcript_path, c.name, ` + projectKeyExpr
 
 // scanStageRuns scans rows selecting stageRunSelect.
 func scanStageRuns(rows pgx.Rows) ([]StageRun, error) {
@@ -697,12 +691,11 @@ func scanStageRuns(rows pgx.Rows) ([]StageRun, error) {
 			sessionToken *string
 			changeName   *string
 			projectKey   *string
-			timeSplit    []byte
 		)
 		if err := rows.Scan(
 			&run.ID, &run.ChangeID, &run.RepoRoot, &run.Harness, &sessionID, &sessionToken, &run.Command, &run.Stage,
-			&run.Attempt, &run.StartedAt, &run.EndedAt, &run.Outcome, &metrics, &run.AutoOpened, &run.RequestN,
-			&run.TranscriptPath, &timeSplit, &changeName, &projectKey,
+			&run.Attempt, &run.StartedAt, &run.EndedAt, &run.Outcome, &metrics, &run.RequestN,
+			&run.TranscriptPath, &changeName, &projectKey,
 		); err != nil {
 			return nil, fmt.Errorf("scan: %w", err)
 		}
@@ -711,7 +704,6 @@ func scanStageRuns(rows pgx.Rows) ([]StageRun, error) {
 		run.ChangeName = changeName
 		run.ProjectKey = projectKey
 		run.Metrics = metrics
-		run.TimeSplit = storedSplit(timeSplit)
 		out = append(out, run)
 	}
 	if err := rows.Err(); err != nil {

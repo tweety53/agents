@@ -3,8 +3,6 @@ package harvest
 import (
 	"context"
 	"fmt"
-	"math"
-	"sort"
 	"strings"
 	"time"
 )
@@ -439,27 +437,6 @@ type MetricsPatch struct {
 	// (0001_schema.sql's own doc comment), which is correct here
 	// for the same reason it is correct for Effort.
 	Speed string `json:"speed,omitempty"`
-	// Apportioned is the dispatch row's concurrency-attribution record
-	//: when a record's usage reached this dispatch apportioned
-	// across concurrent candidates rather than attributed outright, the
-	// patch carries how many record-shares arrived that way. It is a
-	// pointer so a dispatch nothing was apportioned to writes no key at
-	// all, and its Records count is a plain additive leaf, the one shape
-	// jsonb_deep_add can accumulate correctly across a dispatch's many
-	// batches. Only the dispatch grain sets it -- stage-run attribution
-	// has no candidates to apportion across.
-	Apportioned *ApportionedDelta `json:"apportioned,omitempty"`
-}
-
-// ApportionedDelta is the concurrency-attribution field apportioned
-// dispatches carry in their metrics bag, under the top-level "apportioned"
-// key: Records is how many record-shares this dispatch received through
-// apportionment, as opposed to attribution outright. It is the read-side
-// counterpart of DispatchDelta.ApportionedRecords, and
-// internal/records' ledger rendering reads it to qualify the token line
-// of a dispatch whose figures were partly shared.
-type ApportionedDelta struct {
-	Records int64 `json:"records"`
 }
 
 // Attributor assigns parsed transcript records to open stage windows and
@@ -509,7 +486,7 @@ func (a *Attributor) Attribute(ctx context.Context, records []Record) (map[int64
 		return deltas, nil
 	}
 
-	bySession, sessionOrder := groupBySession(records, func(Record) bool { return true })
+	bySession, sessionOrder := groupBySession(records)
 
 	for _, sessionID := range sessionOrder {
 		windows, err := a.windows.WindowsForSession(ctx, sessionID)
@@ -569,34 +546,16 @@ func (a *Attributor) Attribute(ctx context.Context, records []Record) (map[int64
 	return deltas, nil
 }
 
-// groupBySession indexes records by session id, keeping only those keep
-// accepts and skipping any record with no session at all -- a record whose
-// session is unknown belongs to no window by definition. It returns the
-// index together with the order the sessions were first seen, so the caller
-// iterates deterministically rather than over Go's randomised map order.
-//
-// BOTH ATTRIBUTION PASSES BUILD SUCH AN INDEX, and this is where the two
-// share the building of it. What they deliberately do NOT share is the
-// *pass*: Attributor.Attribute indexes every record and
-// DispatchAttributor.Attribute indexes the sidechain ones, and a review of
-// this change asked whether the second could reuse the first's work rather
-// than walking the batch again (F11).
-//
-// It could only do so by being handed the first pass's index instead of the
-// batch, and that is a worse arrangement than the walk it saves. Each
-// Attribute is documented and tested as a pure computation over a slice of
-// records -- callable alone, in either order, with no state carried between
-// them -- and the two are wired independently by Watcher precisely because
-// the dispatch grain must not be able to change what the stage grain
-// records. Threading a shared, pre-grouped structure between them would
-// couple their signatures to each other and to their call order, to save
-// one O(n) walk over a batch that is already being decoded, filtered and
-// summed several times over. The redundant walk is kept, knowingly.
-func groupBySession(records []Record, keep func(Record) bool) (map[string][]Record, []string) {
+// groupBySession indexes records by session id, skipping any record with no
+// session at all -- a record whose session is unknown belongs to no window
+// by definition. It returns the index together with the order the sessions
+// were first seen, so the caller iterates deterministically rather than
+// over Go's randomised map order.
+func groupBySession(records []Record) (map[string][]Record, []string) {
 	bySession := make(map[string][]Record)
 	var sessionOrder []string
 	for _, r := range records {
-		if r.SessionID == "" || !keep(r) {
+		if r.SessionID == "" {
 			continue
 		}
 		if _, ok := bySession[r.SessionID]; !ok {
@@ -695,117 +654,29 @@ func latestWindow(windows []Window, eligible func(Window) bool) (Window, bool) {
 	return best, found
 }
 
-// DispatchWindow is one recorded subagent dispatch's identity and
-// attribution interval, the dispatch-grain counterpart of Window above.
-//
-// It carries no session id, deliberately. The session a dispatch belongs to
-// is the *dispatching* session -- the parent's, since a subagent's
-// sidechain records are written into its dispatcher's transcript, and a
-// dispatch has no session of its own to name -- and that session is already
-// the argument DispatchWindowsForSession was asked for. Repeating it on
-// every returned window would be a field with one writer, no production
-// reader, and a standing invitation to filter on it a second time.
-//
-// The interval is half-open, [StartedAt, EndedAt), for exactly the reason
-// Window's own doc comment gives, and the case is if anything more
-// routine here: a review panel's slots run back to back with no gap, so a
-// record timestamped on the seam between two dispatches is an ordinary
-// occurrence rather than an edge one. It resolves to the dispatch that is
-// *starting*. EndedAt nil means the dispatch is still open.
-//
-// There is no Attempt field: a dispatch is recorded once and never
-// superseded, so the tie Window.Attempt exists to break has no analogue
-// at this grain.
-//
-// AgentID is the harness's own identifier for the subagent this dispatch
-// dispatched, as the dispatcher recorded it. It is what separates two
-// dispatches whose intervals overlap -- a review panel's slots, dispatched
-// at once against one session -- which no interval can do by itself. It is
-// empty whenever the harness exposed none, which is an ordinary case
-// rather than a legacy or degraded one, and an empty value means
-// "not reported" and never matches another empty one. InlineAgentID marks
-// a row the parent's own inline work records: no agent was launched, so it
-// takes the parent's main-thread usage and never a sidechain record.
+// DispatchWindow is one recorded subagent dispatch's identity and span, as
+// the row carries it. AgentID is the harness's own identifier for the
+// subagent; it alone decides which rows an agent's usage can go to, and
+// StartedAt splits that usage where a resumed agent has several rows
+// (attributeAgentFileRecords). EndedAt nil means the dispatch is still open.
 type DispatchWindow struct {
 	DispatchID int64
 	AgentID    string
 	StartedAt  time.Time
 	EndedAt    *time.Time
-	// Measured is true once the row's metrics carry a `tokens` object --
-	// some harvest batch has already written a figure to it.
-	Measured bool
 }
 
-// contains reports whether ts falls inside w's half-open attribution
-// interval [StartedAt, EndedAt) -- DispatchWindow's own doc comment
-// explains why the end is exclusive, and intervalContains carries the rule
-// this and Window.contains both defer to.
-func (w DispatchWindow) contains(ts time.Time) bool {
-	return intervalContains(w.StartedAt, w.EndedAt, ts)
-}
-
-// InlineAgentID is the agent id `flow record dispatch begin -agent-id
-// inline` records for work the parent session did itself.
-const InlineAgentID = "inline"
-
-// DispatchWindowSource answers which dispatch windows exist for a
-// session -- a sibling of WindowSource rather than a kind discriminator on
-// Window, so each consumer-side interface stays one method and this
-// package keeps importing nothing from internal/store (design.md, "Cost
-// attribution"). Like WindowSource, it answers with closed dispatches as
-// well as open ones: a harvest batch routinely lags behind the mark that
-// closed a dispatch, and a record written inside [StartedAt, EndedAt)
-// really was that dispatch's spend regardless of when the row was closed.
-//
-// The daemon wires a real implementation backed by
-// store.Store.DispatchWindowsForSession (cmd/flowd/main.go).
-type DispatchWindowSource interface {
-	DispatchWindowsForSession(ctx context.Context, sessionID string) ([]DispatchWindow, error)
-}
-
-// DispatchAttributor is the second, independent attribution pass: it
-// assigns transcript records to dispatch windows and computes each
-// dispatch's own token delta. It changes nothing about what Attributor
-// records -- the two are different grains over the same usage, not a
-// double count (design.md, "Cost attribution") -- and, like Attributor,
-// it never writes anywhere.
-type DispatchAttributor struct {
-	windows DispatchWindowSource
-}
-
-// NewDispatchAttributor builds a DispatchAttributor over windows.
-func NewDispatchAttributor(windows DispatchWindowSource) *DispatchAttributor {
-	return &DispatchAttributor{windows: windows}
-}
-
-// DispatchDelta is one dispatch's contribution from a single attribution
-// pass -- Tokens is DispatchAttributor.Attribute's and
-// attributeAgentFileRecords' previous return value unchanged in meaning,
-// Signals is that same dispatch's observability counters (task 5),
-// accumulated from every record -- signal or usage -- this pass credits
-// to it, mirroring Tokens' own Sidechain-only rule (both methods' own doc
-// comments say why only sidechain records reach either pass at all).
-//
-// ApportionedRecords counts the record-shares this dispatch received
-// through apportionment -- records bestDispatchWindow could not
-// attribute to one window, split across the candidates instead -- as
-// opposed to shares attributed outright. It rides the metrics patch as
-// the dispatch row's concurrency-attribution record, so a figure built
-// partly from apportioned shares is visible as such; it is additive under
-// jsonb_deep_add, which is what makes one counter per batch merge into a
-// correct total.
+// DispatchDelta is one dispatch's contribution from a single agent-file
+// batch: its token delta and its observability counters, both summed over
+// the sidechain records credited to it.
 type DispatchDelta struct {
-	Tokens             TokenDelta
-	Signals            Signals
-	ApportionedRecords int64
+	Tokens  TokenDelta
+	Signals Signals
 	// ModelVersion is the newest attributed record's model, "" when no
 	// record named one (model-version-split).
 	ModelVersion string
-	// Effort is the newest attributed main-thread record's effort: an
-	// inline row's real effort, which its begin can only record as
-	// "default" -- the main session never names its own. A launched
-	// Claude dispatch's effort is its subagent type's, and stays ""; an
-	// Antigravity child's is its served model's suffix (EffortServed).
+	// Effort is an Antigravity child's served model suffix (EffortServed).
+	// A Claude dispatch's effort is its subagent type's, and stays "".
 	Effort  string
 	modelAt time.Time
 }
@@ -815,7 +686,7 @@ type DispatchDelta struct {
 func (d *DispatchDelta) noteModel(r Record) {
 	if r.Model != "" && !r.Timestamp.Before(d.modelAt) {
 		d.ModelVersion, d.modelAt = r.Model, r.Timestamp
-		if (!r.IsSidechain || r.EffortServed) && r.Effort != "" {
+		if r.EffortServed && r.Effort != "" {
 			d.Effort = r.Effort
 		}
 	}
@@ -823,427 +694,12 @@ func (d *DispatchDelta) noteModel(r Record) {
 
 // patch is d's metrics patch, the one shape every dispatch merge writes.
 func (d DispatchDelta) patch() MetricsPatch {
-	mp := MetricsPatch{Tokens: d.Tokens, Signals: &SignalsDelta{Sidechain: d.Signals}, ModelVersion: d.ModelVersion, Effort: d.Effort}
-	if d.ApportionedRecords > 0 {
-		mp.Apportioned = &ApportionedDelta{Records: d.ApportionedRecords}
-	}
-	return mp
-}
-
-// Attribute assigns every *sidechain* record in records to the dispatch
-// window matching its session and, among those, the one bestDispatchWindow
-// selects -- the window recording the record's own agent id where one is
-// reported on both sides, and otherwise the window whose interval contains
-// its timestamp. It returns one TokenDelta per touched dispatch, keyed by
-// the dispatch row's id.
-//
-// A record bestDispatchWindow cannot attribute to one window -- its agent
-// id or timestamp matched more than one candidate -- is no longer
-// discarded: its usage is apportioned across the candidates
-// pro-rata by window duration, each share landing in that candidate's
-// delta beside an incremented ApportionedRecords, so the dispatch rows
-// carry the spend instead of naming it lost. bestDispatchWindow's
-// candidates come back in windows order, so apportionRecord sorts them by
-// dispatch id first -- the tie-break its remainder rule uses must not
-// depend on the order DispatchWindowsForSession happened to answer in.
-//
-// Sidechain records are attributed to launched dispatches only, and land
-// in the Sidechain bucket. A dispatching session's own main-thread tokens
-// are the *parent's* cost, so charging them to a subagent that merely
-// happened to be open at the time would both overstate the dispatch and
-// describe the parent's own thinking as someone else's. The one dispatch
-// the parent's tokens ARE is an inline row (InlineAgentID): work the
-// parent did itself, which no transcript but the parent's own records. A
-// main-thread record is therefore attributed to the inline window
-// containing it, by interval alone, and lands in the Main bucket --
-// without this, every inline implementer row read "not
-// measured" forever, since a parent has no figure of its own to pass to
-// `dispatch end -tokens`. A
-// main-thread record inside no inline window stays the stage run's alone,
-// as before. An inline row recorded around one blocking command -- the
-// parent issues the call before `begin` and writes its next record after
-// `end` -- holds no parent turn, and would read "not measured" forever. A
-// closed inline window not yet Measured whose start is at or after the
-// session's earliest main-thread record in this batch and whose end is at
-// or before its latest, and that took nothing above, gets an empty delta,
-// written as a `tokens` object of zeros: this batch spanning the whole
-// window is what makes zero a measurement rather than a guess -- a window
-// whose records came in an earlier batch gets none here. Main-thread signals are not credited: the watcher writes a
-// dispatch's signals as its sidechain side.
-//
-// It returns TokenDelta rather than Delta because a delta is all this
-// pass computes: Delta's per-model and per-agentId breakdowns are the
-// stage grain's way of splitting a run across the several models and
-// several subagents it spans, and a dispatch is by definition one
-// subagent running under one recorded model -- the row's own `model`
-// column already states it, as recorded intent. Returning a Delta with
-// three of its four fields permanently unset would advertise breakdowns
-// that never arrive.
-//
-// Like Attributor.Attribute, this is a pure computation over records and
-// whatever DispatchWindowsForSession answers, and records whose session
-// or timestamp matches no window at all (bestDispatchWindow's ok=false,
-// candidates=nil case) are silently not attributed -- there is nothing to
-// apportion across. Unlike it, the deltas it produces are not committed
-// atomically with the batch's offset -- see Watcher's own doc comment on
-// the second pass for what that costs and why it is accepted.
-func (a *DispatchAttributor) Attribute(ctx context.Context, records []Record) (map[int64]DispatchDelta, error) {
-	deltas := make(map[int64]DispatchDelta)
-	if len(records) == 0 {
-		return deltas, nil
-	}
-
-	// A main-thread signal is never credited, so a batch of nothing else
-	// skips the windows query entirely, as a main-thread-only batch did
-	// before inline rows took the parent's usage.
-	bySession, sessionOrder := groupBySession(records, func(r Record) bool {
-		return r.IsSidechain || r.Signal == nil
-	})
-
-	for _, sessionID := range sessionOrder {
-		windows, err := a.windows.DispatchWindowsForSession(ctx, sessionID)
-		if err != nil {
-			return nil, fmt.Errorf("harvest: dispatch windows for session %s: %w", sessionID, err)
-		}
-		var inline, launched []DispatchWindow
-		for _, w := range windows {
-			if w.AgentID == InlineAgentID {
-				inline = append(inline, w)
-			} else {
-				launched = append(launched, w)
-			}
-		}
-		for _, r := range bySession[sessionID] {
-			// A sidechain record is a launched agent's spend; a main-thread
-			// record is the parent's own, and only an inline row -- work the
-			// parent did itself -- is a dispatch the parent's tokens can be.
-			candidatesFor, agentID := launched, r.AgentID
-			if !r.IsSidechain {
-				candidatesFor, agentID = inline, ""
-			}
-			w, ok, candidates := bestDispatchWindow(candidatesFor, agentID, r.Timestamp)
-			if !ok {
-				if len(candidates) > 1 {
-					apportionRecord(r, candidates, deltas)
-				}
-				continue
-			}
-			d := deltas[w.DispatchID]
-			if r.IsSidechain {
-				d.Signals.add(r)
-			}
-			if r.Signal == nil {
-				d.Tokens.bucket(r.IsSidechain).add(r.Usage)
-				d.noteModel(r)
-			}
-			deltas[w.DispatchID] = d
-		}
-
-		// A closed, unmeasured inline window this batch spans from before
-		// its start to past its end, with no parent turn inside it, spent
-		// nothing: a zero entry. A window whose start the batch does not
-		// reach may have had its records in an earlier batch (a back-filled
-		// row), so the batch proves nothing about it.
-		var first, last time.Time
-		for _, r := range bySession[sessionID] {
-			if r.IsSidechain {
-				continue
-			}
-			if first.IsZero() || r.Timestamp.Before(first) {
-				first = r.Timestamp
-			}
-			if r.Timestamp.After(last) {
-				last = r.Timestamp
-			}
-		}
-		for _, w := range inline {
-			if _, ok := deltas[w.DispatchID]; !ok && !w.Measured && w.EndedAt != nil && !first.IsZero() && !first.After(w.StartedAt) && !w.EndedAt.After(last) {
-				// No turn inside, but the session's model and effort at the
-				// window's start are still the row's: the latest main-thread
-				// record at or before it names them.
-				var z DispatchDelta
-				var at time.Time
-				for _, r := range bySession[sessionID] {
-					if !r.IsSidechain && r.Model != "" && !r.Timestamp.After(w.StartedAt) && !r.Timestamp.Before(at) {
-						z.ModelVersion, z.Effort, at = r.Model, r.Effort, r.Timestamp
-					}
-				}
-				deltas[w.DispatchID] = z
-			}
-		}
-	}
-
-	return deltas, nil
-}
-
-// apportionRecord splits one ambiguous record's usage across its candidate
-// dispatch windows pro-rata by duration, crediting each share
-// to that candidate's bucket for the record's side (Sidechain, or Main
-// for a main-thread record shared by inline windows) and counting one
-// apportioned record-share per candidate.
-//
-// Weights are the windows' own spans: a closed window weighs its full
-// [StartedAt, EndedAt), an open one -- no stored end to weigh -- accrues
-// to the record's own timestamp, the span it has demonstrably already
-// covered. A record the identity pass matched may sit outside a
-// candidate's interval entirely; its negative contribution clamps to
-// zero, and a candidate set with no positive weight between them falls
-// back to an equal split (splitInt64's), so the record is still shared
-// rather than dropped on a technicality.
-//
-// The candidates are sorted by dispatch id first, and the split is
-// integer arithmetic with the remainder handed out by largest fractional
-// share, ties to the lower dispatch id: shares are tokens, so they must
-// sum back to exactly the record's usage, and the result must not depend
-// on the order DispatchWindowsForSession answered in.
-//
-// The record's Signals are not apportioned and not credited: a signal is
-// an event -- one tool call, one compaction -- that happened once, in one
-// place a set of indistinguishable candidates cannot name, and splitting
-// an event counter across candidates would invent fractional events
-// rather than measure anything. This is the one piece of the old discard
-// behaviour that survives: ambiguous records contributed no signals
-// before, and they still contribute none.
-func apportionRecord(r Record, candidates []DispatchWindow, deltas map[int64]DispatchDelta) {
-	sorted := append([]DispatchWindow(nil), candidates...)
-	sort.Slice(sorted, func(i, j int) bool { return sorted[i].DispatchID < sorted[j].DispatchID })
-
-	weights := make([]float64, len(sorted))
-	for i, w := range sorted {
-		end := r.Timestamp
-		if w.EndedAt != nil {
-			end = *w.EndedAt
-		}
-		d := end.Sub(w.StartedAt).Seconds()
-		if d < 0 {
-			d = 0
-		}
-		weights[i] = d
-	}
-
-	shards := splitUsage(r.Usage, weights)
-	for i, w := range sorted {
-		d := deltas[w.DispatchID]
-		d.Tokens.bucket(r.IsSidechain).add(shards[i])
-		d.ApportionedRecords++
-		deltas[w.DispatchID] = d
-	}
-}
-
-// splitUsage divides one record's usage into len(weights) shards, one per
-// candidate window, by apportioning each numeric field independently.
-// CacheSplitKnown rides every shard unchanged: it is a fact about how the
-// record's cache-creation total was reported, not about how it is shared,
-// and Bucket.add's 5m/1h-vs-unknown rule reads it per shard exactly as it
-// did for the whole record. Speed is not copied -- the dispatch grain
-// never carries it.
-func splitUsage(u Usage, weights []float64) []Usage {
-	fields := []int64{
-		u.InputTokens,
-		u.CacheCreationInputTokens,
-		u.CacheCreation5mTokens,
-		u.CacheCreation1hTokens,
-		u.CacheReadInputTokens,
-		u.OutputTokens,
-		u.ThinkingTokens,
-	}
-	parts := make([][]int64, len(fields))
-	for i, v := range fields {
-		parts[i] = splitInt64(v, weights)
-	}
-	out := make([]Usage, len(weights))
-	for j := range out {
-		out[j] = Usage{
-			InputTokens:              parts[0][j],
-			CacheCreationInputTokens: parts[1][j],
-			CacheCreation5mTokens:    parts[2][j],
-			CacheCreation1hTokens:    parts[3][j],
-			CacheSplitKnown:          u.CacheSplitKnown,
-			CacheReadInputTokens:     parts[4][j],
-			OutputTokens:             parts[5][j],
-			ThinkingTokens:           parts[6][j],
-		}
-	}
-	return out
-}
-
-// splitInt64 divides v across the weights, returning one share per weight
-// summing to exactly v. Weights are proportional shares (durations, in
-// any unit); a zero or negative total weight means no candidate can be
-// ranked over another, so v is split equally, remainder to the earlier
-// index. Otherwise each weight takes its floor share and the leftover
-// units -- the largest-remainder rule -- go to the weights with the
-// largest fractional shares, ties to the earlier index, which apportionRecord
-// has already aligned with the lower dispatch id.
-func splitInt64(v int64, weights []float64) []int64 {
-	out := make([]int64, len(weights))
-	if v == 0 {
-		return out
-	}
-	n := len(weights)
-	if n == 0 {
-		return out
-	}
-
-	var total float64
-	for _, w := range weights {
-		if w > 0 {
-			total += w
-		}
-	}
-	if total <= 0 {
-		base, rem := v/int64(n), int(v%int64(n))
-		for i := range out {
-			out[i] = base
-			if i < rem {
-				out[i]++
-			}
-		}
-		return out
-	}
-
-	type fracIndex struct {
-		frac float64
-		idx  int
-	}
-	fracs := make([]fracIndex, 0, n)
-	var assigned int64
-	for i, w := range weights {
-		if w < 0 {
-			w = 0
-		}
-		f := float64(v) * (w / total)
-		out[i] = int64(math.Floor(f))
-		assigned += out[i]
-		fracs = append(fracs, fracIndex{frac: f - math.Floor(f), idx: i})
-	}
-	sort.Slice(fracs, func(i, j int) bool {
-		if fracs[i].frac != fracs[j].frac {
-			return fracs[i].frac > fracs[j].frac
-		}
-		return fracs[i].idx < fracs[j].idx
-	})
-	// The remainder is smaller than the candidate count, and the fracs
-	// are already ordered largest-first with ties to the lower index, so
-	// the largest-remainder rule is one unit to each of the first rem
-	// entries -- never more than one to any of them, which is what makes
-	// the split spread instead of piling onto one candidate.
-	for i := 0; i < int(v-assigned); i++ {
-		out[fracs[i].idx]++
-	}
-	return out
-}
-
-// bestDispatchWindow returns the dispatch window a record belongs to, in
-// two passes run in this order:
-//
-//  1. By identifier: every window whose non-empty AgentID equals the
-//     record's own non-empty agentID, with the interval ignored entirely.
-//     Exactly one such window is the answer. More than one is narrowed by
-//     the record's own timestamp -- a dispatch resumed via SendMessage
-//     shares the original's agent id, so the id alone no longer picks one
-//     window, and the timestamp decides where the id cannot: exactly one
-//     containing window wins. Still more than one, or none, after
-//     narrowing is ambiguous -- an identifier naming two dispatches has
-//     said nothing about which one incurred the record, and a tie broken
-//     by row order would reintroduce, one layer down, exactly the silent
-//     misattribution this rule exists to remove. An empty agentID on
-//     either side is "not reported", never a value, and matches nothing,
-//     including another empty one.
-//  2. By interval, reached only when the identifier pass found no
-//     candidate at all: every window whose contains(ts) is true. Exactly
-//     one such window is the answer; more than one is ambiguous for the
-//     same reason as above -- of two windows that both contain a record,
-//     nothing says which one it belongs to, so neither is credited.
-//
-// Identity is checked first, and unconditionally -- not merely preferred
-// among windows the interval already contains, which is what this function
-// used to do. A dispatch's StartedAt and EndedAt are typed by the
-// dispatching agent at mark time, not measured: an audit of the live store
-// on 2026-08-23 found recorded windows rounded to the minute (02:00:00,
-// 00:10:00). An interval approximate by construction cannot be allowed to
-// gate an exact identifier, so a record whose agentID matches a dispatch
-// attributes to it even when the record's timestamp falls outside that
-// dispatch's own window entirely.
-//
-// The interval rule underneath is not a legacy path and is not going away.
-// A harness that exposes no subagent identifier records every dispatch
-// without one, and the interval remains exactly correct for dispatches that do not overlap
-// -- which is every dispatch outside a panel.
-//
-// Both passes used to end in a tie-break -- latest StartedAt, and among
-// same-instant ties the lower DispatchID -- rather than in ambiguity. Both
-// are gone: each existed only to choose among candidates this function now
-// refuses to choose among, and choosing was always a guess dressed up as a
-// measurement -- crediting one dispatch with a whole concurrent group's
-// spend while its siblings recorded zero, and presenting the result
-// unqualified. Where a pass finds more than one candidate, this function
-// now says so instead of picking one.
-//
-// candidates, the third return value, is whichever pass's own candidate
-// set produced the final answer: nil when ok is true (exactly one
-// candidate, named by win) or when neither pass found anything at all,
-// and the pass's whole candidate set -- length >1 -- when a pass found
-// more than one and neither could be preferred over the other. Attribute
-// (above) is what reads it now, turning it into the dispatch ids a
-// caller with somewhere to record an ambiguity can name
-// (AmbiguousDispatch).
-func bestDispatchWindow(windows []DispatchWindow, agentID string, ts time.Time) (win DispatchWindow, ok bool, candidates []DispatchWindow) {
-	if agentID != "" {
-		var byID []DispatchWindow
-		for _, w := range windows {
-			if w.AgentID != "" && w.AgentID == agentID {
-				byID = append(byID, w)
-			}
-		}
-		switch len(byID) {
-		case 0:
-			// No identifier match: fall through to the interval pass.
-		case 1:
-			return byID[0], true, nil
-		default:
-			// More than one window carries this id -- a dispatch resumed via
-			// SendMessage shares the original's agent id. The timestamp
-			// decides where the id cannot: exactly one containing window
-			// wins; otherwise the narrowed set (or, if none contains ts, the
-			// whole id-matched set) is the ambiguity reported.
-			var narrowed []DispatchWindow
-			for _, w := range byID {
-				if w.contains(ts) {
-					narrowed = append(narrowed, w)
-				}
-			}
-			if len(narrowed) == 1 {
-				return narrowed[0], true, nil
-			}
-			if len(narrowed) > 1 {
-				return DispatchWindow{}, false, narrowed
-			}
-			return DispatchWindow{}, false, byID
-		}
-	}
-
-	var byInterval []DispatchWindow
-	for _, w := range windows {
-		if w.contains(ts) {
-			byInterval = append(byInterval, w)
-		}
-	}
-	switch len(byInterval) {
-	case 0:
-		return DispatchWindow{}, false, nil
-	case 1:
-		return byInterval[0], true, nil
-	default:
-		return DispatchWindow{}, false, byInterval
-	}
+	return MetricsPatch{Tokens: d.Tokens, Signals: &SignalsDelta{Sidechain: d.Signals}, ModelVersion: d.ModelVersion, Effort: d.Effort}
 }
 
 // attributeAgentFileRecords sums one agent-file batch's sidechain records
 // onto the dispatch windows its file's agentId resolves to, returning one
-// TokenDelta per touched window keyed by the dispatch row's id -- the
-// same shape DispatchAttributor.Attribute returns, so the watcher merges
-// it through MergeDispatchMetrics unchanged.
+// DispatchDelta per touched window keyed by the dispatch row's id.
 //
 // Each dispatch's own usage is recorded at the source: an
 // agent transcript (subagents/agent-<id>.jsonl) IS one agent's usage, so
@@ -1257,13 +713,12 @@ func bestDispatchWindow(windows []DispatchWindow, agentID string, ts time.Time) 
 // first row, so a hand-typed start that postdates the agent's first real
 // output still credits the agent's own row rather than dropping the spend
 // (design.md, resumed-split-by-started-at). Non-sidechain records
-// contribute nothing, matching DispatchAttributor's own filter: an agent
+// contribute nothing: an agent
 // file's spend is sidechain spend, and the Sidechain bucket alone is what
 // a dispatch's metrics bag carries.
 //
 // With no windows there is nothing to credit and the result is empty --
-// an agent the dispatch protocol never recorded is the same silence
-// Attribute applies to a record matching no window.
+// an agent the dispatch protocol never recorded.
 func attributeAgentFileRecords(windows []DispatchWindow, records []Record) map[int64]DispatchDelta {
 	deltas := make(map[int64]DispatchDelta)
 	if len(windows) == 0 || len(records) == 0 {

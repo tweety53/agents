@@ -23,7 +23,7 @@ Run every remaining stage to the handoff. Stop only at a human gate, a guard ref
 | `FINISHED` | nothing: report the state and the command that fits | — |
 
 - Write state with `printf '%s' "$JSON" | flow state set -C <root> <name>`, keeping every field you do not own. Retire a mistaken or stale record by setting `state: FINISHED`.
-- Stage marks (`flow stage begin|end`) only record; never branch on their exit code. A stage you stop in ends `-outcome stopped -reason "<why>"`.
+- Stage marks (`flow stage begin|end`) only record; never branch on their exit code. A step "under `<stage>`" begins that stage before its first dispatch, unless it is open, and ends it when done. A stage you stop in ends `-outcome stopped -reason "<why>"`.
 - Worktrees are `<project>-worktrees/<name>` on `flow/<name>`: take them from the record's `worktrees`, else `git worktree list --porcelain`. Drop missing paths; stop if none is left.
 - The canonical worktree is the one holding `<changeRoot>` = `<worktree>/.flow/changes/<name>/`, which is never committed. Its `decision.json` holds task dependencies and paths, the review panel and the visual decision. Never ask the operator about those, or about models.
 - Before starting an app, run `flow-guard prepare-workspace --create <worktree>` and export the lines it prints.
@@ -41,6 +41,8 @@ Every subagent is fresh and one-shot. Write its prompt to `<changeRoot>/pair-jud
 
 > Before anything else, read `~/.claude/rules/agent-baseline.md` and follow it for this whole task.
 > Include this instruction verbatim in any prompt you write for another agent.
+
+A dispatch is refused when its key is not a form its role allows (`key-invalid`) or when the change has no open stage (`stage-missing`); do what the refusal says and re-send.
 
 ## Auto-resolution
 

@@ -1,15 +1,9 @@
 // @vitest-environment jsdom
 // The run's latest recorded decision, one line per role: the model and
 // effort it was given, its reason on hover.
-import { fireEvent, render, screen } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { DecisionsPanel } from "./DecisionsPanel";
-
-/** Renders the panel and expands it: rows are hidden until the header toggle is clicked. */
-function renderOpen(ui: React.ReactElement) {
-  render(ui);
-  fireEvent.click(screen.getByRole("button", { name: /show/i }));
-}
 
 const decision = {
   class: "big",
@@ -25,18 +19,8 @@ const decision = {
 };
 
 describe("DecisionsPanel", () => {
-  it("is collapsed by default and its toggle expands the rows", () => {
-    render(<DecisionsPanel decision={decision} />);
-    const toggle = screen.getByRole("button", { name: /show/i });
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    expect(screen.queryAllByTestId("decision-row")).toHaveLength(0);
-    fireEvent.click(toggle);
-    expect(screen.getByRole("button", { name: /hide/i }).getAttribute("aria-expanded")).toBe("true");
-    expect(screen.getAllByTestId("decision-row").length).toBeGreaterThan(0);
-  });
-
   it("lists each role's model and effort, its reason as the tooltip", () => {
-    renderOpen(<DecisionsPanel decision={decision} />);
+    render(<DecisionsPanel decision={decision} />);
     const rows = screen.getAllByTestId("decision-row").map((r) => r.textContent);
     expect(rows).toEqual([
       "Planneropus · xhigh",
@@ -51,26 +35,26 @@ describe("DecisionsPanel", () => {
   });
 
   it("shows the pair a plan-check decision names before its dispatch runs", () => {
-    renderOpen(<DecisionsPanel decision={{ panel: [{ slots: ["mutation"], pair: "opus/flow-medium", reason: "r" }] }} />);
+    render(<DecisionsPanel decision={{ panel: [{ slots: ["mutation"], pair: "opus/flow-medium", reason: "r" }] }} />);
     expect(screen.getAllByTestId("decision-row").map((r) => r.textContent)).toEqual(["Review: mutationopus · medium"]);
   });
 
   it("falls back to the implementer when the run dispatched no task implementer", () => {
-    renderOpen(<DecisionsPanel decision={{ implementer: { model: "opus", effort: "high", reason: "seam" } }} />);
+    render(<DecisionsPanel decision={{ implementer: { model: "opus", effort: "high", reason: "seam" } }} />);
     expect(screen.getAllByTestId("decision-row").map((r) => r.textContent)).toEqual(["Implementeropus · high"]);
   });
 
   it("ignores an overrides object", () => {
-    renderOpen(<DecisionsPanel decision={{ implementer: { model: "opus", effort: "high", reason: "seam" }, overrides: {} }} />);
+    render(<DecisionsPanel decision={{ implementer: { model: "opus", effort: "high", reason: "seam" }, overrides: {} }} />);
     expect(screen.getAllByTestId("decision-row").map((r) => r.textContent)).toEqual(["Implementeropus · high"]);
   });
   it("ignores an override whose pairs is prose, not a list", () => {
-    renderOpen(<DecisionsPanel decision={{ implementer: { model: "opus", effort: "high", reason: "seam" }, overrides: [{ pairs: "planner → opus/flow-planner@xhigh", instruction: "use xhigh planner" }] }} />);
+    render(<DecisionsPanel decision={{ implementer: { model: "opus", effort: "high", reason: "seam" }, overrides: [{ pairs: "planner → opus/flow-planner@xhigh", instruction: "use xhigh planner" }] }} />);
     expect(screen.getAllByTestId("decision-row").map((r) => r.textContent)).toEqual(["Implementeropus · high"]);
   });
 
   it("lists a plan-check decision's review bundles and visual check with their reasons", () => {
-    renderOpen(
+    render(
       <DecisionsPanel
         decision={{
           panel: [{ slots: ["primary", "failure-modes"], reason: "new I/O" }],
@@ -88,10 +72,10 @@ describe("DecisionsPanel", () => {
 
 describe("DecisionsPanel with a plan-check decision", () => {
   it("shows a retired slot's replacement dispatch only when none ran under its own name", () => {
-    const run = (key: string, model: string) => ({ id: 1, key, role: "x", model, effort: "low", startedAt: "2026-01-01T00:00:00Z" });
+    const run = (slot: string, model: string) => ({ id: 1, label: "", kind: "panel", round: 0, slot, role: "x", model, effort: "low", startedAt: "2026-01-01T00:00:00Z" });
     const panel = ["primary", "security", "test-sanity", "mutation"].map((s) => ({ slots: [s], reason: "r" }));
-    renderOpen(
-      <DecisionsPanel decision={{ panel }} dispatches={[run("panel-0-primary", "opus"), run("panel-0-test-proof", "sonnet"), run("panel-0-mutation", "haiku")]} />,
+    render(
+      <DecisionsPanel decision={{ panel }} dispatches={[run("primary", "opus"), run("test-proof", "sonnet"), run("mutation", "haiku")]} />,
     );
     expect(screen.getAllByTestId("decision-row").map((r) => r.textContent)).toEqual([
       "Review: primaryopus · low",
@@ -106,13 +90,13 @@ describe("DecisionsPanel with a plan-check decision", () => {
       panel: [{ slots: ["primary", "principles"], reason: "large change" }],
       visual: { verify: "required", reason: "UI changes" },
     };
-    const run = (key: string, model: string, effort: string, startedAt: string) => ({ id: 1, key, role: "x", model, effort, startedAt });
-    renderOpen(
+    const run = (role: string, model: string, startedAt: string, extra: { kind: string; taskId?: string; slot?: string }) => ({ id: 1, label: "", role, model, effort: "low", startedAt, ...extra });
+    render(
       <DecisionsPanel
         decision={d}
         dispatches={[
-          run("task-2-implementer", "sonnet", "low", "2026-01-01T00:00:00Z"),
-          run("panel-1-primary+principles", "opus", "low", "2026-01-01T01:00:00Z"),
+          run("implementer", "sonnet", "2026-01-01T00:00:00Z", { kind: "task", taskId: "2" }),
+          run("x", "opus", "2026-01-01T01:00:00Z", { kind: "panel", slot: "primary+principles" }),
         ]}
       />,
     );
@@ -125,19 +109,19 @@ describe("DecisionsPanel with a plan-check decision", () => {
   });
 
   it("lists one row per task the run dispatched an implementer for, in task order, with its main and rerun pair", () => {
-    const run = (key: string, effort: string, startedAt = "2026-01-01T00:00:00Z", role = "implementer") => ({ id: 1, key, role, model: "opus", effort, startedAt });
-    renderOpen(
+    const run = (taskId: string, effort: string, extra = {}) => ({ id: 1, label: "", kind: "task", taskId, role: "implementer", model: "opus", effort, startedAt: "2026-01-01T00:00:00Z", ...extra });
+    render(
       <DecisionsPanel
         decision={{ implementer: { model: "sonnet", effort: "high", reason: "unused once tasks ran" } }}
-        dispatches={[run("task-10", "low"), run("task-3-implementer", "low"), run("task-3", "high", "2026-01-02T00:00:00Z"), run("task-1-implementer-fix-1", "low"), run("task-12", "low", undefined, "reviewer")]}
+        dispatches={[run("10", "low"), run("3", "low"), run("3", "high", { startedAt: "2026-01-02T00:00:00Z" }), run("1", "low", { round: 1 }), run("12", "low", { role: "reviewer" })]}
       />,
     );
     expect(screen.getAllByTestId("decision-row").map((r) => r.textContent)).toEqual(["Task 3opus · low (main) / opus · high (rerun)", "Task 10opus · low"]);
   });
 
   it("lists every planned task in id order, the dispatched one with its pair, the rest not run yet, each with its title as the tooltip", () => {
-    const run = { id: 1, key: "task-2-implementer", role: "implementer", model: "opus", effort: "low", startedAt: "2026-01-01T00:00:00Z" };
-    renderOpen(
+    const run = { id: 1, label: "", kind: "task", taskId: "2", role: "implementer", model: "opus", effort: "low", startedAt: "2026-01-01T00:00:00Z" };
+    render(
       <DecisionsPanel
         decision={{ tasks: [{ id: "10" }, { id: "2" }, { id: "1" }] }}
         dispatches={[run]}
@@ -151,8 +135,20 @@ describe("DecisionsPanel with a plan-check decision", () => {
     ]);
   });
 
+  it("groups a review by its repo part, counting a rerun part into its repo's group", () => {
+    const run = (part: string, model: string, hour: number) => ({ id: 1, label: "", kind: "panel", slot: "primary", part, role: "x", model, effort: "low", startedAt: `2026-01-01T0${hour}:00:00Z` });
+    render(<DecisionsPanel decision={{ panel: [{ slots: ["primary"], reason: "r" }] }} dispatches={[run("api", "opus", 0), run("web", "sonnet", 1), run("api-rerun", "haiku", 2)]} />);
+    expect(screen.getByTestId("decision-row").textContent).toBe("Review: primaryopus · low (main) / sonnet · low (main) / haiku · low (rerun)");
+  });
+
+  it("matches the visual check to its visual-verify dispatch, and an old task row to its task by part", () => {
+    const run = (kind: string, model: string, extra = {}) => ({ id: 1, label: "", kind, role: "implementer", model, effort: "low", startedAt: "2026-01-01T00:00:00Z", ...extra });
+    render(<DecisionsPanel decision={{ visual: { verify: "required", reason: "r" } }} dispatches={[run("task", "opus", { part: "4" }), run("visual-verify", "sonnet")]} />);
+    expect(screen.getAllByTestId("decision-row").map((r) => r.textContent)).toEqual(["Task 4opus · low", "Visual check: requiredsonnet · low"]);
+  });
+
   it("keeps a prose row's reason in its title and out of the visible text", () => {
-    renderOpen(<DecisionsPanel decision={{ tasks: [{ id: "1" }] }} titles={new Map([["1", "Seed once"]])} />);
+    render(<DecisionsPanel decision={{ tasks: [{ id: "1" }] }} titles={new Map([["1", "Seed once"]])} />);
     const row = screen.getByTestId("decision-row");
     expect(row.getAttribute("title")).toBe("Seed once");
     expect(screen.queryByText("Seed once")).toBeNull();

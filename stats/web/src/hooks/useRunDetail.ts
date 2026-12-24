@@ -1,7 +1,7 @@
 // useRunDetail polls GET /api/v1/runs/{project}/{change}: the one read that
 // carries everything the run detail dashboard (views/RunDetail.tsx) shows --
 // every stage run of the change unpaged, the header totals summed server-side
-// over cost-per-change, the state-board row, records, the self-review sub-run
+// over cost-per-change, the state-board row, records
 // and the cost attribution.
 import { useEffect, useRef, useState } from "react";
 import { getRun, type RunDetailResponse, type StageRunDTO, type StateBoardRow } from "../api";

@@ -100,8 +100,8 @@ var implBadOutcomes = []string{"blocked", "aborted", "failed", "stopped", "cance
 //     dispatch, series = the change's most frequent implementer
 //     family · effort, ties by name (impl-vv-metrics);
 //     impl-findings-per-task-version keys the same by version · effort.
-//   - vv-rounds (mean, max): the highest n of a visual-verify-fix-<n> key,
-//     0 when none; cohort = first visual-verifier dispatch keyed visual-verify%.
+//   - vv-rounds (mean, max): a change's distinct visual-verify rounds after
+//     the first; cohort = first visual-verify dispatch.
 //   - vv-first-pass (first-pass): share of those changes with 0 rounds.
 //
 // Per-dispatch metrics (and so the heatmaps) cover only the dispatches of
@@ -353,9 +353,9 @@ func (s *Store) dynamicsFor(ctx context.Context, period Period, project *string,
 	err = s.scanRows(ctx, "visual verify per change", `
 		WITH cohort AS (
 			SELECT d.change_id, min(d.started_at) AS first_at,
-				COALESCE(max(substring(d.dispatch_key FROM '^visual-verify-fix-([0-9]+)')::int), 0) AS rounds
+				count(DISTINCT d.round) - 1 AS rounds
 			FROM dispatches d JOIN changes c ON c.id = d.change_id
-			WHERE d.role = 'visual-verifier' AND d.dispatch_key LIKE 'visual-verify%'
+			WHERE d.kind = 'visual-verify'
 			  AND ($3::text IS NULL OR c.project_key = $3)`+`
 			GROUP BY d.change_id
 			HAVING min(d.started_at) >= $1 AND min(d.started_at) < $2

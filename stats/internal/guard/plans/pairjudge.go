@@ -53,10 +53,9 @@ func init() {
 }
 
 var (
-	pjAgyPairShape = regexp.MustCompile(`^agy/(inherit|flash_lite|flash|pro)$`)
-	pjSpace        = regexp.MustCompile(`\s+`)
-	pjPick         = regexp.MustCompile(`(?m)^PAIR:\s*(\S+)\s*$`)
-	pjWhy          = regexp.MustCompile(`(?m)^REASON:[ \t]*(\S.*)$`)
+	pjSpace = regexp.MustCompile(`\s+`)
+	pjPick  = regexp.MustCompile(`(?m)^PAIR:\s*(\S+)\s*$`)
+	pjWhy   = regexp.MustCompile(`(?m)^REASON:[ \t]*(\S.*)$`)
 )
 
 const (
@@ -106,11 +105,11 @@ func pjParse(pair string) (pjCandidate, bool) {
 }
 
 func pjParseAgy(pair string) (pjCandidate, bool) {
-	m := pjAgyPairShape.FindStringSubmatch(pair)
-	if m == nil {
+	tier, ok := core.AgyPair(pair)
+	if !ok {
 		return pjCandidate{}, false
 	}
-	return pjCandidate{pair, m[1], "default"}, true
+	return pjCandidate{pair, tier, "default"}, true
 }
 
 // pjResolveHarness extracts an optional `--harness <name>` flag (or FLOW_HARNESS env)

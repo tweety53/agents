@@ -699,7 +699,7 @@ func TestLiveStateBoardMatchesStatusOutput(t *testing.T) {
 	sts := &statsFake{
 		liveStateBoard: []store.LiveStateRow{
 			{ProjectKey: "agents", Name: "kan-1", State: store.StateStarted, UpdatedAt: updatedAt, UpdatedBy: "alice",
-				RunCount: 3, CostUsd: 4.25, WallClockMs: 90000, Errors: 2},
+				RunCount: 3, CostUsd: 4.25},
 			{ProjectKey: "agents", Name: "kan-2", State: store.StateInProgress, UpdatedAt: updatedAt, UpdatedBy: "bob"},
 			{ProjectKey: "agents", Name: "kan-3", State: store.StateFinished, UpdatedAt: updatedAt, UpdatedBy: "carol"},
 		},
@@ -714,8 +714,6 @@ func TestLiveStateBoardMatchesStatusOutput(t *testing.T) {
 		NextCommand string  `json:"nextCommand"`
 		RunCount    int     `json:"runCount"`
 		CostUsd     float64 `json:"costUsd"`
-		WallClockMs int64   `json:"wallClockMs"`
-		Errors      int     `json:"errors"`
 	}
 	if err := json.Unmarshal(env.Rows, &rows); err != nil {
 		t.Fatalf("decode rows: %v (body %s)", err, body)
@@ -725,9 +723,8 @@ func TestLiveStateBoardMatchesStatusOutput(t *testing.T) {
 	}
 	// The run totals ride the wire beside updatedBy (design.md's
 	// board-filter-in-spa).
-	if got := rows[0]; got.UpdatedBy != "alice" || got.RunCount != 3 || got.CostUsd != 4.25 ||
-		got.WallClockMs != 90000 || got.Errors != 2 {
-		t.Errorf("kan-1 = %+v, want updatedBy alice and run totals 3 / 4.25 / 90000 / 2", got)
+	if got := rows[0]; got.UpdatedBy != "alice" || got.RunCount != 3 || got.CostUsd != 4.25 {
+		t.Errorf("kan-1 = %+v, want updatedBy alice and run totals 3 / 4.25", got)
 	}
 
 	// The board's next command for each of the three states.
@@ -759,14 +756,14 @@ func TestListStageRunsFiltersAndPages(t *testing.T) {
 	}
 	ts := newStatsTestServer(t, sts, api.ServerConfig{})
 
-	status, body := doGetRaw(t, ts, "/api/v1/stage-runs?command=/flow&q=term&sort=-started_at&limit=1&offset=0")
+	status, body := doGetRaw(t, ts, "/api/v1/stage-runs?command=/flow&q=term&sort=-started_at&open=true&limit=1&offset=0")
 	if status != http.StatusOK {
 		t.Fatalf("status %d, body %s", status, body)
 	}
 
-	// command, limit and offset were carried into the filter.
-	if sts.lastFilter.Command != "/flow" || sts.lastFilter.Limit != 1 || sts.lastFilter.Offset != 0 || !sts.lastFilter.Newest {
-		t.Errorf("filter = %+v, want command=/flow limit=1 offset=0 newest", sts.lastFilter)
+	// command, open, limit and offset were carried into the filter.
+	if sts.lastFilter.Command != "/flow" || sts.lastFilter.Limit != 1 || sts.lastFilter.Offset != 0 || !sts.lastFilter.Newest || !sts.lastFilter.OpenOnly {
+		t.Errorf("filter = %+v, want command=/flow limit=1 offset=0 newest open", sts.lastFilter)
 	}
 
 	var resp struct {
@@ -1281,6 +1278,7 @@ func TestBadRequestsAre400(t *testing.T) {
 		{name: "to before from", path: "/api/v1/stats/cost-per-change?from=2026-09-01T00:00:00Z&to=2026-08-01T00:00:00Z", names: "before"},
 		{name: "model parameter is gone", path: periodPath("cost-per-change") + "&model=claude-opus-5", names: "model"},
 		{name: "negative stage-runs limit", path: "/api/v1/stage-runs?limit=-1"},
+		{name: "stage-runs open not a boolean", path: "/api/v1/stage-runs?open=maybe", names: "maybe"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

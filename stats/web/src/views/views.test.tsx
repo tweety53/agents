@@ -89,19 +89,13 @@ const fixtures: Record<
       cost24h: 0,
       cost7d: 1,
       cost30d: 2,
-      wallClockMs: 5400000,
-      errors: 3,
       currentStage: "flow.implement",
       currentStageStartedAt: "2026-01-15T11:30:00Z",
       doneTasks: 20,
-      selfReviewTasks: [
-        { n: 1, title: "Fix A", state: "done" },
-        { n: 2, title: "Fix B", state: "pending" },
-      ],
       subagents: [
-        { role: "implementer", model: "opus", startedAt: "2026-01-15T11:50:00Z" },
-        { role: "reviewer", model: "opus", startedAt: "2026-01-15T11:55:00Z" },
-        { role: "implementer", model: "opus", startedAt: "2026-01-15T11:56:00Z", inline: true },
+        { role: "implementer", label: "", kind: "task", model: "opus", startedAt: "2026-01-15T11:50:00Z" },
+        { role: "reviewer", label: "", kind: "task", model: "opus", startedAt: "2026-01-15T11:55:00Z" },
+        { role: "implementer", label: "", kind: "task", model: "opus", startedAt: "2026-01-15T11:56:00Z", inline: true },
       ],
     },
     {
@@ -116,8 +110,6 @@ const fixtures: Record<
       cost24h: 0,
       cost7d: 1,
       cost30d: 2,
-      wallClockMs: 0,
-      errors: 0,
       currentStage: "flow.plan",
       currentStageStartedAt: "2026-01-15T11:50:00Z",
     },
@@ -126,7 +118,7 @@ const fixtures: Record<
       name: "kan-5-old",
       state: "STARTED",
       tasks: [{ n: 6, title: "In-run fix 1 — visual-verify: divider missing", state: "in progress" }],
-      subagents: [{ role: "implementer", taskId: "6", model: "opus", startedAt: "2026-01-15T11:58:00Z", inline: true }],
+      subagents: [{ role: "implementer", taskId: "6", label: "", kind: "task", model: "opus", startedAt: "2026-01-15T11:58:00Z", inline: true }],
       lastStage: "flow.writing-plans",
       lastStageEndedAt: "2026-01-15T11:55:00Z",
       updatedAt: "2026-01-01T10:00:00Z",
@@ -137,8 +129,6 @@ const fixtures: Record<
       cost24h: 0,
       cost7d: 1,
       cost30d: 2,
-      wallClockMs: 1000,
-      errors: 0,
     },
     {
       projectKey: "kan-16-stats-app",
@@ -152,8 +142,6 @@ const fixtures: Record<
       cost24h: 0,
       cost7d: 1,
       cost30d: 2,
-      wallClockMs: 45000,
-      errors: 11,
     },
     {
       projectKey: "kan-16-stats-app",
@@ -167,8 +155,6 @@ const fixtures: Record<
       cost24h: 0,
       cost7d: 1,
       cost30d: 2,
-      wallClockMs: 1000,
-      errors: 0,
     },
     {
       projectKey: "kan-16-stats-app",
@@ -182,8 +168,6 @@ const fixtures: Record<
       cost24h: 0,
       cost7d: 0,
       cost30d: 0,
-      wallClockMs: 0,
-      errors: 0,
     },
   ]),
   trend: envelope("trend", []),
@@ -362,7 +346,7 @@ describe("views render their fixture response's actual values", () => {
 
 describe("interactive session card", () => {
   const minutesAgo = (m: number) => new Date(BOARD_NOW.getTime() - m * 60000).toISOString();
-  const base = { updatedBy: "flow", nextCommand: "/flow", runCount: 1, cost24h: 0, cost7d: 0, cost30d: 0, wallClockMs: 0, errors: 0, updatedAt: minutesAgo(1) };
+  const base = { updatedBy: "flow", nextCommand: "/flow", runCount: 1, cost24h: 0, cost7d: 0, cost30d: 0, updatedAt: minutesAgo(1) };
   const waiting = {
     ...base,
     projectKey: "gymie",
@@ -404,7 +388,7 @@ describe("interactive session card", () => {
   });
 
   it("a /flow change whose planning ended asks for /clear and the implementing run, and needs the operator", async () => {
-    const planned = { ...flow, currentStage: undefined, currentStageStartedAt: undefined, lastStage: "flow.plan", lastStageEndedAt: minutesAgo(4), sessionSeenAt: minutesAgo(3) };
+    const planned = { ...flow, currentStage: undefined, currentStageStartedAt: undefined, lastStage: "flow.plan", lastStageEndedAt: minutesAgo(4) };
     fetchStatsViewMock.mockImplementation(() => Promise.resolve(envelope("state-board", [planned])));
     render(<StateBoard />);
     const c = await screen.findByTestId("running-card");

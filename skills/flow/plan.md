@@ -16,7 +16,7 @@ flow-guard kickoff-worktree <project> <name> <base>
 
 Add `--create-base` only when the operator asked for a new base branch. For a second repo, pass `-C <main checkout of the change's project>` and that repo as `<project>`. From here on, never touch a main checkout.
 
-**Resuming:** say `resuming <name> at <point>`, the first thing missing: the worktree → kickoff; `plan.md` → `flow change file -C <abs-worktree> <name> plan.md` (write it only on exit 0), else **2**; `tasks.md` → **2**; `flow record decisions -change <name>` → **3**; nothing → `skills/flow/implement.md`.
+**Resuming:** say `resuming <name> at <point>`, the first thing missing: the worktree → kickoff; `plan.md` → `flow change file -C <abs-worktree> <name> plan.md` (write it only on exit 0), else **2**; `tasks.md` → **2**; `flow record decisions -change <name>` → **3**; nothing → `skills/flow/implement.md`. Before resuming at **2** or **3**, or planning again after the gate, begin `flow.plan` unless it is open.
 
 ## 2. Plan
 

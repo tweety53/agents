@@ -212,17 +212,14 @@ func TestFlowInteractiveSkillKeysAreValid(t *testing.T) {
 	}
 }
 
-// TestFlowInteractiveStageKeys pins /flow-interactive to the six flow.*
+// TestFlowInteractiveStageKeys pins /flow-interactive to the seven flow.*
 // keys it uses, in Table order, and to nothing else.
 func TestFlowInteractiveStageKeys(t *testing.T) {
 	want := []string{
-		"flow.plan", "flow.implement", "flow.verify", "flow.land", "flow.self-review", "flow.cleanup",
+		"flow.plan", "flow.implement", "flow.review", "flow.verify", "flow.land", "flow.self-review", "flow.cleanup",
 	}
 	if got := stages.ForCommand(stages.FlowInteractive); !reflect.DeepEqual(got, want) {
 		t.Errorf("ForCommand(/flow-interactive) = %v, want %v", got, want)
-	}
-	if stages.Valid(stages.FlowInteractive, "flow.review") {
-		t.Error("flow.review must not be valid for /flow-interactive")
 	}
 }
 

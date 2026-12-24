@@ -50,5 +50,5 @@ Every task is ticked and every worktree is clean. If `prUrl` is set, commit what
    ```bash
    flow record dispatch end -C <canonical-wt> -change <name> -key <key> -session-token <the row's> -outcome <outcome> [-commit <sha>]
    ```
-3. Write state `IN_PROGRESS`, then `flow stage end -command '/flow' -stage flow.verify -outcome completed <name>`.
+3. Write state `IN_PROGRESS`, then, if `flow.verify` is still open, `flow stage end -command '/flow' -stage flow.verify -outcome completed <name>`.
 4. With a `?` open, print the **Handoff**, `Next:` being `/flow <name>`, and stop. Otherwise print its blocks and continue with `skills/flow/land.md`. ❗ lists the unrelated defects named in the worker and review reports; they alone do not stop the run.

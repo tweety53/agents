@@ -48,7 +48,7 @@ type Stage struct {
 var Table = []Stage{
 	{Key: "flow.plan", Name: "Plan — kickoff to the plan gate", Commands: []Command{Flow, FlowInteractive}},
 	{Key: "flow.implement", Name: "Implement", Commands: []Command{Flow, FlowInteractive}},
-	{Key: "flow.review", Name: "Review", Commands: []Command{Flow}},
+	{Key: "flow.review", Name: "Review", Commands: []Command{Flow, FlowInteractive}},
 	{Key: "flow.verify", Name: "Verify: lint and test", Commands: []Command{Flow, FlowInteractive}},
 	{Key: "flow.land", Name: "Land", Commands: []Command{Flow, FlowInteractive}},
 	{Key: "flow.self-review", Name: "Run the self-review pass (run 1)", Commands: []Command{Flow, FlowInteractive}},

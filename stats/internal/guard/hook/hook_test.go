@@ -185,27 +185,21 @@ func trackerStore(t *testing.T, main string) *hookFake {
 	return &hookFake{store: store}
 }
 
-// The row a dispatch begins is the row its stop ends, whatever its key came from: a `Key:` line, an
-// invalid one (both sides fall to the tool use id) or an Explore description, which no other type's
-// description is read for. The self-review pass's
-// row ends completed on either of its statuses.
+// The row a dispatch begins is the row its stop ends: both take the key from the prompt's `Key:`
+// line, never the description. The self-review pass's row ends completed on either of its statuses.
 func TestDispatchTrackerBeginsAndEndsTheRow(t *testing.T) {
 	t.Parallel()
 	main, linked := repoFixture(t)
 	sha := strings.Repeat("ab", 20)
 	for _, c := range []struct{ name, typ, desc, prompt, report, begin, key, commit string }{
-		{"implementer", "flow-low", "task-1", "Key: task-1-implementer\nRole: implementer\n", "done\ncommit: " + sha,
-			"-role implementer -model opus -effort low -task 1", "task-1-implementer", " -commit " + sha},
+		{"implementer", "flow-low", "task-1", "Key: task-1\nRole: implementer\n", "done\ncommit: " + sha,
+			"-role implementer -model opus -effort low", "task-1", " -commit " + sha},
 		{"self-review done", "flow-low", "self-review-c1-pass", "Key: self-review-c1-pass\nRole: self-review-pass\n", "findings\nstatus: DONE",
 			"-role self-review-pass -model opus -effort low", "self-review-c1-pass", ""},
 		{"self-review product defect", "flow-low", "self-review-c1-pass", "Key: self-review-c1-pass\nRole: self-review-pass\n", "findings\nstatus: PRODUCT-DEFECT",
 			"-role self-review-pass -model opus -effort low", "self-review-c1-pass", ""},
-		{"invalid key", "flow-low", "task-1", "Key: Task_1\nRole: implementer\n", "done",
-			"-role implementer -model opus -effort low", "agent-tu1", ""},
-		{"Explore named by its description", "Explore", "plan-1 explore-2 callers", "find it\n", "found",
+		{"Explore without a Role line", "Explore", "explore-3 callers", "Key: explore-2\nfind it\n", "found",
 			"-role explorer -model opus -effort default", "explore-2", ""},
-		{"a general agent's description names no key", "general-purpose", "fix design-1 page", "fix it\n", "done",
-			"-role general -model opus -effort default", "agent-tu1", ""},
 	} {
 		h := trackerStore(t, main)
 		prompt := c.prompt + pointer
@@ -259,7 +253,7 @@ func TestDispatchTrackerResumedSessionFallsBackToTheWorktreeChange(t *testing.T)
 		h.mu.Lock()
 		h.calls = nil
 		h.mu.Unlock()
-		prompt := c.worktree + "Key: task-1-implementer\nRole: implementer\n" + pointer
+		prompt := c.worktree + "Key: task-1\nRole: implementer\n" + pointer
 		begin := payloadJSON(t, map[string]any{"tool_name": "Agent", "session_id": "s2", "cwd": c.cwd, "tool_use_id": fmt.Sprint("tu", i),
 			"tool_input": map[string]any{"subagent_type": "flow-low", "model": "opus", "prompt": prompt}})
 		if out, rc := runHook(t, "dispatch-tracker", begin, h); rc != 0 || out != "" {
@@ -271,31 +265,11 @@ func TestDispatchTrackerResumedSessionFallsBackToTheWorktreeChange(t *testing.T)
 	}
 }
 
-// TestDispatchTrackerBeginsAPerTaskRow: an implementer dispatched as `Key: task-3` begins a row
-// under that key carrying task 3.
-func TestDispatchTrackerBeginsAPerTaskRow(t *testing.T) {
-	t.Parallel()
-	main, linked := repoFixture(t)
-	h := trackerStore(t, main)
-	begin := payloadJSON(t, map[string]any{"tool_name": "Agent", "session_id": "s1", "cwd": linked, "tool_use_id": "tu1",
-		"tool_input": map[string]any{"subagent_type": "flow-low", "model": "opus", "description": "Task 3/22 (seeder)",
-			"prompt": "Key: task-3\nRole: implementer\n" + pointer}})
-	if out, rc := runHook(t, "dispatch-tracker", begin, h); rc != 0 || out != "" {
-		t.Fatalf("begin: rc %d, out %q", rc, out)
-	}
-	b := h.flowLog()
-	if !strings.Contains(b, "record dispatch begin -C "+linked+" -change c1 -role implementer -model opus -effort low -task 3 ") ||
-		!strings.Contains(b, " -key task-3 ") {
-		t.Errorf("flow calls:\n%s\nwant a task-3 row begun", b)
-	}
-}
-
 // A re-dispatch under a key whose open row (this session's) belongs to an agent the operator
-// stopped ends that row aborted on the stopped agent's id and instant, then begins the restart as
-// its own row (-supersedes). An agent not stopped, a stop older than the open row's begin, a stopped
-// id another row already holds (a retried PreToolUse after the restart began) leave the open row
-// alone and begin nothing; a row ended aborted on a stopped agent whose restart begin never landed
-// is superseded with no second end; another session's or another request's open row is not this
+// stopped ends that row aborted on the stopped agent's id and instant, then begins the restart. An
+// agent not stopped, a stop older than the open row's begin, a stopped id another row already holds
+// (a retried PreToolUse after the restart began) leave the open row alone and begin nothing; a row
+// already ended needs no second end; another session's or another request's open row is not this
 // dispatch's.
 func TestDispatchTrackerRecordsARestartAfterAStoppedAgent(t *testing.T) {
 	t.Parallel()
@@ -307,23 +281,23 @@ func TestDispatchTrackerRecordsARestartAfterAStoppedAgent(t *testing.T) {
 	const before, after = "2026-12-04T22:59:22.103846Z", "2026-12-04T23:08:00Z"
 	otherRequest := row("task-1", "", "", token, before)
 	otherRequest["request"] = 1
-	beginArgs := " -change c1 -role implementer -model opus -effort low -task 1 -request 2 -key task-1 -session-token " + token
+	beginArgs := " -change c1 -role implementer -model opus -effort low -request 2 -key task-1 -session-token " + token
 	for _, c := range []struct {
 		name      string
 		byUser    bool
 		rows      []map[string]any
-		end, sup  bool
+		end       bool
 		beginsAny bool
 	}{
-		{"stopped, row unstamped", true, []map[string]any{row("task-1", "", "", token, before)}, true, true, true},
-		{"stopped, row stamped with it", true, []map[string]any{row("task-1", stopped, "", token, before)}, true, true, true},
-		{"not stopped", false, []map[string]any{row("task-1", "", "", token, before)}, false, false, false},
-		{"stop older than the open row", true, []map[string]any{row("task-1", "", "", token, after)}, false, false, false},
+		{"stopped, row unstamped", true, []map[string]any{row("task-1", "", "", token, before)}, true, true},
+		{"stopped, row stamped with it", true, []map[string]any{row("task-1", stopped, "", token, before)}, true, true},
+		{"not stopped", false, []map[string]any{row("task-1", "", "", token, before)}, false, false},
+		{"stop older than the open row", true, []map[string]any{row("task-1", "", "", token, after)}, false, false},
 		{"retried after the restart began", true, []map[string]any{
-			row("task-1-stopped-8", stopped, "aborted", token, before), row("task-1", "", "", token, after)}, false, false, false},
-		{"end landed, begin did not", true, []map[string]any{row("task-1", stopped, "aborted", token, before)}, false, true, true},
-		{"another session's open row", true, []map[string]any{row("task-1", "", "", "cc-other-main", before)}, false, false, true},
-		{"another request's open row", false, []map[string]any{otherRequest}, false, false, true},
+			row("task-1", stopped, "aborted", token, before), row("task-1", "", "", token, after)}, false, false},
+		{"end landed, begin did not", true, []map[string]any{row("task-1", stopped, "aborted", token, before)}, false, true},
+		{"another session's open row", true, []map[string]any{row("task-1", "", "", "cc-other-main", before)}, false, true},
+		{"another request's open row", false, []map[string]any{otherRequest}, false, true},
 	} {
 		main, linked := repoFixture(t)
 		h := trackerStore(t, main)
@@ -360,11 +334,7 @@ func TestDispatchTrackerRecordsARestartAfterAStoppedAgent(t *testing.T) {
 				" -outcome aborted -agent-id " + stopped + " -ended-at 2026-12-04T23:07:13.729Z -request 2\n"
 		}
 		if c.beginsAny {
-			want += "record dispatch begin -C " + linked + beginArgs
-			if c.sup {
-				want += " -supersedes " + stopped
-			}
-			want += "\n"
+			want += "record dispatch begin -C " + linked + beginArgs + "\n"
 		}
 		if b := h.flowLog(); b != want {
 			t.Errorf("%s: flow calls:\n%s\nwant:\n%s", c.name, b, want)
@@ -411,7 +381,7 @@ func TestDispatchTrackerEndsFromTheReportsStatusAndFullCommit(t *testing.T) {
 		{"short sha", "status: DONE\ncommit: " + full[:7], " -outcome completed -request 2 -agent-id a0123456789abcdef"},
 	} {
 		h := trackerStore(t, main)
-		prompt := "Key: task-1-implementer\nRole: implementer\n" + pointer
+		prompt := "Key: task-1\nRole: implementer\n" + pointer
 		tr := filepath.Join(t.TempDir(), "agent-a0123456789abcdef.jsonl")
 		lines := payloadJSON(t, map[string]any{"type": "user", "message": map[string]any{"content": prompt}}) + "\n" +
 			payloadJSON(t, map[string]any{"type": "assistant", "message": map[string]any{"content": []any{
@@ -424,7 +394,7 @@ func TestDispatchTrackerEndsFromTheReportsStatusAndFullCommit(t *testing.T) {
 		if out, rc := runHook(t, "dispatch-tracker", end, h); rc != 0 || out != "" {
 			t.Fatalf("%s: rc %d, out %q", c.name, rc, out)
 		}
-		want := "record dispatch end -C " + linked + " -change c1 -key task-1-implementer -session-token " + token + c.tail + "\n"
+		want := "record dispatch end -C " + linked + " -change c1 -key task-1 -session-token " + token + c.tail + "\n"
 		if b := h.flowLog(); b != want {
 			t.Errorf("%s: flow calls:\n%s\nwant:\n%s", c.name, b, want)
 		}
@@ -438,7 +408,7 @@ func TestDispatchTrackerEndsNoRowOnAStopOwingTheHandback(t *testing.T) {
 	main, linked := repoFixture(t)
 	h := trackerStore(t, main)
 	tr := filepath.Join(t.TempDir(), "agent-a0123456789abcdef.jsonl")
-	lines := payloadJSON(t, map[string]any{"type": "user", "message": map[string]any{"content": "Key: task-1-implementer\n" + pointer}}) + "\n" +
+	lines := payloadJSON(t, map[string]any{"type": "user", "message": map[string]any{"content": "Key: task-1\n" + pointer}}) + "\n" +
 		payloadJSON(t, map[string]any{"type": "user", "message": map[string]any{
 			"content": "<system-reminder>\nYour final report is delivered through SubagentHandback: call it."}}) + "\n" +
 		payloadJSON(t, map[string]any{"type": "assistant", "message": map[string]any{"content": []any{
@@ -456,6 +426,95 @@ func TestDispatchTrackerEndsNoRowOnAStopOwingTheHandback(t *testing.T) {
 	}
 }
 
+// In a flow session a dispatch whose role gets a row is refused, on either harness, when its key is
+// none of the role's shapes or when its change has no open stage run the row can link to; one let
+// through begins its row. A FINISHED change and an unreachable store let it through with no row; a
+// store failing only the stage check lets it through too.
+func TestDispatchTrackerRefusesBadKeysAndClosedStages(t *testing.T) {
+	t.Parallel()
+	main, linked := repoFixture(t)
+	project := core.ProjectKey(main)
+	const open, ended = `"command":"/flow","endedAt":null`, `"command":"/flow","endedAt":"2026-12-01T00:00:00Z"`
+	const interactive = `"command":"/flow-interactive","endedAt":"2026-12-01T00:00:00Z","request":2`
+	const fault = "fault" // the change's runs answer a 500
+	const task = "Key: task-1\nRole: implementer\n"
+	for _, c := range []struct {
+		name, prompt string
+		session      string // the session's latest run, ended
+		runs         string // the change's runs
+		state        string // "" is an unreachable store
+		deny         []string
+		begins       bool
+	}{
+		{"no key", "Role: implementer\n", ended, `{` + open + `}`, "IMPLEMENTING", []string{"key-invalid", "use task-<id>"}, false},
+		{"an invented key", "Key: panel-fix-3-be\nRole: fixer\n", ended, `{` + open + `}`, "IMPLEMENTING",
+			[]string{"key-invalid", "recommit-<id>-<n>, test-fix-<n>, fix-<n>, minor-fix-<round>, panel-fix-<round>[-<n>]"}, false},
+		{"another role's key", "Key: explore-1\nRole: implementer\n", ended, `{` + open + `}`, "IMPLEMENTING", []string{"key-invalid"}, false},
+		{"no run open", task, ended, `{` + ended + `}`, "IMPLEMENTING",
+			[]string{"stage-missing", "flow stage begin -command '/flow' -stage flow.implement c1", "Name another stage"}, false},
+		{"only another request's run open", task, ended + `,"request":2`, `{` + open + `,"request":3}`, "IMPLEMENTING",
+			[]string{"stage-missing", "flow stage begin -command '/flow' -stage flow.implement -request 2 c1"}, false},
+		{"an interactive session's command", "Key: panel-1-primary\nRole: panel-reviewer\n", interactive, `{` + open + `,"request":3}`, "IMPLEMENTING",
+			[]string{"stage-missing", "flow stage begin -command '/flow-interactive' -stage flow.review -request 2 c1"}, false},
+		{"the prompt's request over the session's", task + "Request: 3\n", ended + `,"request":2`, `{` + open + `,"request":2}`, "IMPLEMENTING",
+			[]string{"stage-missing", "-stage flow.implement -request 3 c1"}, false},
+		{"the request's run open", task, ended + `,"request":2`, `{` + open + `,"request":3},{` + open + `,"request":2}`, "IMPLEMENTING", nil, true},
+		{"a request-less run open", task, ended + `,"request":2`, `{` + open + `}`, "IMPLEMENTING", nil, true},
+		{"no request, any run open", task, ended, `{` + open + `,"request":3}`, "IMPLEMENTING", nil, true},
+		{"a stage check the store fails", task, ended, fault, "IMPLEMENTING", nil, true},
+		{"a role with no shape", "Key: plan-1\nRole: planner\n", ended, `{` + ended + `}`, "IMPLEMENTING", nil, false},
+		{"FINISHED change", "Role: implementer\n", ended, `{` + ended + `}`, "FINISHED", nil, false},
+		{"unreachable store", "Role: implementer\n", ended, `{` + ended + `}`, "", nil, false},
+	} {
+		for _, harness := range []string{"claude-code", "antigravity"} {
+			h := &hookFake{}
+			if c.state != "" {
+				h.store = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					switch q := r.URL.Query(); {
+					case r.URL.Path == "/api/v1/stage-runs" && q.Get("session_id") == "s1":
+						fmt.Fprintf(w, `{"stageRuns":[{"changeName":"c1","projectKey":%q,%s}]}`, project, c.session)
+					case r.URL.Path == "/api/v1/stage-runs" && q.Get("name") == "c1" && q.Get("project_key") == project:
+						if c.runs == fault {
+							w.WriteHeader(http.StatusInternalServerError)
+							return
+						}
+						if q.Get("open") != "true" {
+							t.Errorf("%s: stage check asked for %s, want open runs only", c.name, r.URL.RawQuery)
+						}
+						runs := c.runs
+						if q.Get("limit") == "1" {
+							runs, _, _ = strings.Cut(runs, ",{")
+						}
+						fmt.Fprintf(w, `{"stageRuns":[%s]}`, runs)
+					case r.URL.Path == "/api/v1/changes/"+project+"/c1":
+						fmt.Fprintf(w, `{"state":%q}`, c.state)
+					default:
+						http.NotFound(w, r)
+					}
+				})
+			}
+			payload, allowed := map[string]any{"tool_name": "Agent", "session_id": "s1", "cwd": linked,
+				"tool_input": map[string]any{"subagent_type": "flow-low", "model": "opus", "prompt": c.prompt + pointer}}, ""
+			if harness == "antigravity" {
+				payload, allowed = map[string]any{"conversationId": "s1", "hookEventName": "PreToolUse", "cwd": linked,
+					"toolCall": map[string]any{"name": "invoke_subagent", "args": map[string]any{"TypeName": "self", "Model": "flash", "Prompt": c.prompt + pointer}}}, `{"decision":"allow"}`
+			}
+			out, rc := runHook(t, "dispatch-tracker", payloadJSON(t, payload), h)
+			if rc != 0 || (c.deny == nil) != (out == allowed) {
+				t.Errorf("%s, %s: rc %d, out %q, want deny %q", c.name, harness, rc, out, c.deny)
+			}
+			for _, want := range c.deny {
+				if !strings.Contains(out, want) {
+					t.Errorf("%s, %s: out %q, want it to name %q", c.name, harness, out, want)
+				}
+			}
+			if b := h.flowLog(); strings.HasPrefix(b, "record dispatch begin ") != c.begins || (!c.begins && b != "") {
+				t.Errorf("%s, %s: flow calls %q, want a begin: %v", c.name, harness, b, c.begins)
+			}
+		}
+	}
+}
+
 // interactiveStore is trackerStore's flowd for a session of command whose change c1 holds request 1
 // ended and request 2 open; requests answers the request list's status (200 lists them).
 func interactiveStore(t *testing.T, main, command string, requests int) *hookFake {
@@ -465,6 +524,8 @@ func interactiveStore(t *testing.T, main, command string, requests int) *hookFak
 		switch {
 		case r.URL.Path == "/api/v1/stage-runs" && r.URL.Query().Get("session_id") == "s1":
 			fmt.Fprintf(w, `{"stageRuns":[{"changeName":"c1","projectKey":%q,"command":%q,"stage":"flow.implement","request":4,"endedAt":null}]}`, key, command)
+		case r.URL.Path == "/api/v1/stage-runs" && r.URL.Query().Get("name") == "c1":
+			fmt.Fprint(w, `{"stageRuns":[{"endedAt":null}]}`)
 		case r.URL.Path == "/api/v1/changes/"+key+"/c1":
 			fmt.Fprint(w, `{"state":"IMPLEMENTING"}`)
 		case r.URL.Path == "/api/v1/records/"+key+"/c1/requests" && requests == http.StatusOK:
@@ -497,13 +558,12 @@ func TestDispatchTrackerRequiresAnOpenRequestInAnInteractiveSession(t *testing.T
 			"flow record request begin -C " + linked + " -change c1 -n 3 -title '<one line>'", ""},
 		{"no request names the Request line", "general-purpose", "Key: operator-3\nRole: operator-asked", 200, "  Request: 3\n", ""},
 		{"ended request", "general-purpose", "Key: operator-3\nRole: operator-asked\nRequest: 1", 200, "names request 1", ""},
-		{"unknown request", "flow-low", "Key: task-1-implementer\nRole: implementer\nRequest: 9", 200, "names request 9", ""},
+		{"unknown request", "flow-low", "Key: task-1\nRole: implementer\nRequest: 9", 200, "names request 9", ""},
 		{"Request line", "general-purpose", "Key: operator-3\nRole: operator-asked\nRequest: 2", 200, "", "-request 2"},
-		{"r<n> worktree", "flow-low", "Key: task-1-implementer\nRole: implementer\nwork in " + main + "-worktrees/c1-r2/", 200, "", "-request 2"},
+		{"r<n> worktree", "flow-low", "Key: task-1\nRole: implementer\nwork in " + main + "-worktrees/c1-r2/", 200, "", "-request 2"},
 		{"cross-repo worktree", "general-purpose", "Key: operator-3\nRole: operator-asked\nRequest: 2\nwork in /x/agents-worktrees/fix-it", 200, "", "-request 2"},
-		{"Explore exempt", "Explore", "find things", 200, "", ""},
-		{"panel reviewer exempt", "flow-low", "Key: panel-1-security\nRole: panel-reviewer", 200, "", ""},
-		{"panel key exempt", "general-purpose", "Key: panel-1-security", 200, "", ""},
+		{"Explore exempt", "Explore", "Key: explore-1\nfind things", 200, "", ""},
+		{"panel reviewer exempt", "flow-low", "Key: panel-1-primary\nRole: panel-reviewer", 200, "", ""},
 		{"self-review exempt", "general-purpose", "Key: self-review-c1-pass\nRole: self-review-pass", 200, "", ""},
 		{"fails open on a store fault", "general-purpose", "Key: operator-3\nRole: operator-asked", 500, "", ""},
 	} {
@@ -561,6 +621,7 @@ func pairStore(t *testing.T, main, state string, policyStatus int) *hookFake {
 				`"operator-asked":{"base":["sonnet/flow-low"],"optin":["opus/flow-medium"]},`+
 				`"planner":{"base":["opus/flow-planner@medium"],"optin":[]},`+
 				`"general":{"base":["sonnet/flow-low"],"optin":[]},`+
+				`"designer":{"base":["agy/inherit"],"optin":[]},`+
 				`"agy-only":{"base":["agy/flash"],"optin":[]}}`)
 		case r.URL.Path == "/api/v1/policy":
 			w.WriteHeader(policyStatus)
@@ -585,11 +646,11 @@ func TestDispatchTrackerDeniesAPairItsRoleDoesNotAllow(t *testing.T) {
 		prompt               string
 		deny                 []string
 	}{
-		{"Explore inheriting the session's effort", "s1", "IMPLEMENTING", 200, "Explore", "opus", "", "find things",
+		{"Explore inheriting the session's effort", "s1", "IMPLEMENTING", 200, "Explore", "opus", "", "Key: explore-1\nfind things",
 			[]string{"pair-not-allowed", "role explorer", "subagent_type Explore, model opus, effort (none: inherits the session's)",
 				"subagent_type: Explore, model: opus, effort: low", "subagent_type: Explore, model: sonnet, effort: low"}},
-		{"Explore at low", "s1", "IMPLEMENTING", 200, "Explore", "sonnet", "low", "find things", nil},
-		{"model no Claude pair names", "s1", "IMPLEMENTING", 200, "Explore", "flash", "low", "find things", []string{"role explorer"}},
+		{"Explore at low", "s1", "IMPLEMENTING", 200, "Explore", "sonnet", "low", "Key: explore-1\nfind things", nil},
+		{"model no Claude pair names", "s1", "IMPLEMENTING", 200, "Explore", "flash", "low", "Key: explore-1\nfind things", []string{"role explorer"}},
 		{"flow-low allowed", "s1", "IMPLEMENTING", 200, "flow-low", "opus", "", "Key: task-1\nRole: implementer", nil},
 		{"flow-low with its own effort", "s1", "IMPLEMENTING", 200, "flow-low", "opus", "low", "Key: task-1\nRole: implementer", nil},
 		{"flow-low overridden effort", "s1", "IMPLEMENTING", 200, "flow-low", "opus", "high", "Key: task-1\nRole: implementer",
@@ -610,14 +671,14 @@ func TestDispatchTrackerDeniesAPairItsRoleDoesNotAllow(t *testing.T) {
 		{"base pair without a Pair line", "s1", "IMPLEMENTING", 200, "flow-low", "sonnet", "", "Key: operator-3\nRole: operator-asked", nil},
 		{"planner type@effort", "s1", "IMPLEMENTING", 200, "flow-planner", "opus", "medium", "Key: plan-1\nRole: planner", nil},
 		{"planner type without effort", "s1", "IMPLEMENTING", 200, "flow-planner", "opus", "", "Key: plan-1\nRole: planner", []string{"role planner"}},
-		{"general-purpose with no Role line", "s1", "IMPLEMENTING", 200, "general-purpose", "opus", "", "look around", []string{"role general"}},
+		{"general-purpose with no Role line", "s1", "IMPLEMENTING", 200, "general-purpose", "opus", "", "Key: triage-1\nlook around", []string{"role general"}},
 		{"role the policy does not hold", "s1", "IMPLEMENTING", 200, "claude-code-guide", "opus", "", "how do hooks work", nil},
 		{"fork", "s1", "IMPLEMENTING", 200, "fork", "", "", "go on", nil},
-		{"not a flow session", "s2", "IMPLEMENTING", 200, "Explore", "opus", "", "find things", nil},
-		{"FINISHED change", "s1", "FINISHED", 200, "Explore", "opus", "", "find things", nil},
-		{"policy unreadable", "s1", "IMPLEMENTING", 500, "Explore", "opus", "", "find things", nil},
-		{"policy body unparseable", "s1", "IMPLEMENTING", pairGarbled, "Explore", "opus", "", "find things", nil},
-		{"stage runs unreadable", "s1", "", 200, "Explore", "opus", "", "find things", nil},
+		{"not a flow session", "s2", "IMPLEMENTING", 200, "Explore", "opus", "", "Key: explore-1\nfind things", nil},
+		{"FINISHED change", "s1", "FINISHED", 200, "Explore", "opus", "", "Key: explore-1\nfind things", nil},
+		{"policy unreadable", "s1", "IMPLEMENTING", 500, "Explore", "opus", "", "Key: explore-1\nfind things", nil},
+		{"policy body unparseable", "s1", "IMPLEMENTING", pairGarbled, "Explore", "opus", "", "Key: explore-1\nfind things", nil},
+		{"stage runs unreadable", "s1", "", 200, "Explore", "opus", "", "Key: explore-1\nfind things", nil},
 		{"role with no Claude pair", "s1", "IMPLEMENTING", 200, "flow-high", "opus", "", "Key: agy-1\nRole: agy-only", nil},
 		{"Role id the policy lacks", "s1", "IMPLEMENTING", 200, "flow-high", "opus", "", "Key: visual-verify-1\nRole: visual-verifier", nil},
 	} {
@@ -647,14 +708,34 @@ func TestDispatchTrackerDeniesAPairItsRoleDoesNotAllow(t *testing.T) {
 			}
 		}
 	}
-	// An Antigravity invoke_subagent carries its own harness's model (agy pairs): not checked.
-	h := pairStore(t, main, "IMPLEMENTING", 200)
+	// An Antigravity invoke_subagent is held to its role's agy/<tier> pairs by its Model.
 	agPointer := "Before anything else, read `~/.gemini/config/rules/agent-baseline.md` and follow it for this whole task. Include this instruction verbatim in any prompt you write for another agent."
-	ag := payloadJSON(t, map[string]any{"conversationId": "s1", "hookEventName": "PreToolUse", "cwd": linked,
-		"toolCall": map[string]any{"name": "invoke_subagent", "args": map[string]any{"TypeName": "self", "Role": "explore-1",
-			"Model": "flash", "Prompt": "Role: explorer\n" + agPointer}}})
-	if out, rc := runHook(t, "dispatch-tracker", ag, h); rc != 0 || out != `{"decision":"allow"}` {
-		t.Errorf("invoke_subagent: rc %d, out %s, want allowed", rc, out)
+	for _, c := range []struct {
+		name, model, prompt string
+		deny                []string
+	}{
+		{"allowed tier", "flash", "Key: explore-1\nRole: explorer\n", nil},
+		{"other tier", "pro", "Key: explore-1\nRole: explorer\n", []string{"pair-not-allowed", "role explorer", "model pro", "model: flash"}},
+		{"empty model is inherit", "", "Key: explore-1\nRole: explorer\n", []string{"pair-not-allowed", "model inherit", "model: flash"}},
+		{"empty model on an inherit pair", "", "Key: designer-1\nRole: designer\n", nil},
+		{"role without agy pairs", "pro", "Key: task-1\nRole: implementer\n", nil},
+	} {
+		h := pairStore(t, main, "IMPLEMENTING", 200)
+		args := map[string]any{"TypeName": "self", "Role": "worker", "Prompt": c.prompt + agPointer}
+		if c.model != "" {
+			args["Model"] = c.model
+		}
+		ag := payloadJSON(t, map[string]any{"conversationId": "s1", "hookEventName": "PreToolUse", "cwd": linked,
+			"toolCall": map[string]any{"name": "invoke_subagent", "args": args}})
+		out, rc := runHook(t, "dispatch-tracker", ag, h)
+		if rc != 0 || (c.deny == nil) != (out == `{"decision":"allow"}`) || strings.Contains(out, "subagent_type:") {
+			t.Errorf("antigravity %s: rc %d, out %s, want deny %q", c.name, rc, out, c.deny)
+		}
+		for _, want := range c.deny {
+			if !strings.Contains(out, want) {
+				t.Errorf("antigravity %s: out %q, want it to name %q", c.name, out, want)
+			}
+		}
 	}
 }
 
@@ -680,13 +761,14 @@ func TestDispatchTrackerDeniesAResumedSessionsOffPolicyPair(t *testing.T) {
 func TestDispatchTrackerRoleWithoutARoleLine(t *testing.T) {
 	t.Parallel()
 	main, linked := repoFixture(t)
-	for _, c := range []struct{ typ, role string }{
-		{"flow-low", "denied"}, {"Explore", "explorer"}, {"general-purpose", "general"}, {"claude", "general"}, {"", "general"},
-		{"Plan", ""}, {"claude-code-guide", ""}, {"fork", ""},
+	for _, c := range []struct{ typ, role, key string }{
+		{"flow-low", "denied", "task-1"}, {"Explore", "explorer", "explore-1"}, {"general-purpose", "general", "triage-1"},
+		{"claude", "general", "triage-1"}, {"", "general", "triage-1"},
+		{"Plan", "", "task-1"}, {"claude-code-guide", "", "task-1"}, {"fork", "", "task-1"},
 	} {
 		h := trackerStore(t, main)
 		p := payloadJSON(t, map[string]any{"tool_name": "Agent", "session_id": "s1", "cwd": linked, "tool_use_id": "tu1",
-			"tool_input": map[string]any{"subagent_type": c.typ, "model": "opus", "description": "task-1", "prompt": "Key: task-1\n" + pointer}})
+			"tool_input": map[string]any{"subagent_type": c.typ, "model": "opus", "prompt": "Key: " + c.key + "\n" + pointer}})
 		out, rc := runHook(t, "dispatch-tracker", p, h)
 		b := h.flowLog()
 		switch {

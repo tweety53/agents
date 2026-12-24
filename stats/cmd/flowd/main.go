@@ -303,7 +303,7 @@ func run(logger *slog.Logger) error {
 // NewWatcher parameter, so dropping one here is a compile error rather than
 // a silently inert option. st (a
 // *store.Store) satisfies harvest.Deps whole, with no adapter --
-// DispatchWindowsForSession returns harvest.DispatchWindow and
+// DispatchWindowsForAgent returns harvest.DispatchWindow and
 // MergeDispatchMetrics matches harvest.DispatchMetricsSink, exactly like
 // HarvestSink and Pricer already did (compile-time checks below).
 // harvestSources builds the active transcript harvest sources based on
@@ -404,13 +404,13 @@ var (
 	_ harvest.WindowSource = storeWindowSource{}
 	_ harvest.Pricer       = (*store.Store)(nil)
 	// Unlike storeWindowSource above, the dispatch-grain window source
-	// needs no adapter: store.DispatchWindowsForSession already answers in
+	// needs no adapter: store.DispatchWindowsForAgent already answers in
 	// harvest.DispatchWindow, its own doc comment explaining why the type
 	// crosses that way round.
-	_ harvest.DispatchWindowSource = (*store.Store)(nil)
-	_ harvest.DispatchMetricsSink  = (*store.Store)(nil)
+	_ harvest.AgentWindowSource   = (*store.Store)(nil)
+	_ harvest.DispatchMetricsSink = (*store.Store)(nil)
 	// harvest.Deps composes Pricer, DispatchMetricsSink and
-	// DispatchWindowSource -- the checks above -- into the one required
+	// AgentWindowSource -- the checks above -- into the one required
 	// NewWatcher parameter (KAN-173).
 	// This guard is what proves *store.Store satisfies it whole, with
 	// no adapter, before task 2 makes that the daemon's only option.

@@ -7,8 +7,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
-	"reflect"
-	"strings"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -17,15 +16,57 @@ import (
 	"github.com/tweety53/agents/stats/internal/store"
 )
 
-var runsSubUpdatedAt = rtAt(170)
+var rtT0 = time.Date(2034, 1, 1, 10, 0, 0, 0, time.UTC)
 
-// runsFake is one change p/kan-1-a over rtInput, optionally with its
-// self-review sub-change in the flow project, counting every call.
+func rtAt(min float64) time.Time { return rtT0.Add(time.Duration(min * float64(time.Minute))) }
+
+func rtDispatch(key, role string, from, to float64, cost string) records.Dispatch {
+	d := records.Dispatch{Key: key, Role: role, Model: "opus", Effort: "high", StartedAt: rtAt(from), Metrics: json.RawMessage(`{}`)}
+	if to >= 0 {
+		end := rtAt(to)
+		d.EndedAt = &end
+		d.Outcome = "done"
+	}
+	if cost != "" {
+		d.Metrics = json.RawMessage(`{"tokens":{"input":1},"cost_usd":` + cost + `}`)
+	}
+	return d
+}
+
+func rtStage(stage string, from, to float64, cost string) store.StageRun {
+	end, outcome := rtAt(to), "done"
+	root := "/x/gymie-worktrees/kan-1-a"
+	return store.StageRun{Stage: stage, StartedAt: rtAt(from), EndedAt: &end, Outcome: &outcome, RepoRoot: &root, Metrics: json.RawMessage(`{"cost_usd":` + cost + `}`)}
+}
+
+type rtRows struct {
+	Stages     []store.StageRun
+	Dispatches []records.Dispatch
+}
+
+// rtInput is one run of 160 minutes: overlapping task rows, a group key, a
+// frontend verify row, a visual verifier and an open row without tokens.
+func rtInput() rtRows {
+	visual := rtDispatch("visual-verify-1-gymie", "visual-verifier", 120, 130, "0.5")
+	visual.Kind, visual.Round, visual.Part, visual.Attempt = "visual-verify", intPtr(1), "gymie", 2
+	return rtRows{
+		Stages: []store.StageRun{rtStage("flow.implement", 0, 100, "6"), rtStage("flow.verify", 100, 160, "4")},
+		Dispatches: []records.Dispatch{
+			rtDispatch("task-1-implementer", "implementer", 0, 30, "2"),
+			rtDispatch("task-1-reviewer", "reviewer", 20, 40, "1"),
+			rtDispatch("task-13+14-implementer", "implementer", 35, 55, "3"),
+			rtDispatch("verify-fix-3-gymie-frontend", "runner", 100, 120, "1.5"),
+			visual,
+			rtDispatch("task-4-implementer", "implementer", 150, -1, ""),
+		},
+	}
+}
+
+// runsFake is one change p/kan-1-a over rtInput, counting every call.
 type runsFake struct {
 	calls      map[string]int
 	stages     []store.StageRun
 	dispatches []records.Dispatch
-	withSub    bool
 	noBoard    bool
 	// inProgress puts the change on the board as not finished.
 	inProgress bool
@@ -44,7 +85,7 @@ func (f *runsFake) count(name, change string) { f.calls[name+" "+change]++ }
 
 func (f *runsFake) GetChange(_ context.Context, project, name string) (store.Change, error) {
 	f.count("GetChange", name)
-	if name != "kan-1-a" && name != "self-review-kan-1-a" {
+	if name != "kan-1-a" {
 		return store.Change{}, store.ErrChangeNotFound
 	}
 	state := store.StateFinished
@@ -54,32 +95,10 @@ func (f *runsFake) GetChange(_ context.Context, project, name string) (store.Cha
 	return store.Change{ProjectKey: project, Name: name, State: state, UpdatedAt: rtAt(180)}, nil
 }
 
-func (f *runsFake) FindChangesByName(_ context.Context, name string) ([]store.Change, error) {
-	f.count("FindChangesByName", name)
-	if f.failed("FindChangesByName") {
-		return nil, errRunsFake
-	}
-	if !f.withSub {
-		return nil, nil
-	}
-	return []store.Change{{ProjectKey: "flow", Name: name, State: store.StateFinished, UpdatedAt: runsSubUpdatedAt}}, nil
-}
-
-func (f *runsFake) subStages() []store.StageRun {
-	return []store.StageRun{{ID: 9, Stage: selfReviewStage, Command: "/flow", StartedAt: rtAt(161), Metrics: json.RawMessage(`{"cost_usd":1.5}`)}}
-}
-
-func (f *runsFake) subDispatches() []records.Dispatch {
-	return []records.Dispatch{rtDispatch("self-review-analyze-pass", "self-review-pass", 162, -1, "1")}
-}
-
 func (f *runsFake) QueryStageRuns(_ context.Context, q store.StageRunFilter) ([]store.StageRun, int, error) {
 	f.count("QueryStageRuns", q.ChangeName)
 	if q.Limit != 0 || q.ProjectKey == "" || q.ChangeName == "" {
 		return nil, 0, fmt.Errorf("unscoped or paged stage-run query: %+v", q)
-	}
-	if q.ChangeName != "kan-1-a" {
-		return f.subStages(), 1, nil
 	}
 	return f.stages, len(f.stages), nil
 }
@@ -113,9 +132,6 @@ func (f *runsFake) RunRecord(_ context.Context, _, change string) (records.Run, 
 	f.count("RunRecord", change)
 	if f.failed("RunRecord") {
 		return records.Run{}, errRunsFake
-	}
-	if change != "kan-1-a" {
-		return records.Run{Change: change, Dispatches: f.subDispatches()}, nil
 	}
 	if f.dispatches != nil {
 		return records.Run{Change: change, Dispatches: f.dispatches}, nil
@@ -156,14 +172,6 @@ func (f *runsFake) ListSelfReviewFindings(_ context.Context, _, change string) (
 	return []records.SelfReviewFinding{{Note: "found in " + change}}, nil
 }
 
-func (f *runsFake) RolePairs(context.Context) (map[string]store.RolePolicy, error) {
-	f.count("RolePairs", "")
-	if f.failed("RolePairs") {
-		return nil, errRunsFake
-	}
-	return map[string]store.RolePolicy{"explorer": {Base: []string{"sonnet/Explore@low"}}}, nil
-}
-
 func (f *runsFake) RunFiles(_ context.Context, _, change string) (map[string]string, error) {
 	f.count("RunFiles", change)
 	if f.failed("RunFiles") {
@@ -172,12 +180,11 @@ func (f *runsFake) RunFiles(_ context.Context, _, change string) (map[string]str
 	return map[string]string{"tasks.md": "- [x] 1. One\n- [ ] 2. Two\n"}, nil
 }
 
-func (f *runsFake) ChangeGuardRuns(_ context.Context, ws []store.GuardWindow) ([]store.ChangeGuards, error) {
-	f.count("ChangeGuardRuns", ws[0].Change)
-	if f.failed("ChangeGuardRuns") {
-		return nil, errRunsFake
-	}
-	return []store.ChangeGuards{{Claimed: rtInput().Guards}}, nil
+// serveGet answers GET path from h in process.
+func serveGet(h http.Handler, path string) *http.Response {
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+	return rec.Result()
 }
 
 func getRunPath(t *testing.T, f *runsFake, path string) (int, []byte) {
@@ -246,14 +253,15 @@ func TestRunRouteServesEverySource(t *testing.T) {
 	f := newRunsFake()
 	got := getRun(t, f)
 
-	if _, ok := got["selfReviewRun"]; ok {
-		t.Errorf("selfReviewRun present without a sub-change: %s", got["selfReviewRun"])
-	}
 	if n := len(decodeInto[[]stageRunDTO](t, got["stageRuns"])); n != 2 {
 		t.Errorf("stageRuns = %d, want 2", n)
 	}
-	if n := len(decodeInto[[]records.Dispatch](t, got["dispatches"])); n != len(rtInput().Dispatches) {
-		t.Errorf("dispatches = %d, want %d", n, len(rtInput().Dispatches))
+	dispatches := decodeInto[[]dispatchDTO](t, got["dispatches"])
+	if len(dispatches) != len(rtInput().Dispatches) {
+		t.Fatalf("dispatches = %d, want %d", len(dispatches), len(rtInput().Dispatches))
+	}
+	if d := dispatches[4]; d.Label != "Checking the UI, round 1 · gymie, attempt 2" || d.Kind != "visual-verify" || d.Round == nil || *d.Round != 1 || d.Part != "gymie" || d.Attempt != 2 {
+		t.Errorf("visual-verify dispatch = %+v", d)
 	}
 	if h := decodeInto[[]store.HeadlessRow](t, got["headless"]); len(h) != 1 || h[0].Role != "pair-judge" {
 		t.Errorf("headless = %+v", h)
@@ -277,136 +285,58 @@ func TestRunRouteServesEverySource(t *testing.T) {
 	in := rtInput()
 	in.Stages, in.Dispatches = closeOpenRows(in.Stages, in.Dispatches, rtAt(180))
 	wantJSON(t, "costs", got["costs"], attributeRunCosts(runCostInput{
-		change: "kan-1-a", runs: in.Stages, dispatches: in.Dispatches,
+		runs: in.Stages, dispatches: in.Dispatches,
 		headless: decodeInto[[]store.HeadlessRow](t, got["headless"]),
-		policy:   map[string][]string{"explorer": {"sonnet/Explore@low"}},
 	}))
-	wantJSON(t, "timings", got["timings"], computeTimings(
-		store.ChangeRef{ProjectKey: "p", Name: "kan-1-a"}, nil,
-		store.RunInputs{Dispatches: in.Dispatches, Stages: in.Stages, Files: map[string]string{"tasks.md": "- [x] 1. One\n- [ ] 2. Two\n"}},
-		store.ChangeGuards{Claimed: in.Guards}, nil, time.Now()))
-}
-
-// The page's "Time & cost breakdown" section reads the payload's timings; the
-// per-run route that used to serve them is gone.
-func TestRunRouteServesTheRunTimings(t *testing.T) {
-	t.Parallel()
-	got := decodeInto[map[string]json.RawMessage](t, getRun(t, newRunsFake())["timings"])
-	for _, k := range []string{"totals", "lanes", "breakdowns", "costPerTask", "costPerVerifyRound"} {
-		if v, ok := got[k]; !ok || string(v) == "null" {
-			t.Errorf("timings lacks %s", k)
-		}
-	}
-	if status, body := getRunPath(t, newRunsFake(), "/api/v1/stats/run/p/kan-1-a"); status != http.StatusNotFound || !strings.Contains(string(body), "no such API route") {
-		t.Errorf("retired per-run route: status %d: %s", status, body)
-	}
 }
 
 func TestRunRouteReadsEachSourceOnce(t *testing.T) {
 	t.Parallel()
-	own := map[string]int{
+	want := map[string]int{
 		"GetChange kan-1-a": 1, "QueryStageRuns kan-1-a": 1, "CostPerChange kan-1-a": 1,
 		"LiveStateBoard kan-1-a": 1, "RunRecord kan-1-a": 1, "ChangeHeadless kan-1-a": 1,
 		"ListDecisions kan-1-a": 1, "ListRequests kan-1-a": 1, "ListSelfReviewFindings kan-1-a": 1,
-		"RunFiles kan-1-a": 1, "ChangeGuardRuns kan-1-a": 1, "RolePairs ": 1,
-		"FindChangesByName self-review-kan-1-a": 1,
+		"RunFiles kan-1-a": 1,
 	}
-	withSub := maps.Clone(own)
-	for _, k := range []string{"RunRecord", "QueryStageRuns", "ListSelfReviewFindings"} {
-		withSub[k+" self-review-kan-1-a"] = 1
-	}
-	for sub, want := range map[bool]map[string]int{false: own, true: withSub} {
-		f := newRunsFake()
-		f.withSub = sub
-		getRun(t, f)
-		if !maps.Equal(f.calls, want) {
-			t.Errorf("sub=%v: calls = %v, want %v", sub, f.calls, want)
-		}
+	f := newRunsFake()
+	getRun(t, f)
+	if !maps.Equal(f.calls, want) {
+		t.Errorf("calls = %v, want %v", f.calls, want)
 	}
 }
 
-// A sub-run's own page has no sub-run of its own to look up.
-func TestRunRouteSkipsTheSubLookupOnASubRun(t *testing.T) {
+func TestRunRouteLeavesAnUnfinishedChangesRowsOpen(t *testing.T) {
 	t.Parallel()
 	f := newRunsFake()
-	if status, body := getRunPath(t, f, "/api/v1/runs/p/self-review-kan-1-a"); status != http.StatusOK {
-		t.Fatalf("status %d: %s", status, body)
-	}
-	if n := f.calls["FindChangesByName self-review-self-review-kan-1-a"]; n != 0 {
-		t.Errorf("sub lookups = %d, want 0", n)
-	}
-}
-
-func TestRunRouteCarriesTheSelfReviewRunClosedAtItsFinish(t *testing.T) {
-	t.Parallel()
-	f := newRunsFake()
-	f.withSub = true
+	f.inProgress = true
+	f.stages = []store.StageRun{{Stage: selfReviewStage, StartedAt: rtAt(161)}}
+	f.dispatches = []records.Dispatch{rtDispatch("self-review-kan-1-a-pass", "self-review-pass", 162, -1, "1")}
 	got := getRun(t, f)
-	sub := decodeInto[struct {
-		Project, Name string
-		StageRuns     []stageRunDTO
-		Dispatches    []records.Dispatch
-		Findings      []records.SelfReviewFinding
-	}](t, got["selfReviewRun"])
-	if sub.Project != "flow" || sub.Name != "self-review-kan-1-a" || len(sub.Findings) != 1 {
-		t.Errorf("selfReviewRun = %+v", sub)
+	if runs := decodeInto[[]stageRunDTO](t, got["stageRuns"]); len(runs) != 1 || runs[0].EndedAt != nil {
+		t.Errorf("stageRuns = %+v, want one still open", runs)
 	}
-	want := runsSubUpdatedAt.UTC()
-	if len(sub.StageRuns) != 1 || sub.StageRuns[0].EndedAt == nil {
-		t.Fatalf("sub stageRuns = %+v", sub.StageRuns)
-	}
-	if len(sub.Dispatches) != 1 || sub.Dispatches[0].EndedAt == nil || !sub.Dispatches[0].EndedAt.Equal(want) {
-		t.Errorf("sub dispatches not closed at %s: %+v", want, sub.Dispatches)
-	}
-	wantJSON(t, "sub endedAt", json.RawMessage(mustMarshal(t, sub.StageRuns[0].EndedAt)), toStageRunDTO(store.StageRun{EndedAt: &runsSubUpdatedAt}).EndedAt)
-
-	runs, dispatches := f.subStages(), f.subDispatches()
-	runs[0].EndedAt, dispatches[0].EndedAt = &runsSubUpdatedAt, &runsSubUpdatedAt
-	costs := decodeInto[runCosts](t, got["costs"])
-	if costs.SelfReview == nil {
-		t.Fatal("costs.selfReview is null")
-	}
-	in := rtInput()
-	in.Stages, in.Dispatches = closeOpenRows(in.Stages, in.Dispatches, rtAt(180))
-	wantJSON(t, "costs", got["costs"], attributeRunCosts(runCostInput{
-		change: "kan-1-a", runs: in.Stages, dispatches: in.Dispatches, subRuns: runs, subDispatches: dispatches,
-		headless: decodeInto[[]store.HeadlessRow](t, got["headless"]),
-		policy:   map[string][]string{"explorer": {"sonnet/Explore@low"}},
-	}))
-}
-
-func TestRunRouteLeavesAnUnfinishedChangesSelfReviewOpen(t *testing.T) {
-	t.Parallel()
-	f := newRunsFake()
-	f.withSub, f.inProgress = true, true
-	sub := decodeInto[struct {
-		StageRuns  []stageRunDTO
-		Dispatches []records.Dispatch
-	}](t, getRun(t, f)["selfReviewRun"])
-	if len(sub.StageRuns) != 1 || sub.StageRuns[0].EndedAt != nil {
-		t.Errorf("sub stageRuns closed on an unfinished change: %+v", sub.StageRuns)
-	}
-	if len(sub.Dispatches) != 1 || sub.Dispatches[0].EndedAt != nil {
-		t.Errorf("sub dispatches closed on an unfinished change: %+v", sub.Dispatches)
+	if ds := decodeInto[[]records.Dispatch](t, got["dispatches"]); len(ds) != 1 || ds[0].EndedAt != nil {
+		t.Errorf("dispatches = %+v, want one still open", ds)
 	}
 }
 
-func TestRunRouteClosesOpenMainAndSubOnFinishedChange(t *testing.T) {
+func TestRunRouteClosesOpenRowsOnFinishedChange(t *testing.T) {
 	t.Parallel()
 	closedEnd := rtAt(90)
 	for _, noBoard := range []bool{false, true} {
 		t.Run(fmt.Sprintf("noBoard=%v", noBoard), func(t *testing.T) {
 			t.Parallel()
 			f := newRunsFake()
-			f.withSub = true
 			f.noBoard = noBoard
 			f.stages = []store.StageRun{
 				rtStage("flow.plan", 0, 90, "1"),
 				{ID: 2, Command: "/flow", Stage: "flow.implement", StartedAt: rtAt(90), Metrics: json.RawMessage(`{"cost_usd":2}`)},
+				{ID: 3, Command: "/flow", Stage: selfReviewStage, StartedAt: rtAt(161), Metrics: json.RawMessage(`{"cost_usd":1}`)},
 			}
 			f.dispatches = []records.Dispatch{
 				{Key: "task-1-implementer", Role: "implementer", Model: "opus", StartedAt: rtAt(10), EndedAt: &closedEnd, Outcome: "done", Metrics: json.RawMessage(`{"cost_usd":1}`)},
 				rtDispatch("task-2-implementer", "implementer", 95, -1, "1"),
+				rtDispatch("self-review-kan-1-a-pass", "self-review-pass", 162, -1, "1"),
 			}
 
 			got := getRun(t, f)
@@ -414,7 +344,7 @@ func TestRunRouteClosesOpenMainAndSubOnFinishedChange(t *testing.T) {
 			wantMainEndStr := wantMainEnd.Format(time.RFC3339Nano)
 			closedEndStr := closedEnd.UTC().Format(time.RFC3339Nano)
 			stageRuns := decodeInto[[]stageRunDTO](t, got["stageRuns"])
-			if len(stageRuns) != 2 || stageRuns[1].EndedAt == nil || *stageRuns[1].EndedAt != wantMainEndStr {
+			if len(stageRuns) != 3 || stageRuns[1].EndedAt == nil || *stageRuns[1].EndedAt != wantMainEndStr {
 				t.Fatalf("main stageRuns[1].EndedAt = %v, want %s", stageRuns[1].EndedAt, wantMainEndStr)
 			}
 			if stageRuns[0].EndedAt == nil || *stageRuns[0].EndedAt != closedEndStr {
@@ -422,21 +352,11 @@ func TestRunRouteClosesOpenMainAndSubOnFinishedChange(t *testing.T) {
 			}
 
 			dispatches := decodeInto[[]records.Dispatch](t, got["dispatches"])
-			if len(dispatches) != 2 || dispatches[1].EndedAt == nil || !dispatches[1].EndedAt.Equal(wantMainEnd) {
+			if len(dispatches) != 3 || dispatches[1].EndedAt == nil || !dispatches[1].EndedAt.Equal(wantMainEnd) {
 				t.Fatalf("main dispatches[1].EndedAt = %+v, want %s", dispatches[1].EndedAt, wantMainEnd)
 			}
 			if !dispatches[0].EndedAt.Equal(closedEnd.UTC()) {
 				t.Errorf("closed main dispatches[0].EndedAt overwritten: got %v, want %v", dispatches[0].EndedAt, closedEnd)
-			}
-
-			sub := decodeInto[subRunDTO](t, got["selfReviewRun"])
-			wantSubEnd := runsSubUpdatedAt.UTC()
-			wantSubEndStr := wantSubEnd.Format(time.RFC3339Nano)
-			if len(sub.StageRuns) != 1 || sub.StageRuns[0].EndedAt == nil || *sub.StageRuns[0].EndedAt != wantSubEndStr {
-				t.Errorf("sub stageRuns[0].EndedAt = %v, want %s", sub.StageRuns[0].EndedAt, wantSubEndStr)
-			}
-			if len(sub.Dispatches) != 1 || sub.Dispatches[0].EndedAt == nil || !sub.Dispatches[0].EndedAt.Equal(wantSubEnd) {
-				t.Errorf("sub dispatches[0].EndedAt = %+v, want %s", sub.Dispatches[0].EndedAt, wantSubEnd)
 			}
 
 			costs := decodeInto[runCosts](t, got["costs"])
@@ -445,21 +365,13 @@ func TestRunRouteClosesOpenMainAndSubOnFinishedChange(t *testing.T) {
 					t.Errorf("main role %s still running on FINISHED change", role.Role)
 				}
 			}
-			if costs.SelfReview == nil {
-				t.Fatal("costs.selfReview is nil")
+			if len(costs.SelfReview.Roles) != 1 {
+				t.Errorf("self-review roles = %+v, want the pass", costs.SelfReview.Roles)
 			}
 			for _, role := range costs.SelfReview.Roles {
 				if role.Running {
 					t.Errorf("self-review role %s still running on FINISHED change", role.Role)
 				}
-			}
-
-			timings := decodeInto[RunTimings](t, got["timings"])
-			if timings.Open {
-				t.Errorf("timings.open = true on FINISHED change")
-			}
-			if timings.Counts.Rows.Value.Open != 0 {
-				t.Errorf("timings.counts.rows.open = %d, want 0", timings.Counts.Rows.Value.Open)
 			}
 		})
 	}
@@ -545,10 +457,9 @@ func TestRunRouteWithoutAStateBoardRow(t *testing.T) {
 func TestRunRouteDegradesAFailedSecondaryRead(t *testing.T) {
 	t.Parallel()
 	f := newRunsFake()
-	f.withSub = true
 	f.fail = map[string]bool{
 		"LiveStateBoard": true, "ChangeHeadless": true, "ListDecisions": true, "ListRequests": true,
-		"ListSelfReviewFindings": true, "RunFiles": true, "RolePairs": true, "FindChangesByName": true, "ChangeGuardRuns": true,
+		"ListSelfReviewFindings": true, "RunFiles": true,
 	}
 	got := getRun(t, f)
 	for k, want := range map[string]string{"stateBoard": "null", "headless": "[]", "decisions": "[]", "findings": "[]"} {
@@ -556,16 +467,10 @@ func TestRunRouteDegradesAFailedSecondaryRead(t *testing.T) {
 			t.Errorf("%s = %s, want %s", k, got[k], want)
 		}
 	}
-	if _, ok := got["selfReviewRun"]; ok {
-		t.Errorf("selfReviewRun present after its lookup failed: %s", got["selfReviewRun"])
-	}
 	if n := len(decodeInto[[]stageRunDTO](t, got["stageRuns"])); n != 2 {
 		t.Errorf("stageRuns = %d, want 2", n)
 	}
-	if _, ok := decodeInto[map[string]json.RawMessage](t, got["timings"])["totals"]; !ok {
-		t.Errorf("timings lacks totals: %s", got["timings"])
-	}
-	wantDegraded := `["state board","headless","decisions","requests","self-review findings","saved files","role pairs","self-review sub-run","guard runs"]`
+	wantDegraded := `["state board","headless","decisions","requests","self-review findings","saved files"]`
 	if string(got["degraded"]) != wantDegraded {
 		t.Errorf("degraded = %s, want %s", got["degraded"], wantDegraded)
 	}
@@ -602,27 +507,4 @@ func TestSavedOfServesOnlyTheChange(t *testing.T) {
 	if _, ok := saved("p", "kan-1-a", "plan.md"); ok {
 		t.Error("an unsaved file served")
 	}
-}
-
-// The store returns stage runs by started_at; the run's timings read them in
-// id order, so a later-id row that started first is re-sorted behind.
-func TestRunRouteTimesTheStageRunsInIDOrder(t *testing.T) {
-	t.Parallel()
-	in := rtInput()
-	in.Stages, in.Dispatches = closeOpenRows(in.Stages, in.Dispatches, rtAt(180))
-	late, early := in.Stages[1], in.Stages[0]
-	late.ID, early.ID = 1, 2
-	byID := []store.StageRun{late, early}
-	f := newRunsFake()
-	f.stages = []store.StageRun{early, late}
-	files := map[string]string{"tasks.md": "- [x] 1. One\n- [ ] 2. Two\n"}
-	guards := store.ChangeGuards{Claimed: in.Guards}
-	ref := store.ChangeRef{ProjectKey: "p", Name: "kan-1-a"}
-	now := time.Now()
-	want := computeTimings(ref, nil, store.RunInputs{Dispatches: in.Dispatches, Stages: byID, Files: files}, guards, nil, now)
-	unsorted := computeTimings(ref, nil, store.RunInputs{Dispatches: in.Dispatches, Stages: f.stages, Files: files}, guards, nil, now)
-	if reflect.DeepEqual(want, unsorted) {
-		t.Fatal("fixture does not depend on the stage-run order")
-	}
-	wantJSON(t, "timings", getRun(t, f)["timings"], want)
 }

@@ -158,14 +158,13 @@ func splitAntigravityModelEffort(raw string) (model, effort string) {
 	return m, effort
 }
 
-// parseAntigravityComplete reads complete's usage records and commands,
-// and, in order, the keys of its invoke_subagent calls and the conversation
-// ids of the subagents it created. Pairing the two is the Watcher's
-// (resolveAntigravityLaunches): a child's key is only certain once its own
-// transcript can be read, which is often after its "Created" line.
-func parseAntigravityComplete(complete []byte, sessionID string) ([]Record, []CommandRecord, []agInvoke, []string) {
+// parseAntigravityComplete reads complete's usage records and, in order, the
+// keys of its invoke_subagent calls and the conversation ids of the subagents
+// it created. Pairing the two is the Watcher's (resolveAntigravityLaunches): a
+// child's key is only certain once its own transcript can be read, which is
+// often after its "Created" line.
+func parseAntigravityComplete(complete []byte, sessionID string) ([]Record, []agInvoke, []string) {
 	var records []Record
-	var cmds []CommandRecord
 	var invokes []agInvoke
 	var created []string
 	start := 0
@@ -222,21 +221,12 @@ func parseAntigravityComplete(complete []byte, sessionID string) ([]Record, []Co
 			if tc.Args == nil {
 				continue
 			}
-			switch tc.Name {
-			case "run_command":
-				if cmdStr := unquoteAgArg(tc.Args["CommandLine"]); cmdStr != "" {
-					cmds = append(cmds, CommandRecord{
-						Timestamp: ts,
-						SessionID: sessionID,
-						Command:   cmdStr,
-					})
-				}
-			case "invoke_subagent":
+			if tc.Name == "invoke_subagent" {
 				invokes = append(invokes, agInvokeKey(tc.Args))
 			}
 		}
 	}
-	return records, cmds, invokes, created
+	return records, invokes, created
 }
 
 // antigravityAgentState reads an Antigravity agent's lifecycle from
@@ -304,7 +294,7 @@ func antigravityChildKey(path string) (key string, read bool) {
 }
 
 // ReadNewAntigravityRecords reads complete lines appended to path since offset.
-func ReadNewAntigravityRecords(path string, offset int64, _ map[string]bool) (Batch, error) {
+func ReadNewAntigravityRecords(path string, offset int64) (Batch, error) {
 	if offset < 0 {
 		return Batch{}, fmt.Errorf("harvest: negative offset %d for %s", offset, path)
 	}
@@ -335,11 +325,10 @@ func ReadNewAntigravityRecords(path string, offset int64, _ map[string]bool) (Ba
 		return Batch{NewOffset: offset}, nil
 	}
 	sid := antigravitySessionID(path)
-	recs, cmds, invokes, created := parseAntigravityComplete(complete, sid)
+	recs, invokes, created := parseAntigravityComplete(complete, sid)
 	agentEnd, agentActive := antigravityAgentState(complete)
 	return Batch{
 		Records:     recs,
-		Commands:    cmds,
 		AgInvokes:   invokes,
 		AgCreated:   created,
 		AgentEnd:    agentEnd,

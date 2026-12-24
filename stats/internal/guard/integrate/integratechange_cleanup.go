@@ -51,19 +51,19 @@ func (c *ic) selfReviewCompleted() (done, ok bool) {
 	}
 }
 
-// selfReviewPassRow: the change holds a completed self-review-<name>-pass
-// dispatch row, the pass the flow.self-review stage mark stands for.
+// selfReviewPassRow: some attempt of the change's self-review pass, which the
+// flow.self-review stage mark stands for, completed.
 func (c *ic) selfReviewPassRow() (bool, error) {
 	out, rc := c.flow(nil, "record", "dispatches", "-change", c.name, "-C", c.main)
 	if rc != 0 {
 		return false, c.die("self-review-state-unknown", "flowd cannot list the dispatches of %s — nothing was removed", c.name)
 	}
-	var rows []struct{ Key, Outcome string }
+	var rows []struct{ Kind, Outcome string }
 	if json.Unmarshal([]byte(out), &rows) != nil {
 		return false, nil
 	}
 	for _, r := range rows {
-		if r.Key == "self-review-"+c.name+"-pass" && r.Outcome == "completed" {
+		if r.Kind == "self-review" && r.Outcome == "completed" {
 			return true, nil
 		}
 	}

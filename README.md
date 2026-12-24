@@ -24,6 +24,8 @@ make -C stats restart    # PostgreSQL, flowd and the flow CLI (~/.local/bin)
 
 Claude Code (`~/.claude`) and Antigravity CLI (`~/.gemini/config`) both get skills, rules, hooks and the `flow-guard` symlink to the `flow` binary (`stats/cmd/flow`) in `~/.local/bin`; agent definitions install for Claude Code only. `./setup.sh antigravity` installs only the Antigravity side. `flowd` harvests transcripts from both.
 
+The installer keeps no backups. It rewrites only its own block in `AGENTS.md` and `CLAUDE.md` and its own entries in the JSON files, and stops before installing anything, naming the path, when a real file or directory is where it links.
+
 ## How a change flows
 
 Orange boxes are your decisions, blue are agents, purple are one-shot read-only model calls
@@ -151,7 +153,7 @@ Every step a run marks in `flowd`, by key. The names come from `stats/internal/s
 
 ## Where the rules load from
 
-- **Claude Code** loads `~/.claude/rules/agent-baseline.md`, a link to `rules/agent-baseline.md`, itself. The installer removes the flow block an earlier install left in `~/.claude/CLAUDE.md`, keeping a copy and all other text. Explore and Plan agents do not load it, so their prompts carry a pointer to it.
+- **Claude Code** loads `~/.claude/rules/agent-baseline.md`, a link to `rules/agent-baseline.md`, itself. The installer removes the flow block an earlier install left in `~/.claude/CLAUDE.md`, keeping all other text; when stray block markers around it make that unsafe, it leaves the file as it is and says so. Explore and Plan agents do not load it, so their prompts carry a pointer to it.
 - **Antigravity CLI** gets the same link under `~/.gemini/config/rules/` and a rendered block in `~/.gemini/config/AGENTS.md`; its dispatch prompts carry the pointer too.
 
 ## Project config
@@ -196,5 +198,5 @@ From `stats/`: `gofmt -w .`, `go vet ./...`, and `cd web && npx tsc -b` must exi
 lands, run `./setup.sh global` and `make -C stats restart` so the next run uses it.
 
 - **Live through links:** edits to existing skills (phase and prompt files included), agent definitions and `rules/agent-baseline.md`.
-- **Needs `./setup.sh global`:** a new or removed skill or agent definition; `flow-guard` and `flow-guard-hook`, including the prompts compiled into them (`stats/internal/guard/plans/*_prompt.md`); the rules block in Antigravity's `AGENTS.md`.
+- **Needs `./setup.sh global`:** a new skill or agent definition (a removed one leaves its link behind: delete it by hand); `flow-guard` and `flow-guard-hook`, including the prompts compiled into them (`stats/internal/guard/plans/*_prompt.md`); the rules block in Antigravity's `AGENTS.md`.
 - **Needs `make -C stats restart`:** `flowd`, its migrations and the web UI.

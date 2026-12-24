@@ -24,7 +24,7 @@ export function interactiveWaiting(row: Row): boolean {
 }
 
 /** A request's own stages, in the order a request runs them (design.md's One request). */
-export const REQUEST_STAGES = ["flow.plan", "flow.implement", "flow.verify", "flow.land"];
+export const REQUEST_STAGES = ["flow.plan", "flow.implement", "flow.verify", "flow.review", "flow.land"];
 
 /** The request the run view follows: the one in progress, else the highest any stage run carries. */
 export function focusRequest(row: Row, runs: StageRunDTO[]): number | undefined {

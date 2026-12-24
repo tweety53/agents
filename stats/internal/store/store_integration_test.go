@@ -10,6 +10,7 @@ import (
 	"maps"
 	"math"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -42,6 +43,14 @@ func baseBeginInput(projectKey, name, command, stage string) store.BeginStageInp
 		Command:    command,
 		Stage:      stage,
 		StartedAt:  time.Date(2026, 8, 13, 10, 0, 0, 0, time.UTC),
+	}
+}
+
+// openStage opens the stage run a change's dispatches need.
+func openStage(t *testing.T, st *store.Store, projectKey, name string) {
+	t.Helper()
+	if _, err := st.BeginStage(context.Background(), baseBeginInput(projectKey, name, "/flow", "flow.implement")); err != nil {
+		t.Fatalf("open stage for %s/%s: %v", projectKey, name, err)
 	}
 }
 
@@ -96,10 +105,11 @@ func newRecordStore(t *testing.T) (*store.Store, *pgxpool.Pool) {
 	return st, pool
 }
 
-// baseDispatch is the minimal valid dispatch: the NOT NULL columns and
+// baseDispatch is the minimal valid dispatch, of kind task: the NOT NULL columns and
 // nothing else. Seq is left zero; RecordDispatch allocates it.
 func baseDispatch(role, model string) records.Dispatch {
 	return records.Dispatch{
+		Kind:      "task",
 		Role:      role,
 		Model:     model,
 		StartedAt: time.Date(2026, 8, 22, 9, 0, 0, 0, time.UTC),
@@ -124,7 +134,7 @@ func baseFinding(ref string, round int) records.Finding {
 // and the schema_migrations bookkeeping is not duplicated.
 func TestMigrationsAreIdempotent(t *testing.T) {
 	t.Parallel()
-	st := newTestStore(t)
+	st, pool := newRecordStore(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -144,6 +154,10 @@ func TestMigrationsAreIdempotent(t *testing.T) {
 	if count != want {
 		t.Fatalf("schema_migrations has %d rows after two runs, want %d (one per embedded migration file)", count, want)
 	}
+	var unused bool
+	if err := pool.QueryRow(ctx, `SELECT to_regclass('harvest_offsets_agent_id') IS NOT NULL`).Scan(&unused); err != nil || unused {
+		t.Errorf("index harvest_offsets_agent_id exists = %v, err = %v, want it dropped", unused, err)
+	}
 }
 
 // TestRecordsInsertAndQuery covers the records family's critical insert and
@@ -162,6 +176,8 @@ func TestRecordsInsertAndQuery(t *testing.T) {
 		{"dispatch seq is allocated per change and fields round-trip", func(t *testing.T, projectKey string) {
 			seedChange(t, st, projectKey, "kan-1")
 			seedChange(t, st, projectKey, "kan-2")
+			openStage(t, st, projectKey, "kan-1")
+			openStage(t, st, projectKey, "kan-2")
 			for i, role := range []string{"implementer", "reviewer"} {
 				in := baseDispatch(role, "opus")
 				in.Key = role // keyless rows share one NULL key
@@ -178,18 +194,22 @@ func TestRecordsInsertAndQuery(t *testing.T) {
 			in := baseDispatch("panel-fix", "unknown (agent-defined)")
 			in.TaskID, in.Slot, in.CommitSHA, in.Outcome = "3.1", "principles", "abc1234", "completed"
 			in.SessionToken = "mf-round-trip"
+			round := 3
+			in.Kind, in.Round, in.Part = "panel-fix", &round, "2"
 			got, err := st.RecordDispatch(ctx, projectKey, "kan-1", in)
 			if err != nil {
 				t.Fatalf("RecordDispatch: %v", err)
 			}
 			if got.Seq != 3 || got.TaskID != in.TaskID || got.Slot != in.Slot || got.CommitSHA != in.CommitSHA ||
 				got.Outcome != in.Outcome || got.SessionToken != in.SessionToken ||
-				got.Model != in.Model || !got.StartedAt.Equal(in.StartedAt) {
+				got.Model != in.Model || !got.StartedAt.Equal(in.StartedAt) ||
+				got.Kind != in.Kind || got.Round == nil || *got.Round != round || got.Part != in.Part || got.Attempt != 1 {
 				t.Errorf("RecordDispatch returned %+v, want every field of %+v round-tripped", got, in)
 			}
 		}},
 		{"an agent's rows end, extend and reopen by its agent id", func(t *testing.T, projectKey string) {
 			seedChange(t, st, projectKey, "kan-1")
+			openStage(t, st, projectKey, "kan-1")
 			n := time.Now().UnixNano()
 			agentID := fmt.Sprintf("%08x-1111-4111-8111-%012x", uint32(n), uint64(n)&0xffffffffffff)
 			claudeID := fmt.Sprintf("a%016x", uint64(n))
@@ -254,6 +274,7 @@ func TestRecordsInsertAndQuery(t *testing.T) {
 		}},
 		{"a replayed dispatch key is one row", func(t *testing.T, projectKey string) {
 			seedChange(t, st, projectKey, "kan-1")
+			openStage(t, st, projectKey, "kan-1")
 			in := baseDispatch("implementer", "opus")
 			in.SessionToken, in.Key = "mf-replay", "task-6-implementer"
 			first, err := st.RecordDispatch(ctx, projectKey, "kan-1", in)
@@ -267,14 +288,199 @@ func TestRecordsInsertAndQuery(t *testing.T) {
 			if replayed.ID != first.ID || replayed.Seq != first.Seq {
 				t.Errorf("replay produced %d/seq %d, want the original %d/seq %d", replayed.ID, replayed.Seq, first.ID, first.Seq)
 			}
+			if err := st.EndStage(ctx, *first.StageRunID, in.StartedAt.Add(time.Minute), "completed"); err != nil {
+				t.Fatalf("EndStage: %v", err)
+			}
+			late, err := st.RecordDispatch(ctx, projectKey, "kan-1", in)
+			if err != nil || late.ID != first.ID || late.StageRunID == nil || *late.StageRunID != *first.StageRunID {
+				t.Fatalf("replay after its stage ended = %+v, err = %v, want the original row and link", late, err)
+			}
+			openStage(t, st, projectKey, "kan-1")
+			requested := in
+			requested.Key, requested.Request = "fix-1", ptr(2)
+			own, err := st.RecordDispatch(ctx, projectKey, "kan-1", requested)
+			if err != nil {
+				t.Fatalf("begin of request 2: %v", err)
+			}
+			stop := in.StartedAt.Add(time.Minute)
+			if _, err := st.EndDispatch(ctx, projectKey, "kan-1", records.DispatchEnd{SessionToken: in.SessionToken, Key: "fix-1", Outcome: "completed", EndedAt: stop}); err != nil {
+				t.Fatalf("EndDispatch: %v", err)
+			}
+			requested.Request = nil
+			if d, err := st.RecordDispatch(ctx, projectKey, "kan-1", requested); err != nil || d.ID != own.ID {
+				t.Errorf("begin naming no request before the end = %+v, err = %v, want request 2's row", d, err)
+			}
+			requested.StartedAt = stop
+			if d, err := st.RecordDispatch(ctx, projectKey, "kan-1", requested); err != nil || d.ID == own.ID || d.Request != nil || d.Attempt != 1 {
+				t.Errorf("begin naming no request at the end = %+v, err = %v, want a new row of no request", d, err)
+			}
 			second := in
 			second.Key = "task-7-implementer"
 			if _, err := st.RecordDispatch(ctx, projectKey, "kan-1", second); err != nil {
 				t.Fatalf("a different key: %v", err)
 			}
 			rec, err := st.RunRecord(ctx, projectKey, "kan-1")
+			if err != nil || len(rec.Dispatches) != 4 {
+				t.Fatalf("RunRecord: %d dispatches, err = %v, want 4", len(rec.Dispatches), err)
+			}
+		}},
+		{"a begin at or after its key's end is the next attempt", func(t *testing.T, projectKey string) {
+			seedChange(t, st, projectKey, "kan-1")
+			openStage(t, st, projectKey, "kan-1")
+			token := "t-" + projectKey // the stamps look rows up across changes
+			start := baseDispatch("", "").StartedAt
+			begin := func(key, agent string, at time.Time) (records.Dispatch, error) {
+				in := baseDispatch("implementer", "opus")
+				in.Key, in.SessionToken, in.SessionID, in.AgentID, in.StartedAt = key, token, "s-"+projectKey, agent, at
+				return st.RecordDispatch(ctx, projectKey, "kan-1", in)
+			}
+			mustBegin := func(key, agent string, at time.Time, attempt int) records.Dispatch {
+				t.Helper()
+				d, err := begin(key, agent, at)
+				if err != nil || d.Attempt != attempt {
+					t.Fatalf("begin %s at %s = attempt %d, err = %v, want attempt %d", key, at, d.Attempt, err, attempt)
+				}
+				return d
+			}
+			end := func(key, agent, outcome string, at time.Time) records.Dispatch {
+				t.Helper()
+				d, err := st.EndDispatch(ctx, projectKey, "kan-1", records.DispatchEnd{SessionToken: token, Key: key, AgentID: agent, Outcome: outcome, EndedAt: at})
+				if err != nil {
+					t.Fatalf("end %s: %v", key, err)
+				}
+				return d
+			}
+
+			first := mustBegin("task-1", "a-one", start, 1)
+			if d := mustBegin("task-1", "a-other", start.Add(time.Hour), 1); d.ID != first.ID || d.AgentID != "a-one" || !d.StartedAt.Equal(start) {
+				t.Errorf("begin while open = %+v, want %+v unchanged", d, first)
+			}
+			if _, err := pool.Exec(ctx, `UPDATE dispatches SET metrics = '{"cost_usd": 1.5}' WHERE id = $1`, first.ID); err != nil {
+				t.Fatalf("set the first attempt's cost: %v", err)
+			}
+			stop := start.Add(time.Minute)
+			end("task-1", "a-one", "aborted", stop)
+			if d := mustBegin("task-1", "", stop.Add(-time.Second), 1); d.ID != first.ID || d.EndedAt == nil || d.Outcome != "aborted" {
+				t.Errorf("begin before the end = %+v, want the ended first attempt unchanged", d)
+			}
+			second := mustBegin("task-1", "", stop, 2)
+			rec, err := st.RunRecord(ctx, projectKey, "kan-1")
 			if err != nil || len(rec.Dispatches) != 2 {
 				t.Fatalf("RunRecord: %d dispatches, err = %v, want 2", len(rec.Dispatches), err)
+			}
+			if got := rec.Dispatches[0]; got.ID != first.ID || got.AgentID != "a-one" || got.EndedAt == nil || !strings.Contains(string(got.Metrics), "1.5") {
+				t.Errorf("first attempt after the restart = %+v, want its agent, end and cost kept", got)
+			}
+
+			if d := end("task-1", "a-one", "aborted", stop); d.ID != first.ID {
+				t.Errorf("end naming the older agent closed attempt %d, want 1", d.Attempt)
+			}
+			if d := end("task-1", "", "completed", stop.Add(time.Minute)); d.ID != second.ID {
+				t.Errorf("end naming no agent closed attempt %d, want 2", d.Attempt)
+			}
+
+			agentOf := func(id int64) string {
+				t.Helper()
+				var agent string
+				if err := pool.QueryRow(ctx, `SELECT COALESCE(agent_id, '') FROM dispatches WHERE id = $1`, id).Scan(&agent); err != nil {
+					t.Fatalf("read agent of %d: %v", id, err)
+				}
+				return agent
+			}
+			for name, stamp := range map[string]func(key, agent string) (bool, error){
+				"session": func(key, agent string) (bool, error) {
+					return st.StampSessionDispatchAgent(ctx, "s-"+projectKey, key, agent)
+				},
+				"loop": func(key, agent string) (bool, error) { return st.StampLoopDispatchAgent(ctx, key, agent) },
+			} {
+				key := name + "-" + projectKey
+				one := mustBegin(key, "", start, 1)
+				end(key, "", "aborted", stop)
+				two := mustBegin(key, "", stop, 2)
+				if ok, err := stamp(key, "a-"+name); err != nil || !ok || agentOf(two.ID) != "a-"+name {
+					t.Errorf("%s stamp = %v, err = %v, agent of attempt 2 = %q, want it stamped", name, ok, err, agentOf(two.ID))
+				}
+				if ok, err := stamp(key, "a-late-"+name); err != nil || ok || agentOf(one.ID) != "" {
+					t.Errorf("%s stamp with attempt 2 stamped = %v, err = %v, agent of attempt 1 = %q, want none", name, ok, err, agentOf(one.ID))
+				}
+			}
+
+			for _, key := range []string{"fresh", "restarted"} {
+				at, want := start, 1
+				if key == "restarted" {
+					mustBegin(key, "", start, 1)
+					end(key, "", "completed", stop)
+					at, want = stop, 2
+				}
+				var wg sync.WaitGroup
+				got, errs := make([]records.Dispatch, 8), make([]error, 8)
+				for i := range got {
+					wg.Go(func() { got[i], errs[i] = begin(key, "", at) })
+				}
+				wg.Wait()
+				for i, d := range got {
+					if errs[i] != nil || d.ID != got[0].ID || d.Attempt != want {
+						t.Errorf("%s: concurrent begin %d = row %d attempt %d, err = %v, want row %d attempt %d", key, i, d.ID, d.Attempt, errs[i], got[0].ID, want)
+					}
+				}
+			}
+		}},
+		{"a dispatch links to an open stage run it may use, or is refused", func(t *testing.T, projectKey string) {
+			type stage struct {
+				name, token string
+				request     *int
+				ended       bool
+			}
+			for i, tc := range []struct {
+				name    string
+				stages  []stage // each starts a minute after the one before
+				request *int
+				want    string // "": refused
+			}{
+				{"its request's run over a later request-less one of its token", []stage{{name: "own", token: "t-a", request: ptr(2)}, {name: "none", token: "me"}}, ptr(2), "own"},
+				{"a request-less run when its request has none", []stage{{name: "none", token: "t-a"}, {name: "other", token: "me", request: ptr(3)}}, ptr(2), "none"},
+				{"refused when only another request's run is open", []stage{{name: "other", token: "me", request: ptr(3)}}, ptr(2), ""},
+				{"any run without a request", []stage{{name: "other", token: "t-a", request: ptr(3)}}, nil, "other"},
+				{"its token's run over a later one", []stage{{name: "mine", token: "me"}, {name: "later", token: "t-a"}}, nil, "mine"},
+				{"the latest run of other tokens", []stage{{name: "earlier", token: "t-a"}, {name: "later", token: "t-b"}}, nil, "later"},
+				{"refused when every run has ended", []stage{{name: "done", token: "me", ended: true}}, nil, ""},
+				{"refused with no run", nil, nil, ""},
+			} {
+				change := fmt.Sprintf("kan-%d", i)
+				seedChange(t, st, projectKey, change)
+				begun := map[string]int64{}
+				for j, sr := range tc.stages {
+					in := baseBeginInput(projectKey, change, "/flow-interactive", sr.name)
+					in.SessionToken, in.RequestN, in.StartedAt = &sr.token, sr.request, in.StartedAt.Add(time.Duration(j)*time.Minute)
+					run, err := st.BeginStage(ctx, in)
+					if err != nil {
+						t.Fatalf("%s: BeginStage %s: %v", tc.name, sr.name, err)
+					}
+					if sr.ended {
+						if err := st.EndStage(ctx, run.ID, in.StartedAt.Add(time.Hour*24*365), "completed"); err != nil {
+							t.Fatalf("%s: EndStage: %v", tc.name, err)
+						}
+					}
+					begun[sr.name] = run.ID
+				}
+				in := baseDispatch("panel-reviewer", "opus")
+				in.Key, in.SessionToken, in.Request = "panel-1-primary", "me", tc.request
+				got, err := st.RecordDispatch(ctx, projectKey, change, in)
+				if tc.want == "" {
+					if !errors.Is(err, store.ErrNoOpenStage) || !strings.Contains(err.Error(), "flow stage begin") || !strings.Contains(err.Error(), "-stage flow.review") {
+						t.Errorf("%s: err = %v, want ErrNoOpenStage naming the stage begin of flow.review", tc.name, err)
+					}
+					if tc.request != nil && !strings.Contains(err.Error(), fmt.Sprintf("-command '/flow-interactive' -stage flow.review -request %d ", *tc.request)) {
+						t.Errorf("%s: err = %v, want the /flow-interactive stage begin of request %d", tc.name, err, *tc.request)
+					}
+					continue
+				}
+				if err != nil || got.StageRunID == nil || *got.StageRunID != begun[tc.want] {
+					t.Errorf("%s: linked to %v, err = %v, want %s of %v", tc.name, got.StageRunID, err, tc.want, begun)
+				}
+			}
+			if _, err := st.RecordDispatch(ctx, projectKey, "kan-missing", baseDispatch("implementer", "opus")); !errors.Is(err, store.ErrChangeNotFound) {
+				t.Errorf("unknown change: err = %v, want ErrChangeNotFound", err)
 			}
 		}},
 		{"a finding ref upserts in place", func(t *testing.T, projectKey string) {
@@ -297,16 +503,23 @@ func TestRecordsInsertAndQuery(t *testing.T) {
 				t.Fatalf("RunRecord findings = %+v, err = %v, want one row with the second note", rec.Findings, err)
 			}
 		}},
-		{"a finding with no dispatch seq links to the one panel dispatch of its round and slot", func(t *testing.T, projectKey string) {
+		{"a finding with no dispatch seq links to the latest panel dispatch of its round and slot", func(t *testing.T, projectKey string) {
 			seedChange(t, st, projectKey, "kan-1")
-			for _, d := range []struct{ role, slot, key, token string }{
-				{"panel-reviewer", "primary+principles", "panel-2-primary+principles", "s1"},
-				{"panel-rerun", "principles", "panel-3-principles", "s1"},
-				{"panel-reviewer", "principles", "panel-4-principles", "s1"},
-				{"panel-reviewer", "principles", "panel-4-principles", "s2"},
+			openStage(t, st, projectKey, "kan-1")
+			for _, d := range []struct {
+				role, kind, slot, key, token string
+				round                        int
+				after                        time.Duration
+			}{
+				{"panel-reviewer", "panel", "primary+principles", "panel-2-primary+principles", "s1", 2, 0},
+				{"panel-rerun", "panel", "principles", "panel-3-principles", "s1", 3, 0},
+				{"panel-reviewer", "panel", "principles", "panel-4-principles", "s1", 4, time.Hour},
+				{"panel-reviewer", "panel", "principles", "panel-4-principles", "s2", 4, 0},
+				{"fixer", "panel-fix", "principles", "panel-fix-5", "s1", 5, 0},
 			} {
 				in := baseDispatch(d.role, "opus")
-				in.Slot, in.Key, in.SessionToken = d.slot, d.key, d.token
+				in.Kind, in.Round, in.Slot, in.Key, in.SessionToken = d.kind, &d.round, d.slot, d.key, d.token
+				in.StartedAt = in.StartedAt.Add(d.after)
 				if _, err := st.RecordDispatch(ctx, projectKey, "kan-1", in); err != nil {
 					t.Fatalf("RecordDispatch %s: %v", d.key, err)
 				}
@@ -315,7 +528,7 @@ func TestRecordsInsertAndQuery(t *testing.T) {
 				ref   string
 				round int
 				want  string
-			}{{"F1", 2, "1"}, {"F2", 3, "2"}, {"F3", 4, "<nil>"}, {"F4", 5, "<nil>"}} {
+			}{{"F1", 2, "1"}, {"F2", 3, "2"}, {"F3", 4, "3"}, {"F4", 5, "<nil>"}} {
 				got, _, err := st.UpsertFinding(ctx, projectKey, "kan-1", baseFinding(tc.ref, tc.round))
 				if err != nil {
 					t.Fatalf("UpsertFinding %s: %v", tc.ref, err)
@@ -358,6 +571,7 @@ func TestRecordsInsertAndQuery(t *testing.T) {
 		}},
 		{"RunRecord orders by seq and natural ref, and tells unknown from empty", func(t *testing.T, projectKey string) {
 			seedChange(t, st, projectKey, "kan-1")
+			openStage(t, st, projectKey, "kan-1")
 			for i, role := range []string{"implementer", "reviewer", "panel-fix"} {
 				in := baseDispatch(role, "opus")
 				in.Key = role
@@ -508,7 +722,7 @@ func TestStageRunLifecycle(t *testing.T) {
 				t.Fatalf("len = %d total = %d err = %v, want %d", len(got), total, err, rows)
 			}
 		}},
-		{"RunFiles reads one change's plan and reports", func(t *testing.T, projectKey string) {
+		{"RunFiles reads one change's tasks.md only", func(t *testing.T, projectKey string) {
 			seedChange(t, st, projectKey, "kan-1")
 			seedChange(t, st, projectKey, "kan-2")
 			for _, f := range []struct{ change, path string }{{"kan-1", "tasks.md"}, {"kan-1", "reports.gymie.r.md"}, {"kan-1", "plan.md"}, {"kan-2", "tasks.md"}} {
@@ -517,7 +731,7 @@ func TestStageRunLifecycle(t *testing.T) {
 				}
 			}
 			got, err := st.RunFiles(ctx, projectKey, "kan-1")
-			want := map[string]string{"tasks.md": "kan-1 tasks.md", "reports.gymie.r.md": "kan-1 reports.gymie.r.md"}
+			want := map[string]string{"tasks.md": "kan-1 tasks.md"}
 			if err != nil || !maps.Equal(got, want) {
 				t.Errorf("RunFiles = %v, %v, want %v", got, err, want)
 			}
@@ -716,6 +930,7 @@ func TestStageRunLifecycle(t *testing.T) {
 			if err := st.PutChange(ctx, c); err != nil {
 				t.Fatalf("PutChange: %v", err)
 			}
+			openStage(t, st, projectKey, "kan-done")
 			d := baseDispatch("implementer", "sonnet")
 			d.AgentID, d.Key = "a1", "task-33"
 			if _, err := st.RecordDispatch(ctx, projectKey, "kan-done", d); err != nil {
@@ -732,11 +947,12 @@ func TestStageRunLifecycle(t *testing.T) {
 		}},
 		{"the board lists a begun dispatch and drops an ended one even when its transcript has a record past the end", func(t *testing.T, projectKey string) {
 			seedChange(t, st, projectKey, "kan-live")
+			openStage(t, st, projectKey, "kan-live")
 			start := time.Date(2026, 8, 22, 9, 0, 0, 0, time.UTC)
 			ended := start.Add(5 * time.Minute)
 			for _, d := range []records.Dispatch{
-				{Role: "implementer", Model: "sonnet", StartedAt: start, AgentID: "a1", Key: "task-1", EndedAt: &ended},
-				{Role: "implementer", Model: "sonnet", StartedAt: start, AgentID: "a2", Key: "task-2"},
+				{Kind: "task", Role: "implementer", Model: "sonnet", StartedAt: start, AgentID: "a1", Key: "task-1", EndedAt: &ended},
+				{Kind: "task", Role: "implementer", Model: "sonnet", StartedAt: start, AgentID: "a2", Key: "task-2"},
 			} {
 				if _, err := st.RecordDispatch(ctx, projectKey, "kan-live", d); err != nil {
 					t.Fatalf("RecordDispatch %s: %v", d.Key, err)
@@ -806,6 +1022,149 @@ func TestStatsAggregates(t *testing.T) {
 		name string
 		run  func(t *testing.T, projectKey string)
 	}{
+		{"the board serves a running subagent's typed columns and label", func(t *testing.T, projectKey string) {
+			seedChange(t, st, projectKey, "kan-1")
+			openStage(t, st, projectKey, "kan-1")
+			start := time.Date(2026, 6, 5, 9, 0, 0, 0, time.UTC)
+			ended := start.Add(time.Minute)
+			for _, d := range []records.Dispatch{
+				{Key: "panel-fix-2-1", Kind: "panel-fix", Round: ptr(2), Part: "1", Role: "fixer", Model: "opus", StartedAt: start, EndedAt: &ended},
+				{Key: "panel-fix-2-1", Kind: "panel-fix", Round: ptr(2), Part: "1", Role: "fixer", Model: "opus", StartedAt: start.Add(2 * time.Minute)},
+				{Key: "panel-2-primary", Kind: "panel", Round: ptr(2), Slot: "primary", Role: "panel-reviewer", Model: "opus", StartedAt: start.Add(3 * time.Minute)},
+			} {
+				if _, err := st.RecordDispatch(ctx, projectKey, "kan-1", d); err != nil {
+					t.Fatalf("RecordDispatch %s: %v", d.Key, err)
+				}
+			}
+			rows, err := st.LiveStateBoard(ctx, june, &projectKey, nil)
+			if err != nil || len(rows) != 1 || len(rows[0].Subagents) != 2 {
+				t.Fatalf("LiveStateBoard = %+v, err = %v, want one row with two subagents", rows, err)
+			}
+			fix, panel := rows[0].Subagents[0], rows[0].Subagents[1]
+			if fix.Label != "Fixing code review findings, round 2 · 1, attempt 2" || fix.Kind != "panel-fix" || fix.Round == nil || *fix.Round != 2 || fix.Part != "1" || fix.Attempt != 2 || fix.Slot != "" {
+				t.Errorf("fix subagent = %+v", fix)
+			}
+			if panel.Label != "Code review round 2: primary" || panel.Kind != "panel" || panel.Slot != "primary" || panel.Attempt != 1 {
+				t.Errorf("panel subagent = %+v", panel)
+			}
+		}},
+		{"the board gives each of several changes its own figures", func(t *testing.T, projectKey string) {
+			at := time.Date(2026, 6, 10, 10, 0, 0, 0, time.UTC)
+			for _, name := range []string{"kan-busy", "kan-panel", "kan-recent", "kan-bare"} {
+				seedChange(t, st, projectKey, name)
+			}
+			costed(t, projectKey, "kan-busy", "flow.plan", at, `{"cost_usd":2}`)
+			costed(t, projectKey, "kan-busy", "flow.implement", at.Add(time.Hour), `{"cost_usd":1.5}`)
+			costed(t, projectKey, "kan-panel", "flow.review", at, `{"cost_usd":4}`)
+			openStage(t, st, projectKey, "kan-busy")
+			openStage(t, st, projectKey, "kan-panel")
+			now := time.Now()
+			for cost, age := range map[string]time.Duration{"1": 12 * time.Hour, "2": 3 * 24 * time.Hour, "4": 20 * 24 * time.Hour, "8": 40 * 24 * time.Hour} {
+				costed(t, projectKey, "kan-recent", "flow.implement", now.Add(-age), `{"cost_usd":`+cost+`}`)
+			}
+			open := baseBeginInput(projectKey, "kan-recent", "/flow", "flow.review")
+			open.StartedAt = now.Add(-time.Hour)
+			if _, err := st.BeginStage(ctx, open); err != nil {
+				t.Fatalf("BeginStage: %v", err)
+			}
+			record := func(change string, d records.Dispatch) {
+				t.Helper()
+				d.Model = "opus"
+				if d.StartedAt.IsZero() {
+					d.StartedAt = at
+				}
+				if ended := d.StartedAt.Add(time.Minute); d.Key != "task-2" {
+					d.EndedAt = &ended
+				}
+				if _, err := st.RecordDispatch(ctx, projectKey, change, d); err != nil {
+					t.Fatalf("RecordDispatch %s: %v", d.Key, err)
+				}
+			}
+			record("kan-busy", records.Dispatch{Key: "task-1", Kind: "task", TaskID: "1", Role: "implementer", CommitSHA: strings.Repeat("a", 40)})
+			record("kan-busy", records.Dispatch{Key: "task-2", Kind: "task", TaskID: "2", Role: "implementer"})
+			record("kan-busy", records.Dispatch{Key: "recommit-1-1", Kind: "recommit", TaskID: "1", Round: ptr(1), Role: "fixer"})
+			record("kan-busy", records.Dispatch{Key: "test-fix-1", Kind: "test-fix", Round: ptr(1), Role: "fixer"})
+			record("kan-busy", records.Dispatch{Key: "visual-verify-2", Kind: "visual-verify", Round: ptr(2), Role: "visual-verifier"})
+			record("kan-panel", records.Dispatch{Key: "panel-1-primary", Kind: "panel", Round: ptr(1), Slot: "primary", Role: "panel-reviewer"})
+			record("kan-panel", records.Dispatch{Key: "panel-1-test-proof", Kind: "panel", Round: ptr(1), Slot: "test-proof", Role: "panel-reviewer"})
+			record("kan-panel", records.Dispatch{Key: "panel-fix-1-1", Kind: "panel-fix", Round: ptr(1), Part: "1", Role: "fixer"})
+			record("kan-panel", records.Dispatch{Key: "minor-fix-1", Kind: "minor-fix", Round: ptr(1), Role: "fixer"})
+			record("kan-panel", records.Dispatch{Key: "panel-2-primary", Kind: "panel", Round: ptr(2), Slot: "primary", Role: "panel-rerun"})
+			record("kan-panel", records.Dispatch{Key: "self-review-kan-panel-pass", Kind: "self-review", Role: "self-review-pass"})
+			// Dispatches without a key, one begun before the open stage, count as no fix or review.
+			record("kan-recent", records.Dispatch{Kind: "fix", Role: "fixer", SessionToken: "t-1", StartedAt: now.Add(-2 * time.Hour)})
+			record("kan-recent", records.Dispatch{Kind: "fix", Role: "fixer", SessionToken: "t-2", StartedAt: now.Add(-30 * time.Minute)})
+			record("kan-recent", records.Dispatch{Kind: "fix-review", Role: "panel-reviewer", SessionToken: "t-3", StartedAt: now.Add(-20 * time.Minute)})
+			for ref, severity := range map[string]string{"F1": "critical", "F2": "minor", "F3": "minor"} {
+				f := baseFinding(ref, 1)
+				f.Severity = severity
+				if _, _, err := st.UpsertFinding(ctx, projectKey, "kan-panel", f); err != nil {
+					t.Fatalf("UpsertFinding: %v", err)
+				}
+			}
+
+			rows, err := st.LiveStateBoard(ctx, june, &projectKey, nil)
+			if err != nil {
+				t.Fatalf("LiveStateBoard: %v", err)
+			}
+			got := map[string]string{}
+			for _, r := range rows {
+				done := "-"
+				if r.DoneTasks != nil {
+					done = fmt.Sprint(*r.DoneTasks)
+				}
+				got[r.Name] = fmt.Sprintf("runs %d cost %v %v/%v/%v open %v begun %d running %d done %s %v fixes %d reviewers %d self-review %d/%d panels %d/%d findings %d/%d/%d",
+					r.RunCount, r.CostUsd, r.Cost24h, r.Cost7d, r.Cost30d, r.CurrentStage != nil, r.OpenStageDispatches, len(r.Subagents), done, r.CommittedTasks, r.FixRounds, r.ReviewerRuns,
+					r.SelfReviewFixRounds, r.SelfReviewReviewerRuns, r.FullPanelRuns, r.PanelRuns, r.Critical, r.Important, r.Minor)
+			}
+			for name, want := range map[string]string{
+				"kan-busy":   "runs 3 cost 3.5 0/0/0 open true begun 0 running 1 done 1 [1] fixes 2 reviewers 0 self-review 0/0 panels 0/0 findings 0/0/0",
+				"kan-panel":  "runs 2 cost 4 0/0/0 open true begun 0 running 0 done - [] fixes 3 reviewers 3 self-review 0/0 panels 1/2 findings 1/0/2",
+				"kan-recent": "runs 5 cost 15 1/3/7 open true begun 2 running 0 done - [] fixes 0 reviewers 0 self-review 0/0 panels 0/0 findings 0/0/0",
+				"kan-bare":   "runs 0 cost 0 0/0/0 open false begun 0 running 0 done - [] fixes 0 reviewers 0 self-review 0/0 panels 0/0 findings 0/0/0",
+			} {
+				if got[name] != want {
+					t.Errorf("%s = %s, want %s", name, got[name], want)
+				}
+			}
+		}},
+		{"a change named self-review-<name> adds nothing to <name>'s board row or trend cost", func(t *testing.T, projectKey string) {
+			at := time.Date(2026, 6, 10, 10, 0, 0, 0, time.UTC)
+			name := "kan-" + projectKey
+			for change, cost := range map[string]string{name: "2", "self-review-" + name: "3"} {
+				seedChange(t, st, projectKey, change)
+				costed(t, projectKey, change, "flow.self-review", at, `{"cost_usd":`+cost+`}`)
+				openStage(t, st, projectKey, change)
+				d := records.Dispatch{Key: "self-review-" + change + "-review-1", Kind: "self-review", Part: "review", Role: "panel-reviewer", Model: "opus", StartedAt: at}
+				if _, err := st.RecordDispatch(ctx, projectKey, change, d); err != nil {
+					t.Fatalf("RecordDispatch: %v", err)
+				}
+				c := baseChange(projectKey, change)
+				c.State = store.StateFinished
+				if err := st.PutChange(ctx, c); err != nil {
+					t.Fatalf("PutChange: %v", err)
+				}
+			}
+			all := store.Period{From: time.Unix(0, 0), To: time.Now().Add(24 * time.Hour)}
+			rows, err := st.LiveStateBoard(ctx, all, &projectKey, &name)
+			if err != nil || len(rows) != 1 || rows[0].SelfReviewReviewerRuns != 1 {
+				t.Errorf("LiveStateBoard = %+v, err = %v, want one row with its own reviewer run only", rows, err)
+			}
+			trend, err := st.TrendFinishedChanges(ctx, all)
+			if err != nil {
+				t.Fatalf("TrendFinishedChanges: %v", err)
+			}
+			var costs []float64
+			for _, r := range trend {
+				if r.ProjectKey == projectKey {
+					costs = append(costs, r.CostUSD)
+				}
+			}
+			slices.Sort(costs)
+			if !slices.Equal(costs, []float64{2, 3}) {
+				t.Errorf("trend costs = %v, want each change's own: 2 and 3", costs)
+			}
+		}},
 		{"the period is half-open and the same in every stage-run view", func(t *testing.T, projectKey string) {
 			seedChange(t, st, projectKey, "kan-1")
 			boundary := june.To
@@ -924,12 +1283,55 @@ func TestStatsAggregates(t *testing.T) {
 				t.Errorf("RunCount = %d, want 5", got.RunCount)
 			}
 		}},
+		{"visual fix rounds are a change's distinct visual checks after the first", func(t *testing.T, projectKey string) {
+			at := time.Date(2026, 6, 10, 0, 0, 0, 0, time.UTC)
+			for change, keys := range map[string][]records.Dispatch{
+				"kan-unchecked": {{Key: "task-1", Kind: "task", TaskID: "1", Role: "implementer"}},
+				"kan-once":      {{Key: "visual-verify-1", Kind: "visual-verify", Round: ptr(1), Role: "visual-verifier"}},
+				"kan-batched": {
+					{Key: "visual-verify-1-1of2", Kind: "visual-verify", Round: ptr(1), Part: "1of2", Role: "visual-verifier"},
+					{Key: "visual-verify-1-2of2", Kind: "visual-verify", Round: ptr(1), Part: "2of2", Role: "visual-verifier"},
+				},
+				"kan-twice": {
+					{Key: "visual-verify-1", Kind: "visual-verify", Round: ptr(1), Role: "visual-verifier"},
+					{Key: "visual-verify-2", Kind: "visual-verify", Round: ptr(2), Role: "visual-verifier"},
+				},
+			} {
+				seedChange(t, st, projectKey, change)
+				openStage(t, st, projectKey, change)
+				for _, d := range keys {
+					d.Model, d.StartedAt = "opus", at
+					if _, err := st.RecordDispatch(ctx, projectKey, change, d); err != nil {
+						t.Fatalf("RecordDispatch %s %s: %v", change, d.Key, err)
+					}
+				}
+			}
+			got, err := st.ReviewDynamics(ctx, june, &projectKey, "")
+			if err != nil {
+				t.Fatalf("ReviewDynamics: %v", err)
+			}
+			var vv []string
+			for _, p := range got.Series {
+				if strings.HasPrefix(p.Metric, "vv-") {
+					vv = append(vv, fmt.Sprintf("%s %s %.2f of %d", p.Metric, p.Series, p.Value, p.Basis))
+				}
+			}
+			want := []string{"vv-first-pass first-pass 0.67 of 3", "vv-rounds max 1.00 of 3", "vv-rounds mean 0.33 of 3"}
+			if !slices.Equal(vv, want) {
+				t.Errorf("visual series = %q, want %q", vv, want)
+			}
+			if share := got.Summary.VVFirstPassShare; share == nil || *share != 2.0/3 {
+				t.Errorf("VVFirstPassShare = %v, want 2/3", share)
+			}
+		}},
 		{"reviewers rows a current and a retired slot no decision names, with cost and findings, never an invented slot", func(t *testing.T, projectKey string) {
 			seedChange(t, st, projectKey, "kan-1")
+			openStage(t, st, projectKey, "kan-1")
 			at := time.Date(2026, 6, 10, 0, 0, 0, 0, time.UTC)
 			agent := map[string]string{"primary": "a0000000000000001", "test-proof": "a0000000000000002", "mutation": "a0000000000000003", "invented": "a0000000000000004"}
 			for slot, id := range agent {
 				in := baseDispatch("panel-reviewer", "opus")
+				in.Kind, in.Round = "panel", new(int)
 				in.Slot, in.Key, in.SessionToken, in.AgentID, in.StartedAt = slot, "panel-0-"+slot, "mf-reviewers", id, at
 				if _, err := st.RecordDispatch(ctx, projectKey, "kan-1", in); err != nil {
 					t.Fatalf("RecordDispatch %s: %v", slot, err)
@@ -1442,6 +1844,7 @@ func TestPricingAndCostApportioning(t *testing.T) {
 	ctx := context.Background()
 	const project = "proj-dispatch-cost"
 	seedChange(t, st, project, "kan-1")
+	openStage(t, st, project, "kan-1")
 	for _, r := range []store.PricingRate{
 		{Model: "claude-opus-5-5", EffectiveFrom: firstRateFrom, OutputPerMTok: 10},
 		{Model: "claude-opus-5-5", EffectiveFrom: secondRateFrom, OutputPerMTok: 20},
@@ -1454,7 +1857,7 @@ func TestPricingAndCostApportioning(t *testing.T) {
 	record := func(key, metrics string) int64 {
 		t.Helper()
 		d := baseDispatch("implementer", "opus")
-		d.Key, d.AgentID = key, "inline"
+		d.Key = key
 		if metrics != "" {
 			d.Metrics = json.RawMessage(metrics)
 		}
@@ -1513,16 +1916,6 @@ func TestPricingAndCostApportioning(t *testing.T) {
 			t.Fatalf("MergeDispatchMetrics: %v", err)
 		}
 		wantCost(t, id, 10)
-	})
-
-	t.Run("an inline restamp replaces the cost", func(t *testing.T) {
-		const doubled = `{"tokens":{"main":{"output":2000000}}}`
-		inline := record("restamp-inline", opus+dispatchTokens[1:])
-		price(t, inline)
-		if err := st.RestampInlineDispatch(ctx, inline, json.RawMessage(doubled)); err != nil {
-			t.Fatalf("RestampInlineDispatch: %v", err)
-		}
-		wantCost(t, inline, 20)
 	})
 }
 
@@ -1659,98 +2052,19 @@ func TestSelfReviewFindings(t *testing.T) {
 	})
 }
 
-// squashCleanupScript is the one-time move onto the squashed baseline.
-const squashCleanupScript = "../../scripts/squash-cleanup.sql"
-
-// squashRoles are the 13 roles of the role_pairs table.
-var squashRoles = []string{
-	"decider", "designer", "explorer", "fixer", "general", "implementer", "operator-asked",
-	"pair-judge", "panel-rerun", "panel-reviewer", "planner", "self-review-pass", "visual-verifier",
-}
-
-// newPreSquashDatabase is an empty database carrying the pre-squash schema
-// (testdata/pre-squash-schema.sql), its 13 role_pairs rows, one project and
-// one change (id 1), plus seed's rows.
-func newPreSquashDatabase(t *testing.T, seed string) string {
-	t.Helper()
-	dsn := newTestDatabase(t)
-	schema, err := os.ReadFile("testdata/pre-squash-schema.sql")
-	if err != nil {
-		t.Fatalf("read pre-squash schema: %v", err)
-	}
-	rolePairs := make([]string, len(squashRoles))
-	for i, r := range squashRoles {
-		rolePairs[i] = fmt.Sprintf("('%s', 'base', 'opus/flow-low', 0)", r)
-	}
-	execSQL(t, dsn, string(schema))
-	execSQL(t, dsn, `
-		INSERT INTO role_pairs (role, tier, pair, position) VALUES `+strings.Join(rolePairs, ", ")+`;
-		INSERT INTO projects (project_key, main_checkout_path) VALUES ('p', '/p');
-		INSERT INTO changes (project_key, name, state, updated_at, updated_by)
-		VALUES ('p', 'c', 'STARTED', now(), 'test');
-		INSERT INTO schema_migrations (filename) VALUES ('0001_extensions.sql'), ('0146_finding_dispatch.sql');
-	`+seed)
-	return dsn
-}
-
+// execSQL runs sql on a connection of its own.
 func execSQL(t *testing.T, dsn, sql string) {
 	t.Helper()
-	if err := execScript(dsn, sql); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	conn, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	defer func() { _ = conn.Close(context.Background()) }()
+	if _, err := conn.Exec(ctx, sql); err != nil {
 		t.Fatalf("exec: %v", err)
 	}
-}
-
-// execScript runs sql on a connection of its own, closed afterwards, so a
-// script that fails inside its own BEGIN leaves no open transaction behind.
-func execScript(dsn, sql string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	conn, err := pgx.Connect(ctx, dsn)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = conn.Close(context.Background()) }()
-	_, err = conn.Exec(ctx, sql)
-	return err
-}
-
-func runSquashCleanup(t *testing.T, dsn string) error {
-	t.Helper()
-	script, err := os.ReadFile(squashCleanupScript)
-	if err != nil {
-		t.Fatalf("read squash-cleanup.sql: %v", err)
-	}
-	return execStatements(dsn, string(script))
-}
-
-// execStatements runs sql the way psql -v ON_ERROR_STOP=1 does: one
-// statement at a time on one connection, stopping at the first error, so
-// only the script's own BEGIN/COMMIT makes it atomic. A statement ends at a
-// line ending in ';' outside a $$ body.
-func execStatements(dsn, sql string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	conn, err := pgx.Connect(ctx, dsn)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = conn.Close(context.Background()) }()
-	var stmt strings.Builder
-	inBody := false
-	for line := range strings.Lines(sql) {
-		stmt.WriteString(line)
-		if strings.Count(line, "$$")%2 == 1 {
-			inBody = !inBody
-		}
-		if inBody || !strings.HasSuffix(strings.TrimSpace(line), ";") {
-			continue
-		}
-		if _, err := conn.Exec(ctx, stmt.String()); err != nil {
-			return err
-		}
-		stmt.Reset()
-	}
-	return nil
 }
 
 // queryLines returns sql's single text column, in the order sql gives.
@@ -1772,228 +2086,6 @@ func queryLines(t *testing.T, dsn, sql string) []string {
 		t.Fatalf("collect %q: %v", sql, err)
 	}
 	return out
-}
-
-// schemaShape is the public schema's tables and columns, constraints,
-// functions, triggers and indexes, one sorted line each.
-func schemaShape(t *testing.T, dsn string) []string {
-	t.Helper()
-	return queryLines(t, dsn, `
-		SELECT line FROM (
-			SELECT format('column %s.%s %s null=%s default=%s', table_name, column_name, data_type, is_nullable, column_default)
-			  FROM information_schema.columns WHERE table_schema = 'public'
-			UNION ALL
-			SELECT format('constraint %s.%s %s', conrelid::regclass, conname, pg_get_constraintdef(oid))
-			  FROM pg_constraint WHERE connamespace = 'public'::regnamespace
-			UNION ALL
-			SELECT format('function %s(%s)', proname, pg_get_function_identity_arguments(oid))
-			  FROM pg_proc WHERE pronamespace = 'public'::regnamespace
-			UNION ALL
-			SELECT format('trigger %s.%s %s', tgrelid::regclass, tgname, tgfoid::regproc)
-			  FROM pg_trigger WHERE NOT tgisinternal
-			UNION ALL
-			SELECT format('index %s', indexdef) FROM pg_indexes WHERE schemaname = 'public'
-		) s(line) ORDER BY line`)
-}
-
-// TestSquashCleanupNormalisesHistoryOntoTheBaseline runs squash-cleanup.sql
-// on a pre-squash database holding legacy stage, role and severity values:
-// the values come out canonical and the schema matches a fresh baseline's.
-func TestSquashCleanupNormalisesHistoryOntoTheBaseline(t *testing.T) {
-	t.Parallel()
-	dsn := newPreSquashDatabase(t, `
-		INSERT INTO change_repos (change_id, repo_root) VALUES (1, '/r');
-		INSERT INTO stage_runs (change_id, harness, command, stage, attempt, started_at, repo_root) VALUES
-			(1, 'claude-code', 'flow', 'finish.write-in-progress', 1, now() - interval '6 min', '/r'),
-			(1, 'claude-code', 'flow', 'finish.sync-archive',      1, now() - interval '5 min', NULL),
-			(1, 'claude-code', 'flow', 'flow.sync-archive',        1, now() - interval '4 min', NULL),
-			(1, 'claude-code', 'flow', 'flow.push-archive',        1, now() - interval '3 min', NULL),
-			(1, 'claude-code', 'flow', 'do.review-panel',          1, now() - interval '2 min', NULL),
-			(1, 'claude-code', 'flow', 'start.brainstorm',         1, now() - interval '1 min', NULL);
-		INSERT INTO dispatches (change_id, seq, role, policy_role, model, started_at, dispatch_key) VALUES
-			(1, 1, '',            'loop-fix', 'opus', now(), 'k1'),
-			(1, 2, 'reviewer',    NULL,       'opus', now(), 'k2'),
-			(1, 3, 'loop-review-r', NULL,     'opus', now(), 'k3'),
-			(1, 4, 'runner',      NULL,       'opus', now(), 'k4'),
-			(1, 5, 'implementer', NULL,       'opus', now(), 'k5');
-		INSERT INTO findings (change_id, ref, round, slot, severity, note, status) VALUES
-			(1, 'F1', 1, 's', 'Blocking', 'n', 'open'),
-			(1, 'F2', 1, 's', 'High',     'n', 'open'),
-			(1, 'F3', 1, 's', 'moderate', 'n', 'open'),
-			(1, 'F4', 1, 's', 'nit',      'n', 'open'),
-			(1, 'F5', 1, 's', 'critical', 'n', 'open');
-	`)
-
-	if err := runSquashCleanup(t, dsn); err != nil {
-		t.Fatalf("squash-cleanup.sql: %v", err)
-	}
-
-	for _, tc := range []struct {
-		query string
-		want  []string
-	}{
-		{`SELECT stage || ' ' || attempt FROM stage_runs ORDER BY id`, []string{
-			"flow.verify 1", "flow.land 1", "flow.land 2", "flow.land 3", "flow.review 1", "flow.plan 1",
-		}},
-		{`SELECT role FROM dispatches ORDER BY seq`, []string{"fixer", "panel-reviewer", "panel-rerun", "general", "implementer"}},
-		{`SELECT severity FROM findings ORDER BY ref`, []string{"critical", "important", "important", "minor", "critical"}},
-		{`SELECT filename FROM schema_migrations`, []string{"0001_schema.sql"}},
-		{`SELECT count(*)::text FROM role_pairs`, []string{"13"}},
-	} {
-		if got := queryLines(t, dsn, tc.query); !slices.Equal(got, tc.want) {
-			t.Errorf("%s = %v, want %v", tc.query, got, tc.want)
-		}
-	}
-
-	got, want := schemaShape(t, dsn), schemaShape(t, newMigratedDatabase(t))
-	for _, line := range want {
-		if !slices.Contains(got, line) {
-			t.Errorf("cleaned schema lacks baseline %q", line)
-		}
-	}
-	for _, line := range got {
-		if !slices.Contains(want, line) {
-			t.Errorf("cleaned schema has non-baseline %q", line)
-		}
-	}
-}
-
-// TestSquashCleanupMapsEveryLegacyValue seeds one row per legacy stage, role
-// and severity squash-cleanup.sql maps and asserts each comes out as the
-// canonical value written here.
-func TestSquashCleanupMapsEveryLegacyValue(t *testing.T) {
-	t.Parallel()
-	stages := map[string]string{
-		"plan.session": "flow.plan", "flow.design-approval": "flow.plan", "flow.plan-review": "flow.plan",
-		"flow.kickoff": "flow.plan", "flow.brainstorm": "flow.plan", "flow.create-artifacts": "flow.plan",
-		"flow.writing-plans": "flow.plan", "flow.decide": "flow.plan", "flow.resolve-change": "flow.plan",
-		"flow.load-context": "flow.implement", "flow.pipeline-fix": "flow.implement",
-		"flow.isolate-workspace": "flow.implement", "flow.document-fix": "flow.implement",
-		"flow.sdd-tdd": "flow.implement", "do.sdd-tdd": "flow.implement",
-		"do.load-context": "flow.implement", "do.isolate-workspace": "flow.implement",
-		"do.document-fix": "flow.implement", "do.workspace-export": "flow.implement",
-		"do.state-gate": "flow.implement", "flow.review-panel": "flow.review",
-		"do.review-panel": "flow.review", "flow.visual-verify": "flow.verify",
-		"flow.stage-diff": "flow.verify", "flow.run-instructions": "flow.verify",
-		"flow.write-in-progress": "flow.verify", "do.lint-and-test": "flow.verify",
-		"do.stage-diff": "flow.verify", "do.run-instructions": "flow.verify",
-		"do.write-in-progress": "flow.verify", "finish.write-in-progress": "flow.verify",
-		"flow.preflight": "flow.land", "flow.unfinished-work-gate": "flow.land",
-		"flow.landing-question": "flow.land", "flow.preserve-sessions": "flow.land",
-		"flow.commit-two": "flow.land", "flow.landing-routes": "flow.land",
-		"flow.commit-archive": "flow.land", "flow.sync-archive": "flow.land",
-		"flow.push-archive": "flow.land", "finish.preflight": "flow.land",
-		"finish.unfinished-work-gate": "flow.land", "finish.landing-question": "flow.land",
-		"finish.preserve-sessions": "flow.land", "finish.commit-two": "flow.land",
-		"finish.landing-routes": "flow.land", "finish.commit-archive": "flow.land",
-		"finish.push-archive": "flow.land", "finish.sync-archive": "flow.land",
-		"finish.move-in-review": "flow.land", "flow.verify-merge": "flow.cleanup",
-		"flow.write-finished": "flow.cleanup", "flow.refresh-main-checkout": "flow.cleanup",
-		"flow.verify-cleanup": "flow.cleanup", "finish.verify-merge": "flow.cleanup",
-		"finish.write-finished": "flow.cleanup", "finish.verify-cleanup": "flow.cleanup",
-		"finish.cleanup": "flow.cleanup", "finish.self-review": "flow.self-review",
-		"start.anything": "flow.plan",
-	}
-	roles := map[string]string{
-		"reviewer": "panel-reviewer", "loop-review-1": "panel-reviewer", "pipeline-fix-review-1": "panel-reviewer",
-		"pipeline-fix-review-r": "panel-rerun", "loop-review-r": "panel-rerun",
-		"panel-fix": "fixer", "minor-fix": "fixer", "no-progress-fixer": "fixer", "loop-fix": "fixer",
-		"pipeline-fix-fix": "fixer", "self-review-fix": "fixer",
-		"plan-designer": "designer",
-		"planner-short": "planner", "loop-plan": "planner", "pipeline-fix-plan": "planner", "self-review-plan": "planner",
-		"self-review-review-1": "self-review-pass", "self-review-review-r": "self-review-pass",
-		"runner": "general", "conductor": "general", "red-partner": "general", "panel-merger": "general", "merger": "general",
-		"planner": "planner", "explorer": "explorer",
-	}
-	severities := map[string]string{
-		"Critical": "critical", "blocking": "critical", " severe ": "critical",
-		"Important": "important", "major": "important", "high": "important", "medium": "important", "moderate": "important",
-		"Minor": "minor", "nit": "minor", "low": "minor",
-	}
-
-	var seed strings.Builder
-	var wantStages, wantRoles, wantSeverities []string
-	for _, old := range slices.Sorted(maps.Keys(stages)) {
-		fmt.Fprintf(&seed, "INSERT INTO stage_runs (change_id, harness, command, stage, attempt, started_at) VALUES (1, 'claude-code', 'flow', '%s', 1, now());\n", old)
-		wantStages = append(wantStages, old+" "+stages[old])
-	}
-	for i, old := range slices.Sorted(maps.Keys(roles)) {
-		fmt.Fprintf(&seed, "INSERT INTO dispatches (change_id, seq, role, model, started_at, dispatch_key) VALUES (1, %d, '%s', 'opus', now(), 'k%d');\n", i+1, old, i+1)
-		wantRoles = append(wantRoles, roles[old])
-	}
-	for i, old := range slices.Sorted(maps.Keys(severities)) {
-		fmt.Fprintf(&seed, "INSERT INTO findings (change_id, ref, round, slot, severity, note, status) VALUES (1, 'F%02d', 1, 's', '%s', 'n', 'open');\n", i+1, old)
-		wantSeverities = append(wantSeverities, severities[old])
-	}
-	dsn := newPreSquashDatabase(t, seed.String())
-	// stage_runs ids follow insertion order; tag each row with its legacy stage first.
-	legacy := queryLines(t, dsn, `SELECT stage FROM stage_runs ORDER BY id`)
-
-	if err := runSquashCleanup(t, dsn); err != nil {
-		t.Fatalf("squash-cleanup.sql: %v", err)
-	}
-
-	gotStages := queryLines(t, dsn, `SELECT stage FROM stage_runs ORDER BY id`)
-	for i := range gotStages {
-		gotStages[i] = legacy[i] + " " + gotStages[i]
-	}
-	for _, tc := range []struct {
-		name      string
-		got, want []string
-	}{
-		{"stages", gotStages, wantStages},
-		{"roles", queryLines(t, dsn, `SELECT role FROM dispatches ORDER BY seq`), wantRoles},
-		{"severities", queryLines(t, dsn, `SELECT severity FROM findings ORDER BY ref`), wantSeverities},
-	} {
-		if !slices.Equal(tc.got, tc.want) {
-			t.Errorf("%s = %v, want %v", tc.name, tc.got, tc.want)
-		}
-	}
-}
-
-// TestSquashCleanupAbortsAndRollsBack holds every refusal of
-// squash-cleanup.sql: the script raises naming the offending value, and
-// neither the schema nor any row changes.
-func TestSquashCleanupAbortsAndRollsBack(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name, seed, wantErr string
-	}{
-		{"unmapped stage", `
-			INSERT INTO stage_runs (change_id, harness, command, stage, attempt, started_at)
-			VALUES (1, 'claude-code', 'flow', 'flow.mystery', 1, now()), (1, 'claude-code', 'flow', 'start.kickoff', 1, now());`,
-			"'flow.mystery'"},
-		{"unmapped role", `
-			INSERT INTO dispatches (change_id, seq, role, model, started_at, dispatch_key)
-			VALUES (1, 1, 'wizard', 'opus', now(), 'k1'), (1, 2, 'reviewer', 'opus', now(), 'k2');`,
-			"'wizard'"},
-		{"duplicate dispatch key", `
-			INSERT INTO dispatches (change_id, seq, role, model, started_at, dispatch_key)
-			VALUES (1, 1, 'reviewer', 'opus', now(), 'dup'), (1, 2, 'reviewer', 'opus', now(), 'dup');`,
-			"(1, , dup, )"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			dsn := newPreSquashDatabase(t, tc.seed)
-			rowsSQL := `SELECT line FROM (
-				SELECT 'stage ' || stage FROM stage_runs
-				UNION ALL SELECT 'role ' || role FROM dispatches
-				UNION ALL SELECT 'migration ' || filename FROM schema_migrations
-			) s(line) ORDER BY line`
-			schemaBefore, rowsBefore := schemaShape(t, dsn), queryLines(t, dsn, rowsSQL)
-
-			err := runSquashCleanup(t, dsn)
-			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
-				t.Fatalf("squash-cleanup.sql error = %v, want one naming %s", err, tc.wantErr)
-			}
-			if got := schemaShape(t, dsn); !slices.Equal(got, schemaBefore) {
-				t.Errorf("schema changed after the abort")
-			}
-			if got := queryLines(t, dsn, rowsSQL); !slices.Equal(got, rowsBefore) {
-				t.Errorf("rows = %v after the abort, want %v", got, rowsBefore)
-			}
-		})
-	}
 }
 
 // TestRoleCatalogueMatchesRolePairs: modelpolicy.Roles names exactly the
@@ -2074,6 +2166,209 @@ func TestAntigravityBasePairs(t *testing.T) {
 	}
 }
 
+// TestDispatchKindBackfill: rows of every historical key shape get their kind,
+// round, part (the task ids of a row without a task_id) and missing slot; no other column changes.
+func TestDispatchKindBackfill(t *testing.T) {
+	t.Parallel()
+	const migration = "0008_dispatch_kind.sql"
+	dsn := newTestDatabase(t)
+	st, err := store.Open(context.Background(), dsn)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(st.Close)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := st.RunMigrations(ctx); err != nil {
+		t.Fatalf("RunMigrations: %v", err)
+	}
+	seedChange(t, st, "proj-backfill", "kan-1")
+	// Back to the state before the migration.
+	execSQL(t, dsn, `
+		DELETE FROM schema_migrations WHERE filename = '`+migration+`';
+		ALTER TABLE dispatches
+			DROP CONSTRAINT dispatches_key_key,
+			DROP COLUMN kind, DROP COLUMN round, DROP COLUMN part, DROP COLUMN attempt,
+			ADD CONSTRAINT dispatches_key_key UNIQUE NULLS NOT DISTINCT (change_id, session_token, dispatch_key, request);
+	`)
+	rows := []struct{ role, key, slot, want string }{
+		{"implementer", "task-7", "", "task - 7 -"},
+		{"implementer", "task-2+7-implementer", "", "task - 2+7 -"},
+		{"implementer", "task-13+14-implementer-fix-2", "", "task 2 13+14 -"},
+		{"implementer", "tasks-2+7-implementer-fix-1", "", "task 1 2+7 -"},
+		{"implementer", "task-9", "", "task - - -"}, // its task_id is set below
+		{"implementer", "group-1-implementer", "", "task - - -"},
+		{"panel-reviewer", "task-7-reviewer", "task-7-reviewer", "task - 7 task-7-reviewer"},
+		{"fixer", "recommit-7-2", "", "recommit 2 7 -"},
+		{"fixer", "task-7-implementer-recommit-1", "", "recommit - 7 -"},
+		{"fixer", "test-fix-2", "", "test-fix 2 - -"},
+		{"implementer", "full-suite-fix-1", "", "test-fix 1 full-suite -"},
+		{"fixer", "fix-3", "", "fix 3 - -"},
+		{"fixer", "fix-18-admin", "", "fix 18 admin -"},
+		{"implementer", "fix-2-implementer", "", "fix 2 - -"},
+		{"implementer", "pipeline-fix-3-fix-1", "", "fix - - -"},
+		{"fixer", "capture-1", "", "fix - - -"},
+		{"fixer", "minor-fix-2", "", "minor-fix 2 - -"},
+		{"fixer", "panel-1-minor-fix", "", "minor-fix 1 panel -"},
+		{"fixer", "panel-fix-0", "", "panel-fix 0 - -"},
+		{"fixer", "panel-fix-3-2", "", "panel-fix 3 2 -"},
+		{"fixer", "panel-fix-round-4", "", "panel-fix 4 - -"},
+		{"fixer", "panel-1-fix-backend", "", "panel-fix 1 fix-backend -"},
+		{"panel-reviewer", "panel-1-primary+principles-gymie", "", "panel 1 gymie primary+principles"},
+		{"panel-reviewer", "panel-1-code-review-low", "", "panel 1 - code-review-low"},
+		{"panel-reviewer", "panel-1-primary-gymie", "primary", "panel 1 - primary"},
+		{"panel-reviewer", "panel-1-correctness", "", "panel 1 correctness -"},
+		{"panel-rerun", "panel-rerun-2-primary", "", "panel - rerun primary"},
+		{"panel-rerun", "panel-2-test-proof", "test-proof", "panel 2 - test-proof"},
+		{"panel-reviewer", "plan-review-1", "", "panel - - -"},
+		{"panel-reviewer", "fix-review-2", "", "fix-review 2 - -"},
+		{"panel-reviewer", "fix-3-review", "", "fix-review 3 - -"},
+		{"visual-verifier", "visual-verify", "", "visual-verify 1 - -"},
+		{"visual-verifier", "visual-verify-gymie-s1of3", "", "visual-verify 1 gymie-s1of3 -"},
+		{"visual-verifier", "visual-verify-2", "", "visual-verify 2 - -"},
+		{"visual-verifier", "visual-verify-2-1of3", "", "visual-verify 2 1of3 -"},
+		{"visual-verifier", "visual-verify-fix-2", "", "visual-verify 3 after fix 2 -"},
+		{"visual-verifier", "visual-verify-fix-2-rest-gymie", "", "visual-verify 3 after fix 2 · rest-gymie -"},
+		{"explorer", "explore-4", "", "explore 4 - -"},
+		{"explorer", "agent-toolu_01P2eN", "", "explore - - -"},
+		{"designer", "designer-1", "", "designer 1 - -"},
+		{"designer", "design-2", "", "designer 2 - -"},
+		{"general", "triage-1", "", "triage 1 - -"},
+		{"general", "verify-gymie", "", "other - - -"},
+		{"general", "verify-fix-3-gymie", "", "other 3 - -"},
+		{"qa-tester", "qa-1", "", "qa 1 - -"},
+		{"graph-checker", "graph-check-1", "", "graph-check 1 - -"},
+		{"operator-asked", "operator-12", "", "operator 12 - -"},
+		{"self-review-pass", "self-review-kan-1-x-pass", "", "self-review - - -"},
+		{"self-review-pass", "self-review-kan-1-x-review-2", "", "self-review 2 review -"},
+		{"self-review-pass", "agent-toolu_02Q3fO", "", "self-review - unnamed -"},
+		{"planner", "plan-3", "", "other - - -"},
+		{"implementer", "", "", "task - - -"},
+	}
+	var seed strings.Builder
+	var want []string
+	for i, r := range rows {
+		fmt.Fprintf(&seed, "INSERT INTO dispatches (change_id, seq, role, model, started_at, dispatch_key, slot) SELECT id, %d, '%s', 'opus', '2026-08-22T09:00:00Z', NULLIF('%s', ''), NULLIF('%s', '') FROM changes;\n", i+1, r.role, r.key, r.slot)
+		want = append(want, r.role+" "+r.key+": "+r.want)
+	}
+	execSQL(t, dsn, seed.String())
+	execSQL(t, dsn, `UPDATE dispatches SET task_id = '9' WHERE dispatch_key = 'task-9'`)
+	// Changes whose rows only the state board's figures read.
+	boards := []struct{ name, rows, want string }{
+		// fix rounds, reviewer runs, self-review fix rounds and reviewer runs, full and all panel runs
+		{"kan-verify-fixes", "general verify-fix-1,visual-verifier visual-verify-fix-3,visual-verifier visual-verify-7", "3 0 0 0 0/0"},
+		{"kan-task-fixes", "implementer task-1-implementer,implementer task-1-implementer-fix-1,implementer full-suite-fix-1,implementer test-fix-1,fixer task-1-implementer-recommit-1,fixer recommit-1-2,fixer fix-1", "4 0 0 0 0/0"},
+		{"kan-panel-fixes", "panel-reviewer panel-1-primary,panel-reviewer panel-rerun-4-primary,fixer panel-fix-5,fixer panel-1-minor-fix,fixer panel-2-fix-a,fixer minor-fix-1", "3 2 0 0 1/1"},
+		{"kan-suffixed", "panel-reviewer panel-1-primary-a,panel-reviewer panel-1-primary-b,panel-rerun panel-2-primary", "2 3 0 0 1/2"},
+		{"kan-slotted", "panel-reviewer panel-1-primary-a primary,panel-reviewer panel-1-primary-b primary,panel-rerun panel-2-primary primary", "2 3 0 0 2/2"},
+		{"kan-self-review", "self-review-pass self-review-k-pass,self-review-pass self-review-k-review-2,fixer self-review-k-fix-v3,self-review-pass agent-toolu_1", "0 1 3 1 0/0"},
+	}
+	for _, b := range boards {
+		seedChange(t, st, "proj-board", b.name)
+		for i, row := range strings.Split(b.rows, ",") {
+			f := append(strings.Fields(row), "")
+			execSQL(t, dsn, fmt.Sprintf(`INSERT INTO dispatches (change_id, seq, role, model, started_at, dispatch_key, slot)
+				SELECT id, %d, '%s', 'opus', '2026-08-22T09:00:00Z', '%s', NULLIF('%s', '') FROM changes WHERE name = '%s'`, i+1, f[0], f[1], f[2], b.name))
+		}
+	}
+	// task_id is among them, so no change's committed-task count moves.
+	const others = `SELECT (to_jsonb(d) - 'kind' - 'round' - 'part' - 'attempt' - 'slot')::text FROM dispatches d ORDER BY id`
+	before := queryLines(t, dsn, others)
+	if err := st.RunMigrations(ctx); err != nil {
+		t.Fatalf("RunMigrations over old rows: %v", err)
+	}
+	got := queryLines(t, dsn, `SELECT role || ' ' || COALESCE(dispatch_key, '') || ': ' ||
+		concat_ws(' ', kind, COALESCE(round::text, '-'), COALESCE(part, '-'), COALESCE(slot, '-')) FROM dispatches
+		WHERE change_id = (SELECT id FROM changes WHERE name = 'kan-1') ORDER BY seq`)
+	for i := range want {
+		if i >= len(got) || got[i] != want[i] {
+			t.Errorf("row %d = %v, want %q", i+1, got[min(i, len(got)-1)], want[i])
+		}
+	}
+	if after := queryLines(t, dsn, others); !slices.Equal(after, before) {
+		t.Errorf("other columns changed: %v, want %v", after, before)
+	}
+	if got := queryLines(t, dsn, `SELECT DISTINCT attempt::text FROM dispatches`); !slices.Equal(got, []string{"1"}) {
+		t.Errorf("attempts = %v, want all 1", got)
+	}
+	project := "proj-board"
+	board, err := st.LiveStateBoard(ctx, store.Period{}, &project, nil)
+	if err != nil {
+		t.Fatalf("LiveStateBoard: %v", err)
+	}
+	figures := map[string]string{}
+	for _, r := range board {
+		figures[r.Name] = fmt.Sprintf("%d %d %d %d %d/%d", r.FixRounds, r.ReviewerRuns, r.SelfReviewFixRounds, r.SelfReviewReviewerRuns, r.FullPanelRuns, r.PanelRuns)
+	}
+	for _, b := range boards {
+		if figures[b.name] != b.want {
+			t.Errorf("%s figures = %q, want %q", b.name, figures[b.name], b.want)
+		}
+	}
+}
+
+// TestDropTimeSplit: over filled rows of the schema before it, the migration
+// removes the time split's columns, triggers and function and the unused
+// dispatch_stage_run, and changes no other column.
+func TestDropTimeSplit(t *testing.T) {
+	t.Parallel()
+	const migration = "0009_drop_time_split.sql"
+	dsn := newTestDatabase(t)
+	files, err := filepath.Glob("migrations/*.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	execSQL(t, dsn, `CREATE TABLE schema_migrations (filename text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`)
+	for _, file := range files {
+		name := filepath.Base(file)
+		if name >= migration {
+			break
+		}
+		body, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		execSQL(t, dsn, string(body))
+		execSQL(t, dsn, `INSERT INTO schema_migrations (filename) VALUES ('`+name+`')`)
+	}
+	st, err := store.Open(context.Background(), dsn)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(st.Close)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	seedChange(t, st, "proj-split", "kan-1")
+	execSQL(t, dsn, `
+		INSERT INTO stage_runs (change_id, harness, command, stage, attempt, started_at, ended_at, outcome, metrics, session_token, request_n, transcript_path, time_split)
+			SELECT id, 'claude', '/flow', 'flow.implement', 1, '2026-08-22T09:00:00Z', '2026-08-22T10:00:00Z', 'completed', '{"a":1}', 'cc-1', 2, '/t.jsonl', '{"llmMs":5}' FROM changes;
+		INSERT INTO dispatches (change_id, stage_run_id, seq, task_id, role, model, outcome, session_token, started_at, ended_at, metrics, agent_id, dispatch_key, request, kind, round, part, attempt, time_split)
+			SELECT change_id, id, 1, '7', 'implementer', 'opus', 'DONE', 'cc-1', '2026-08-22T09:10:00Z', '2026-08-22T09:20:00Z', '{"b":2}', 'a1', 'task-7', 2, 'task', 3, 'p', 2, '{"llmMs":7}' FROM stage_runs;
+	`)
+	const (
+		rows = `SELECT line FROM (
+			SELECT (to_jsonb(d) - 'time_split')::text FROM dispatches d
+			UNION ALL SELECT (to_jsonb(s) - 'time_split')::text FROM stage_runs s) r(line) ORDER BY line`
+		split = `SELECT line FROM (
+			SELECT table_name || '.' || column_name FROM information_schema.columns WHERE table_schema = 'public' AND column_name = 'time_split'
+			UNION ALL SELECT tgname::text FROM pg_trigger WHERE tgname LIKE '%time_split'
+			UNION ALL SELECT proname::text FROM pg_proc WHERE proname IN ('reset_time_split', 'dispatch_stage_run')) r(line) ORDER BY line`
+	)
+	before := queryLines(t, dsn, rows)
+	if had := queryLines(t, dsn, split); len(before) != 2 || len(had) != 6 {
+		t.Fatalf("before the migration: rows %v, time split objects %v; want 2 and 6", before, had)
+	}
+	if err := st.RunMigrations(ctx); err != nil {
+		t.Fatalf("RunMigrations: %v", err)
+	}
+	if left := queryLines(t, dsn, split); len(left) != 0 {
+		t.Errorf("left after the migration: %v", left)
+	}
+	if after := queryLines(t, dsn, rows); !slices.Equal(after, before) {
+		t.Errorf("other columns changed: %v, want %v", after, before)
+	}
+}
+
 // TestSeedPricesClaude56Dispatches: an alias-labelled dispatch served as
 // claude-opus-5-6 / claude-sonnet-5-6 and harvested before the 5.6 rows
 // existed is priced once the startup seed and reprice run.
@@ -2083,6 +2378,7 @@ func TestSeedPricesClaude56Dispatches(t *testing.T) {
 	ctx := context.Background()
 	const project = "proj-claude56"
 	seedChange(t, st, project, "kan-1")
+	openStage(t, st, project, "kan-1")
 	tokens := `"tokens":{"main":{"input":1000000,"output":1000000}}`
 	ids := map[string]int64{}
 	for alias, served := range map[string]string{"opus": "claude-opus-5-6", "sonnet": "claude-sonnet-5-6"} {
@@ -2138,6 +2434,7 @@ func TestRepriceUnpriced(t *testing.T) {
 	ctx := context.Background()
 	const project = "proj-reprice"
 	seedChange(t, st, project, "kan-1")
+	openStage(t, st, project, "kan-1")
 	tokens := `"tokens":{"main":{"output":600000},"sidechain":{"output":400000}}`
 	record := func(key, model string) int64 {
 		t.Helper()

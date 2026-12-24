@@ -31,9 +31,8 @@ describe("stateBoardFilter", () => {
     const r = { cost24h: 1, cost7d: 2, cost30d: 3, costUsd: 4 } as StateBoardRow;
     expect(Object.fromEntries(Object.entries(PERIOD_COST).map(([p, cost]) => [p, cost(r)]))).toEqual({ "24h": 1, "7d": 2, "30d": 3, All: 4 });
   });
-  it("hides pipeline-fix and self-review sub-runs", () => {
+  it("hides pipeline-fix runs", () => {
     expect(isPipelineFix({ name: "pipeline-fix-x" })).toBe(true);
-    expect(isPipelineFix({ name: "self-review-x" })).toBe(true);
     expect(isPipelineFix({ name: "x" })).toBe(false);
   });
   it("keys rows so no split of the same characters collides", () => {

@@ -30,7 +30,6 @@ import {
 import { formatClock, formatModel, formatSpan, formatUsd } from "../format";
 import { stageLabel } from "../lib/stageLabel";
 import { stagePhase } from "../lib/phase";
-import { describeDispatch } from "../lib/describeDispatch";
 
 // A metric that was never measured (null) reads as "-", visibly unlike a measured zero.
 function Unavailable({ value, format }: { value: number | null | undefined; format?: (value: number) => string }) {
@@ -172,12 +171,9 @@ function descriptionWords(d: DispatchRow): string | undefined {
   return m ? m[1] : d.description;
 }
 
-/** A dispatch's plain words: its recorded key -- else the key its harness description leads with -- through describeDispatch, else the description's own words. */
+/** A dispatch's plain words: its row's label, else the harness description's own words. */
 function dispatchName(d: DispatchRow, rec: RecordDispatch | undefined): string {
-  if (rec) return describeDispatch(rec.key || undefined, rec.role);
-  const key = d.description?.split(/\s/)[0];
-  const named = key ? describeDispatch(key, d.agentType ?? "") : key;
-  return named && named !== key ? named : (descriptionWords(d) ?? d.agentType ?? "dispatch");
+  return rec?.label ?? descriptionWords(d) ?? d.agentType ?? "dispatch";
 }
 
 const capitalize = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
@@ -216,7 +212,9 @@ function dispatchOutcome(rec: RecordDispatch | undefined): string | undefined {
   if (!rec) return undefined;
   if (!rec.endedAt) return "running";
   if (rec.outcome === "fix") return "findings";
-  if ((rec.outcome ?? "completed") === "completed" && /fix/.test(rec.key ?? "")) return "fixed";
+  // A task row with a round is a review fix of that task.
+  const fixes = rec.kind.includes("fix") || (rec.kind === "task" && rec.round !== undefined);
+  if ((rec.outcome ?? "completed") === "completed" && fixes) return "fixed";
   return rec.outcome ?? "completed";
 }
 

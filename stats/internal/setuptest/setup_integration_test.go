@@ -4,7 +4,7 @@
 // real run can show: the bootstrap builds `flow setup`, the installer's `go build` produces the
 // flow-guard and flow-guard-hook binaries, and every hook command the installer prints for the
 // operator to register runs that binary directly. The installer's own behaviours (rules, delimiters,
-// pruning, refusals) are in-process tests in stats/cmd/flow/setup_test.go.
+// refusals) are in-process tests in stats/cmd/flow/setup_test.go.
 package setuptest
 
 import (

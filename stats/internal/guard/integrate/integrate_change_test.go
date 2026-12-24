@@ -385,6 +385,39 @@ func TestICFlowFailuresStop(t *testing.T) {
 	}
 }
 
+// TestICCleanupNeedsACompletedPass: once flow.self-review completed, cleanup
+// goes on when any attempt of the pass completed, and stops when none did.
+func TestICCleanupNeedsACompletedPass(t *testing.T) {
+	wt := t.TempDir()
+	guardtest.WriteFile(t, wt+"/.flow/changes/demo/tasks.md", "# Tasks\n")
+	bin := icBin(t)
+	for _, tc := range []struct {
+		name, rows string
+		stops      bool
+	}{
+		{"attempt 1 completed, 2 aborted", `[{"kind":"self-review","attempt":1,"outcome":"completed"},{"kind":"self-review","attempt":2,"outcome":"aborted"}]`, false},
+		{"attempt 1 aborted, 2 completed", `[{"kind":"self-review","attempt":1,"outcome":"aborted"},{"kind":"self-review","attempt":2,"outcome":"completed"}]`, false},
+		{"none completed", `[{"kind":"self-review","attempt":1,"outcome":"aborted"},{"kind":"task","attempt":1,"outcome":"completed"}]`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := &guardtest.FakeExec{Answers: map[string]core.Result{
+				"flow state get -C /m demo":                               ok(`{"state":"IN_PROGRESS","worktrees":{"` + wt + `":"abc"}}`),
+				"flow stage completed -C /m -stage flow.self-review demo": {},
+				"flow record dispatches -change demo -C /m":               ok(tc.rows),
+			}}
+			c, out, errb := icUnit(t, bin, fx)
+			c.env.Reasons = &core.Reasons{}
+			_ = c.cleanup() // past the check it stops on what this fake leaves out
+			began := slices.ContainsFunc(fx.Calls, func(call core.Call) bool {
+				return strings.Contains(strings.Join(call.Args, " "), "-stage flow.cleanup")
+			})
+			if stopped := slices.Contains(c.env.Reasons.IDs(), "self-review-pass-missing"); stopped != tc.stops || began == tc.stops {
+				t.Fatalf("stopped %v, cleanup began %v; want stopped %v\nstdout:\n%s\nstderr:\n%s", stopped, began, tc.stops, out, errb)
+			}
+		})
+	}
+}
+
 // TestICLandNeedsARoute: land without --route stops naming no route, an
 // unknown one stops with the accepted values, and neither runs a git push.
 // Both end flow.land, for the next land to reopen. commit's NEXT asks for the

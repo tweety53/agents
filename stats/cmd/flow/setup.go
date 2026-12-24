@@ -8,7 +8,7 @@ package main
 //	./setup.sh global --register-hooks        # …and merge Claude Code hook registrations into settings.json
 //	./setup.sh antigravity                    # Antigravity CLI user-level install only (~/.gemini/config)
 //
-// Exit 0 is a complete install; 1 is a refusal (an "ERROR:" line) or a run that SKIPPED an item.
+// Exit 0 is a complete install; 1 is a refusal (an "ERROR:" line) or a run that skipped a build.
 
 import (
 	"bytes"
@@ -20,12 +20,9 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
-	"regexp"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
-	"syscall"
-	"time"
 
 	"github.com/tweety53/agents/stats/internal/guard/core"
 )
@@ -42,7 +39,7 @@ type installer struct {
 	repo           string
 	exec           func(core.Call) core.Result // the git and go builds it runs
 	stdout, stderr io.Writer
-	skipped        int // items that could not be linked; a skip is never a complete install
+	skipped        int // binaries that could not be built; a skip is never a complete install
 }
 
 func (s *installer) die(format string, a ...any) { panic(setupDie(fmt.Sprintf(format, a...))) }
@@ -121,7 +118,7 @@ func (s *installer) run(args []string, getenv func(string) string) (code int) {
 	default:
 		s.die("Unknown harness '%s'. Choose: global | antigravity (no project directory)", pos[0])
 	}
-	// A run that could not link something is not a successful install, and a caller (CI, a
+	// A run that could not build something is not a successful install, and a caller (CI, a
 	// Makefile, a human reading $?) must be able to tell without parsing the output.
 	if s.skipped > 0 {
 		return 1
@@ -186,7 +183,6 @@ func isLink(p string) bool {
 	fi, err := os.Lstat(p)
 	return err == nil && fi.Mode()&os.ModeSymlink != 0
 }
-func readable(p string) bool { return syscall.Access(p, 0x4) == nil }
 
 // glob lists dir's non-hidden entries in name order, as the shell's `dir/*` does.
 func glob(dir string) []string {
@@ -202,48 +198,45 @@ func glob(dir string) []string {
 
 // --- links ---
 
-// linkInto symlinks src at dest. An existing symlink is replaced. Anything else already at dest — a
-// real file or a stale copied directory — is moved aside with a warning first: a link over a
-// directory would nest inside it and leave the stale copy shadowing the install, and over a file it
-// would destroy hand-written content. Success is only ever reported for a link actually created.
-//
-// Where "aside" is depends on what is being displaced:
-//
-//   - A FILE goes to `<dest>.bak`, safe because the harness globs `agents/*.md` and
-//     `rules/*.md`, and `.bak` falls outside both globs.
-//   - A DIRECTORY goes to a sibling `<parent>-backup/<name>-<timestamp>/`, OUTSIDE the scanned
-//     tree: a skills directory is discovered by walking the tree for SKILL.md, so a
-//     `flow-start.bak/` would stay live alongside the symlink — two loadable skills declaring the
-//     same name.
-func (s *installer) linkInto(src, dest, label string) {
-	if isLink(dest) {
-		if err := os.Remove(dest); err != nil {
-			s.die("rm: %s: %v", dest, err)
+// link is one symlink of the install: dest points at src.
+type link struct{ src, dest string }
+
+// refuseOccupied refuses the run when a path to link holds anything but a symlink: replacing it
+// would destroy the user's own file or directory.
+func (s *installer) refuseOccupied(links []link) {
+	var occupied []string
+	for _, l := range links {
+		fi, err := os.Lstat(l.dest)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
 		}
-	} else if _, err := os.Lstat(dest); err == nil {
-		var backup string
-		if isDir(dest) {
-			backup = filepath.Join(filepath.Dir(dest)+"-backup", filepath.Base(dest)+"-"+time.Now().Format("20060102-150405"))
-			if err := os.MkdirAll(filepath.Dir(backup), 0o777); err != nil {
-				s.die("mkdir: %s: %v", filepath.Dir(backup), err)
+		if err != nil {
+			s.die("cannot check %s: %v", l.dest, err)
+		}
+		if fi.Mode()&os.ModeSymlink == 0 {
+			occupied = append(occupied, l.dest)
+		}
+	}
+	if len(occupied) > 0 {
+		s.die("a real file or directory is where the installer links — nothing was installed.\n"+
+			"  Move it aside, then re-run:\n  %s", strings.Join(occupied, "\n  "))
+	}
+}
+
+// linkAll creates every link in dir, replacing a symlink already at its path.
+func (s *installer) linkAll(dir string, links []link) {
+	s.mkdirAll(dir)
+	for _, l := range links {
+		if isLink(l.dest) {
+			if err := os.Remove(l.dest); err != nil {
+				s.die("rm: %s: %v", l.dest, err)
 			}
-		} else {
-			backup = dest + ".bak"
 		}
-		if exists(backup) {
-			s.warn("%s already exists and %s is taken — SKIPPED, nothing linked; move one aside and re-run", dest, backup)
-			s.skipped++
-			return
+		if err := os.Symlink(l.src, l.dest); err != nil {
+			s.die("ln: %s: %v", l.dest, err)
 		}
-		if err := os.Rename(dest, backup); err != nil {
-			s.die("mv: %s: %v", dest, err)
-		}
-		s.warn("%s already existed — moved to %s before symlinking", dest, backup)
+		fmt.Fprintf(s.stdout, "  ✓ symlinked %s\n", filepath.Base(l.dest))
 	}
-	if err := os.Symlink(src, dest); err != nil {
-		s.die("ln: %s: %v", dest, err)
-	}
-	fmt.Fprintf(s.stdout, "  ✓ symlinked %s\n", label)
 }
 
 // finishBanner closes an install mode. A run that skipped an item is not a complete install and
@@ -256,136 +249,61 @@ func (s *installer) finishBanner(label string, before int) {
 	}
 }
 
-// pruneStaleLinks removes symlinks in dir whose target no longer exists and whose stored target
-// lies inside this repo. Installs are additive, so an entry deleted from this repo would otherwise
-// leave its link behind — still matched by the harness's globs, offered and invoked. A link the
-// user made to anywhere else is left alone however broken it looks: broken "at this moment" may be
-// a volume that is not mounted. readlink, not realpath: the target does not exist to resolve.
-func (s *installer) pruneStaleLinks(dir string) {
-	if !isDir(dir) {
-		return
-	}
-	if !readable(dir) {
-		s.warn("cannot read %s — skipping the stale-link prune (fix its permissions and re-run)", dir)
-		return
-	}
-	// `dir/*` then `dir/.[!.]*`: the visible entries first, then the hidden ones.
-	ents, _ := os.ReadDir(dir)
-	var visible, hidden []string
-	for _, e := range ents {
-		switch n := e.Name(); {
-		case !strings.HasPrefix(n, "."):
-			visible = append(visible, n)
-		case !strings.HasPrefix(n, ".."):
-			hidden = append(hidden, n)
-		}
-	}
-	removed := 0
-	for _, name := range append(visible, hidden...) {
-		p := filepath.Join(dir, name)
-		if !isLink(p) || exists(p) {
-			continue
-		}
-		target, _ := os.Readlink(p)
-		if !strings.HasPrefix(target, s.repo+"/") {
-			continue
-		}
-		_ = os.Remove(p)
-		removed++
-		s.info("Pruned stale link %s (its source in this repo no longer exists)", name)
-	}
-	if removed > 0 {
-		s.info("Pruned %d stale link(s) from %s", removed, dir)
-	}
-}
-
 func (s *installer) mkdirAll(dir string) {
 	if err := os.MkdirAll(dir, 0o777); err != nil {
 		s.die("mkdir: %s: %v", dir, err)
 	}
 }
 
-// linkEntries links every entry of srcDir accepted by keep into dest, the shell glob's order;
-// a directory's link target carries the glob's trailing slash, as `dir/*/` yields it.
-func (s *installer) linkEntries(srcDir, dest string, keep func(string) bool, dirs bool) {
-	paths := glob(srcDir)
-	if dirs { // `dir/*/` sorts its matches with the slash: "flow-x/" before "flow/"
-		sort.Slice(paths, func(i, j int) bool { return paths[i]+"/" < paths[j]+"/" })
-	}
-	for _, p := range paths {
-		if dirs {
-			if !isDir(p) {
-				continue
-			}
-			s.linkInto(p+"/", filepath.Join(dest, filepath.Base(p)), filepath.Base(p))
-		} else if keep(p) && isRegular(p) {
-			s.linkInto(p, filepath.Join(dest, filepath.Base(p)), filepath.Base(p))
+func (s *installer) skillLinks(dest string) []link {
+	var out []link
+	for _, p := range glob(filepath.Join(s.repo, "skills")) {
+		if isDir(p) {
+			out = append(out, link{p + "/", filepath.Join(dest, filepath.Base(p))})
 		}
 	}
+	return out
 }
 
-func isMD(p string) bool { return strings.HasSuffix(p, ".md") }
+func (s *installer) agentLinks(dest string) []link {
+	var out []link
+	for _, p := range glob(filepath.Join(s.repo, "agents")) {
+		if strings.HasSuffix(p, ".md") && isRegular(p) {
+			out = append(out, link{p, filepath.Join(dest, filepath.Base(p))})
+		}
+	}
+	return out
+}
+
+// ruleLinks links the baseline, the only rules file.
+func (s *installer) ruleLinks(dest string) []link {
+	return []link{{s.baselinePath(), filepath.Join(dest, "agent-baseline.md")}}
+}
 
 func (s *installer) installSkills(dest string) {
 	s.info("Installing project skills into %s", dest)
-	s.mkdirAll(dest)
-	s.pruneStaleLinks(dest)
-	s.linkEntries(filepath.Join(s.repo, "skills"), dest, nil, true)
+	s.linkAll(dest, s.skillLinks(dest))
 }
 
 func (s *installer) installAgents(dest string) {
-	src := filepath.Join(s.repo, "agents")
-	if !isDir(src) {
-		return
-	}
 	s.info("Installing agent definitions into %s", dest)
-	s.mkdirAll(dest)
-	s.pruneStaleLinks(dest)
-	s.linkEntries(src, dest, isMD, false)
+	s.linkAll(dest, s.agentLinks(dest))
+}
+
+func (s *installer) installRules(dest string) {
+	s.info("Installing the rules into %s", dest)
+	s.linkAll(dest, s.ruleLinks(dest))
 }
 
 func (s *installer) baselinePath() string {
 	return filepath.Join(s.repo, "rules", "agent-baseline.md")
 }
 
-// installRules links the baseline, the only rules file, into dest.
-func (s *installer) installRules(dest string) {
-	s.info("Installing the rules into %s", dest)
-	s.mkdirAll(dest)
-	s.pruneStaleLinks(dest)
-	s.linkInto(s.baselinePath(), filepath.Join(dest, "agent-baseline.md"), "agent-baseline.md")
-}
-
-// copyFile is `cp` (a new file takes the source's mode under the umask) or, with preserve,
-// `cp -p` (mode and modification time kept exactly).
-func (s *installer) copyFile(src, dst string, preserve bool) {
-	b, err := os.ReadFile(src)
-	if err != nil {
-		s.die("cp: %s: %v", src, err)
-	}
-	fi, _ := os.Stat(src)
-	f, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, fi.Mode().Perm())
-	if err == nil {
-		_, err = f.Write(b)
-		if cerr := f.Close(); err == nil {
-			err = cerr
-		}
-	}
-	if err == nil && preserve {
-		if err = os.Chmod(dst, fi.Mode().Perm()); err == nil {
-			err = os.Chtimes(dst, time.Now(), fi.ModTime())
-		}
-	}
-	if err != nil {
-		s.die("cp: %s: %v", dst, err)
-	}
-}
-
 // --- the managed block ---
 
 // renderManagedBlock wraps the baseline in the flow delimiters. It refuses a baseline that is
-// unreadable, empty or holds a delimiter: inlined, a delimiter would make the next run die on a file
-// the installer itself wrote.
+// unreadable, empty or holds a delimiter: inlined, a delimiter would end or restart the block
+// early, and the next run would replace the wrong span.
 func (s *installer) renderManagedBlock() string {
 	file := s.baselinePath()
 	raw, err := os.ReadFile(file)
@@ -405,19 +323,8 @@ func (s *installer) renderManagedBlock() string {
 		body + "\n\n" + claudeMDEnd + "\n"
 }
 
-// backupOnce keeps a copy of file as it was before flow first modified it, written once and never
-// again: re-copying would replace the user's own pre-install file with the previous generated
-// state. Mode and time are kept, so a 600 file of personal instructions never gains a wider copy.
-func (s *installer) backupOnce(file string) {
-	if exists(file + ".flow.bak") {
-		s.info("Keeping the existing pre-install copy at %s.flow.bak", file)
-	} else {
-		s.copyFile(file, file+".flow.bak", true)
-	}
-}
-
 // preflightManagedBlock refuses, before any step of the run writes, a parent that is not a
-// directory, a target that is a directory or unreadable, and delimiters that are not one block.
+// directory and a target that is a directory or unreadable.
 func (s *installer) preflightManagedBlock(target string) {
 	dir := filepath.Dir(target)
 	if exists(dir) && !isDir(dir) {
@@ -428,122 +335,93 @@ func (s *installer) preflightManagedBlock(target string) {
 		s.die("%s is a directory, but it must be the harness's\n"+
 			"  agent instruction FILE. Move the directory aside, then re-run.", target)
 	}
-	s.readManagedBlock(target)
+	s.readManagedBlocks(target)
 }
 
-// readManagedBlock returns target's content, nil when it does not exist, and the byte span of its
-// flow block, both delimiter lines included; start is -1 when it holds none. Anything but one begin
-// line above one end line is refused: the stray delimiter may sit in content the user wants to keep.
-func (s *installer) readManagedBlock(target string) (raw []byte, start, end int) {
+// span is the byte range [start, end) of a flow block, both delimiter lines included.
+type span struct{ start, end int }
+
+// readManagedBlocks returns target's content, nil when it does not exist, and its complete flow
+// blocks: the last LF-terminated begin line before the first end line after it. Any other marker is
+// the user's text.
+func (s *installer) readManagedBlocks(target string) ([]byte, []span) {
 	raw, err := os.ReadFile(target)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, -1, -1
+		return nil, nil
 	}
 	if err != nil {
 		s.die("cannot read %s to look for the managed flow block: %v", target, err)
 	}
-	start, end = -1, -1
-	var begins, ends []string
-	crlf, off := 0, 0
-	for i, l := range strings.SplitAfter(string(raw), "\n") {
+	return raw, managedBlocks(raw)
+}
+
+// managedBlocks finds the complete flow blocks of raw.
+func managedBlocks(raw []byte) []span {
+	var blocks []span
+	start, off := -1, 0
+	for _, l := range strings.SplitAfter(string(raw), "\n") {
 		next := off + len(l)
 		switch strings.TrimSuffix(l, "\n") {
-		case claudeMDBegin + "\r", claudeMDEnd + "\r":
-			crlf++
 		case claudeMDBegin:
-			begins = append(begins, strconv.Itoa(i+1))
 			start = off
 		case claudeMDEnd:
-			ends = append(ends, strconv.Itoa(i+1))
-			end = next
+			if start >= 0 {
+				blocks = append(blocks, span{start, next})
+				start = -1
+			}
 		}
 		off = next
 	}
-	if crlf > 0 {
-		s.die("%s has CRLF line endings on its flow delimiters (%d marker line(s)).\n"+
-			"  This installer matches the markers as LF-terminated lines. Convert the file to LF endings\n"+
-			"  (e.g. `perl -pi -e 's/\\r\\n/\\n/' \"%s\"`) and re-run.", target, crlf, target)
-	}
-	if len(begins) == 0 && len(ends) == 0 || len(begins) == 1 && len(ends) == 1 && start < end {
-		return raw, start, end
-	}
-	none := func(v []string) string {
-		if len(v) == 0 {
-			return "none"
-		}
-		return strings.Join(v, ",")
-	}
-	s.die("flow delimiters in %s are not one begin followed by one end\n"+
-		"  %s at line(s): %s\n"+
-		"  %s at line(s): %s\n"+
-		"  Reconcile the file by hand — leave exactly one begin above exactly one end, or\n"+
-		"  remove both markers — then re-run this installer.", target, claudeMDBegin, none(begins), claudeMDEnd, none(ends))
-	return nil, -1, -1
+	return blocks
 }
 
-// removeManagedBlock deletes the flow block from target, after a timestamped copy, and leaves every
-// other byte as it is. Claude Code loads ~/.claude/rules/ itself, so a block there is a second copy.
-func (s *installer) removeManagedBlock(target string) {
-	raw, start, end := s.readManagedBlock(target)
-	if start < 0 {
+// removeManagedBlocks deletes every complete flow block from target and leaves every other byte as
+// it is. Claude Code loads ~/.claude/rules/ itself, so a block there is a second copy. When the
+// markers left behind would pair up, and the next run delete the text between them, it removes
+// nothing.
+func (s *installer) removeManagedBlocks(target string) {
+	raw, blocks := s.readManagedBlocks(target)
+	if len(blocks) == 0 {
 		return
 	}
-	// Not backupOnce: its copy dates from the first install and may lack the user's later notes.
-	backup := target + "." + time.Now().Format("20060102-150405") + ".bak"
-	s.copyFile(target, backup, true)
-	s.swapInto(target, string(raw[:start])+string(raw[end:]))
-	s.info("Removed the managed flow block from %s (previous copy: %s)", target, backup)
+	var kept []byte
+	from := 0
+	for _, b := range blocks {
+		kept = append(kept, raw[from:b.start]...)
+		from = b.end
+	}
+	kept = append(kept, raw[from:]...)
+	if len(managedBlocks(kept)) > 0 {
+		s.warn("%s left as it is: without its flow block, the stray %s above it and %s below it\n"+
+			"    would read as a flow block around your own text. Remove the stray lines, then re-run.", target, claudeMDBegin, claudeMDEnd)
+		return
+	}
+	s.rewrite(target, kept)
+	s.info("Removed the managed flow block from %s", target)
 }
 
-// installManagedBlock rewrites only the flow block of target, or appends one when it holds none.
+// installManagedBlock rewrites only the first complete flow block of target, or appends one when it
+// holds none.
 func (s *installer) installManagedBlock(target, block string) {
 	s.mkdirAll(filepath.Dir(target))
-	raw, start, end := s.readManagedBlock(target)
+	raw, blocks := s.readManagedBlocks(target)
 	switch {
 	case len(raw) == 0:
-		if err := os.WriteFile(target, []byte(block), 0o666); err != nil {
-			s.die("cannot write %s: %v", target, err)
-		}
+		s.rewrite(target, []byte(block))
 		s.info("Wrote managed flow block to %s", target)
-	case start < 0:
-		s.backupOnce(target)
-		s.swapInto(target, string(raw)+"\n"+block)
-		s.info("Appended managed flow block to %s (pre-install copy: %s.flow.bak)", target, target)
+	case len(blocks) == 0:
+		s.rewrite(target, []byte(string(raw)+"\n"+block))
+		s.info("Appended managed flow block to %s", target)
 	default:
-		if start > 0 || end < len(raw) { // else the installer created the file: nothing to back up
-			s.backupOnce(target)
-		}
-		s.swapInto(target, string(raw[:start])+block+string(raw[end:]))
+		b := blocks[0]
+		s.rewrite(target, []byte(string(raw[:b.start])+block+string(raw[b.end:])))
 		s.info("Refreshed managed flow block in %s", target)
 	}
 }
 
-// swapInto replaces target by a same-directory rename, never an in-place truncate a concurrent
-// reader could see torn. The swap file takes the target's mode, so the rename changes only the
-// content; a failure before the rename leaves the target untouched. A symlinked target is written
-// through.
-func (s *installer) swapInto(target, content string) {
-	if real, err := filepath.EvalSymlinks(target); err == nil {
-		target = real
-	}
-	fi, err := os.Stat(target)
-	if err != nil {
-		s.die("cannot stat %s: %v", target, err)
-	}
-	swap := filepath.Join(filepath.Dir(target), fmt.Sprintf(".%s.swap.%d", filepath.Base(target), os.Getpid()))
-	defer os.Remove(swap)
-	f, err := os.OpenFile(swap, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, fi.Mode().Perm())
-	if err == nil {
-		_, err = f.WriteString(content)
-		if cerr := f.Close(); err == nil {
-			err = cerr
-		}
-	}
-	if err == nil {
-		err = os.Rename(swap, target)
-	}
-	if err != nil {
-		s.die("cannot rewrite %s: %v", target, err)
+func (s *installer) rewrite(target string, content []byte) {
+	if err := writeAtomic(target, content); err != nil {
+		s.die("%v", err)
 	}
 }
 
@@ -551,8 +429,7 @@ func (s *installer) swapInto(target, content string) {
 
 // installGuardBinary builds cmd/flow into bin (~/.local/bin, already on PATH) and makes
 // bin/flow-guard a symlink to it, so the `flow-guard <name>` the skills cite runs the guard runner
-// of the binary built from this checkout, refreshed by every reinstall. A regular file in the
-// symlink's place is replaced. A failed build leaves flow-guard as it was: swapped to a link at a
+// of the binary built from this checkout, refreshed by every reinstall. A failed build leaves flow-guard as it was: swapped to a link at a
 // flow that was not built, it would dangle or run a stale binary.
 func (s *installer) installGuardBinary(bin string) {
 	s.mkdirAll(bin)
@@ -588,10 +465,13 @@ func (s *installer) installGlobal(home string, register bool) {
 	block := s.renderManagedBlock()
 	s.preflightManagedBlock(claudeMD)
 	agDir := filepath.Join(home, ".gemini/config")
-	s.preflightManagedBlock(filepath.Join(agDir, "AGENTS.md"))
-	if err := checkAntigravityHooksJSON(filepath.Join(agDir, "hooks.json")); err != nil {
-		s.die("%v", err)
-	}
+	s.preflightAntigravity(home)
+	s.refuseOccupied(slices.Concat(
+		s.skillLinks(filepath.Join(home, ".claude/skills")),
+		s.agentLinks(filepath.Join(home, ".claude/agents")),
+		s.ruleLinks(filepath.Join(home, ".claude/rules")),
+		s.antigravityLinks(home),
+	))
 	if register {
 		if err := checkSettings(settings); err != nil {
 			s.die("%v", err)
@@ -599,10 +479,9 @@ func (s *installer) installGlobal(home string, register bool) {
 	}
 
 	s.installSkills(filepath.Join(home, ".claude/skills"))
-	s.pruneStaleLinks(filepath.Join(home, ".claude/commands")) // left by the retired command wrappers
 	s.installAgents(filepath.Join(home, ".claude/agents"))
 	s.installRules(filepath.Join(home, ".claude/rules"))
-	s.removeManagedBlock(claudeMD) // after the link, so the rules are never absent
+	s.removeManagedBlocks(claudeMD) // after the link, so the rules are never absent
 	s.installHooks(filepath.Join(home, ".claude"), register)
 	s.installGuardBinary(filepath.Join(home, ".local/bin"))
 	s.installAntigravityFiles(home, block)
@@ -639,10 +518,8 @@ func (s *installer) installAntigravity(home string) {
 	hooksJSON := filepath.Join(agDir, "hooks.json")
 
 	block := s.renderManagedBlock()
-	s.preflightManagedBlock(managed)
-	if err := checkAntigravityHooksJSON(hooksJSON); err != nil {
-		s.die("%v", err)
-	}
+	s.preflightAntigravity(home)
+	s.refuseOccupied(s.antigravityLinks(home))
 	s.installAntigravityFiles(home, block)
 	s.installGuardBinary(filepath.Join(home, ".local/bin"))
 	s.say("")
@@ -654,6 +531,25 @@ func (s *installer) installAntigravity(home string) {
 		"   Hooks    → "+agDir+"/hooks/flow-guard-hook + "+hooksJSON,
 		"   Scripts  → "+home+"/.local/bin/flow-guard",
 		"   Source   → "+s.repo,
+	)
+}
+
+// preflightAntigravity refuses the ~/.gemini/config files the install could not write into.
+func (s *installer) preflightAntigravity(home string) {
+	agDir := filepath.Join(home, ".gemini/config")
+	s.preflightManagedBlock(filepath.Join(agDir, "AGENTS.md"))
+	if err := checkAntigravityHooksJSON(filepath.Join(agDir, "hooks.json")); err != nil {
+		s.die("%v", err)
+	}
+}
+
+// antigravityLinks is every link `./setup.sh antigravity` creates, ~/.local/bin/flow-guard included.
+func (s *installer) antigravityLinks(home string) []link {
+	agDir := filepath.Join(home, ".gemini/config")
+	return slices.Concat(
+		s.skillLinks(filepath.Join(agDir, "skills")),
+		s.ruleLinks(filepath.Join(agDir, "rules")),
+		[]link{{"flow", filepath.Join(home, ".local/bin/flow-guard")}},
 	)
 }
 
@@ -697,7 +593,6 @@ func (s *installer) installAntigravityHooks(agDir string) {
 	hooksDir := filepath.Join(agDir, "hooks")
 	s.info("Installing Antigravity CLI hooks into %s", hooksDir)
 	s.mkdirAll(hooksDir)
-	s.pruneStaleLinks(hooksDir)
 	s.goBuild(filepath.Join(hooksDir, "flow-guard-hook"), "./cmd/flow-guard-hook", "every hook registered on it lets its event through")
 	hooksJSON := filepath.Join(agDir, "hooks.json")
 	if err := mergeAntigravityHooksJSON(hooksJSON); err != nil {
@@ -739,22 +634,11 @@ func mergeAntigravityHooksJSON(path string) error {
 	for k, v := range antigravityFlowHooks() {
 		root[k] = v
 	}
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(root); err != nil {
+	enc, err := encodeJSON(root)
+	if err != nil {
 		return fmt.Errorf("encode %s: %v", path, err)
 	}
-	tmp := fmt.Sprintf("%s.swap.%d", path, os.Getpid())
-	defer os.Remove(tmp)
-	if err := os.WriteFile(tmp, buf.Bytes(), 0o644); err != nil {
-		return fmt.Errorf("write %s: %v", path, err)
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		return fmt.Errorf("rename %s: %v", path, err)
-	}
-	return nil
+	return writeAtomic(path, enc)
 }
 
 // hookReg is one registration a check's snippet describes: a command entry under event, in a
@@ -822,7 +706,6 @@ var hookChecks = func() []hookCheck {
 func (s *installer) installHooks(claudeDir string, register bool) {
 	s.info("Installing hooks into %s/hooks", claudeDir)
 	s.mkdirAll(filepath.Join(claudeDir, "hooks"))
-	s.pruneStaleLinks(filepath.Join(claudeDir, "hooks"))
 	s.goBuild(filepath.Join(claudeDir, "hooks/flow-guard-hook"), "./cmd/flow-guard-hook", "every hook registered on it lets its event through")
 	settings := filepath.Join(claudeDir, "settings.json")
 	if register {
@@ -884,16 +767,11 @@ next:
 	return out
 }
 
-var snippetTimeout = regexp.MustCompile(`"timeout": *([0-9]+)`)
-
 // warnUnregisteredHook prints a blank line, the check's warning lines, its snippet and a blank line
-// when config does not name its identifier (a missing config included). A snippet pinning
-// `"timeout": N` also pins the registered entry's timeout: when no command entry naming the
-// identifier carries exactly N, the timeout warning and the snippet are printed instead, since a
-// harness default below the hook's own budget kills it mid-check. A registered hook prints nothing,
-// and "unregistered" never fails the install: the printed snippet is the user's whole remedy.
+// when config does not name its identifier (a missing config included). A registered hook prints
+// nothing, and "unregistered" never fails the install: the printed snippet is the user's whole
+// remedy.
 func (s *installer) warnUnregisteredHook(config string, c hookCheck) {
-	warning := c.warning
 	if isRegular(config) {
 		b, err := os.ReadFile(config)
 		if err != nil {
@@ -902,22 +780,11 @@ func (s *installer) warnUnregisteredHook(config string, c hookCheck) {
 				"  would print the wrong remedy.", config, c.label, err)
 		}
 		if bytes.Contains(b, []byte(c.identifier)) {
-			v, _ := decodeJSON(b)
-			m := snippetTimeout.FindStringSubmatch(c.snippet)
-			if m == nil {
-				return
-			}
-			want, _ := strconv.ParseFloat(m[1], 64)
-			if hasTimeout(v, c.identifier, want) {
-				return
-			}
-			warning = []string{
-				fmt.Sprintf("  ⚠ The %s hook is registered in %s without \"timeout\": %s,", c.label, config, m[1]),
-				"    so the harness may kill it mid-check. Register it as:"}
+			return
 		}
 	}
 	fmt.Fprintln(s.stdout)
-	for _, l := range warning {
+	for _, l := range c.warning {
 		fmt.Fprintln(s.stdout, strings.ReplaceAll(l, "{settings}", config))
 	}
 	fmt.Fprintf(s.stdout, "%s\n\n", c.snippet)
@@ -995,13 +862,8 @@ func settingsRoot(b []byte) (map[string]any, error) {
 // the hook in its "command" (its timeout is set when the registration pins one it lacks); the
 // permission when permissions.allow holds it. Everything else in the file — every foreign key,
 // hook and matcher, every array in its order, every number as written — is kept; object keys are
-// written sorted. Nothing changed: nothing written. A change: a timestamped copy of the file first,
-// then a temp file in the same directory, re-read and checked, renamed into place. A symlinked
-// settings.json is written through to its target.
+// written sorted. Nothing changed: nothing written.
 func registerHooks(path string, out io.Writer) error {
-	if real, err := filepath.EvalSymlinks(path); err == nil {
-		path = real
-	}
 	b, err := os.ReadFile(path)
 	existed := err == nil
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -1017,33 +879,30 @@ func registerHooks(path string, out io.Writer) error {
 	if !mergeRegistrations(root, out) {
 		return nil
 	}
-	mode := os.FileMode(0o644)
-	if existed {
-		fi, err := os.Stat(path)
-		if err != nil {
-			return err
-		}
-		mode = fi.Mode().Perm()
-		backup := path + "." + time.Now().Format("20060102-150405") + ".bak"
-		if err := os.WriteFile(backup, b, mode); err != nil {
-			return fmt.Errorf("cannot back %s up to %s: %v — not modified", path, backup, err)
-		}
-		fmt.Fprintf(out, "  ✓ previous copy kept at %s\n", backup)
-	}
 	enc, err := encodeJSON(root)
 	if err != nil {
 		return fmt.Errorf("encode %s: %v — not modified", path, err)
 	}
-	check, err := settingsRoot(enc)
-	if err != nil || mergeRegistrations(check, io.Discard) {
-		return fmt.Errorf("the merged %s did not read back as written (%v) — not modified", path, err)
-	}
-	return writeAtomic(path, enc, mode)
+	return writeAtomic(path, enc)
 }
 
 // writeAtomic writes b to a temp file beside path and renames it into place, so a reader never
-// sees a half-written file.
-func writeAtomic(path string, b []byte, mode os.FileMode) error {
+// sees a half-written file. An existing file keeps its mode; a symlinked one is written through.
+func writeAtomic(path string, b []byte) error {
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		path = real
+	} else if to, lerr := os.Readlink(path); lerr == nil && errors.Is(err, os.ErrNotExist) {
+		if !filepath.IsAbs(to) {
+			to = filepath.Join(filepath.Dir(path), to)
+		}
+		return writeAtomic(to, b) // a dangling link: create the file it names
+	}
+	mode := os.FileMode(0o644)
+	if fi, err := os.Stat(path); err == nil {
+		mode = fi.Mode().Perm()
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("cannot stat %s: %v — not modified", path, err)
+	}
 	tmp := filepath.Join(filepath.Dir(path), fmt.Sprintf(".%s.tmp.%d", filepath.Base(path), os.Getpid()))
 	defer os.Remove(tmp)
 	if err := os.WriteFile(tmp, b, mode); err != nil {

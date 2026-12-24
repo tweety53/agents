@@ -668,15 +668,12 @@ type stateBoardRowDTO struct {
 	UpdatedBy   string `json:"updatedBy"`
 	NextCommand string `json:"nextCommand"`
 
-	// RunCount, CostUsd, WallClockMs and Errors are the change's whole-life
-	// run totals (store.LiveStateRow).
-	RunCount    int     `json:"runCount"`
-	CostUsd     float64 `json:"costUsd"`
-	Cost24h     float64 `json:"cost24h"`
-	Cost7d      float64 `json:"cost7d"`
-	Cost30d     float64 `json:"cost30d"`
-	WallClockMs int64   `json:"wallClockMs"`
-	Errors      int     `json:"errors"`
+	// RunCount and CostUsd are the change's whole-life run totals (store.LiveStateRow).
+	RunCount int     `json:"runCount"`
+	CostUsd  float64 `json:"costUsd"`
+	Cost24h  float64 `json:"cost24h"`
+	Cost7d   float64 `json:"cost7d"`
+	Cost30d  float64 `json:"cost30d"`
 
 	// The open stage run, and the done-task count (store.LiveStateRow), each omitted when absent.
 	CurrentStage          *string `json:"currentStage,omitempty"`
@@ -686,12 +683,8 @@ type stateBoardRowDTO struct {
 	DoneTasks             *int    `json:"doneTasks,omitempty"`
 	// Tasks is an unfinished change's plan, read from its tasks.md;
 	// Subagents its running dispatches. Both omitted when empty.
-	Tasks []taskDTO `json:"tasks,omitempty"`
-	// SelfReviewTasks is the self-review's own plan, self-review-<name>'s tasks.md.
-	SelfReviewTasks []taskDTO              `json:"selfReviewTasks,omitempty"`
-	Subagents       []store.ActiveDispatch `json:"subagents,omitempty"`
-	// SessionSeenAt is when the session last wrote to its transcript.
-	SessionSeenAt *string `json:"sessionSeenAt,omitempty"`
+	Tasks     []taskDTO              `json:"tasks,omitempty"`
+	Subagents []store.ActiveDispatch `json:"subagents,omitempty"`
 	// OpenStageDispatches counts the dispatches begun in the open stage.
 	OpenStageDispatches int `json:"openStageDispatches,omitempty"`
 	// Command is the command of the change's latest stage run (KAN-1061),
@@ -705,14 +698,10 @@ type stateBoardRowDTO struct {
 	SelfReviewReviewerRuns int `json:"selfReviewReviewerRuns"`
 	PanelRuns              int `json:"panelRuns"`
 	FullPanelRuns          int `json:"fullPanelRuns"`
-	// Critical, Important, Minor and their self-review twins count the
-	// change's findings by severity (store.LiveStateRow).
-	Critical            int `json:"critical"`
-	Important           int `json:"important"`
-	Minor               int `json:"minor"`
-	SelfReviewCritical  int `json:"selfReviewCritical"`
-	SelfReviewImportant int `json:"selfReviewImportant"`
-	SelfReviewMinor     int `json:"selfReviewMinor"`
+	// Critical, Important and Minor count the change's findings by severity (store.LiveStateRow).
+	Critical  int `json:"critical"`
+	Important int `json:"important"`
+	Minor     int `json:"minor"`
 }
 
 // nextCommandFor maps a change's current pipeline state to the command that
@@ -784,64 +773,41 @@ func requestTasks(reqs []records.Request) []taskDTO {
 // implementer (a gated task's tick waits on its reviewer), in progress when a
 // running subagent works on it, pending otherwise. Nil when no tasks.md is found.
 func planTasks(r store.LiveStateRow, saved savedFile) []taskDTO {
-	return readPlan(r, r.Name, saved, func(n string) string {
-		switch {
-		case slices.Contains(r.CommittedTasks, n):
-			return "done"
-		case slices.ContainsFunc(r.Subagents, func(d store.ActiveDispatch) bool { return d.TaskID != nil && *d.TaskID == n }):
-			return "in progress"
-		}
-		return "pending"
-	})
-}
-
-// selfReviewTasks reads the self-review's own plan, the
-// change self-review-<name>, from that sub-run's own worktrees first, then
-// the change's. A task is done when
-// ticked, pending otherwise: a running dispatch's task id does not say which
-// of the two plans it belongs to. Nothing saves that plan, so a finished
-// change shows none.
-func selfReviewTasks(r store.LiveStateRow) []taskDTO {
-	sub := r
-	sub.RepoRoots = append(slices.Clone(r.SelfReviewRoots), r.RepoRoots...)
-	return readPlan(sub, "self-review-"+r.Name, nil, func(string) string { return "pending" })
-}
-
-// readPlan parses change name's tasks.md for row r, nil when no root holds
-// one, or for a finished change unless saved is set (readPlanFile). A
-// ticked task is done; untick names an unticked one's state.
-func readPlan(r store.LiveStateRow, name string, saved savedFile, untick func(n string) string) []taskDTO {
 	if r.State == store.StateFinished && saved == nil {
 		return nil
 	}
-	if b, ok := readPlanFile(r, name, saved); ok {
-		var out []taskDTO
-		for _, t := range tasksmd.Parse(b) {
-			n, _ := strconv.Atoi(t.ID)
-			state := "done"
-			if !t.Ticked {
-				state = untick(t.ID)
-			}
-			out = append(out, taskDTO{N: n, Title: t.Title, State: state})
-		}
-		return out
+	b, ok := readPlanFile(r, saved)
+	if !ok {
+		return nil
 	}
-	return nil
+	var out []taskDTO
+	for _, t := range tasksmd.Parse(b) {
+		n, _ := strconv.Atoi(t.ID)
+		state := "pending"
+		switch {
+		case t.Ticked || slices.Contains(r.CommittedTasks, t.ID):
+			state = "done"
+		case slices.ContainsFunc(r.Subagents, func(d store.ActiveDispatch) bool { return d.TaskID != nil && *d.TaskID == t.ID }):
+			state = "in progress"
+		}
+		out = append(out, taskDTO{N: n, Title: t.Title, State: state})
+	}
+	return out
 }
 
-// readPlanFile is readPlan's tasks.md: the first root's live copy, else
+// readPlanFile is planTasks' tasks.md: the first root's live copy, else
 // the copy saved in flowd at cleanup (KAN-1073) -- a finished change whose
 // worktrees are gone. saved is nil where no saved copy may be read.
-func readPlanFile(r store.LiveStateRow, name string, saved savedFile) ([]byte, bool) {
+func readPlanFile(r store.LiveStateRow, saved savedFile) ([]byte, bool) {
 	for _, root := range r.RepoRoots {
-		if b, err := os.ReadFile(filepath.Join(plans.ChangeDir(filepath.Join(root, ".flow", "changes"), name), "tasks.md")); err == nil {
+		if b, err := os.ReadFile(filepath.Join(plans.ChangeDir(filepath.Join(root, ".flow", "changes"), r.Name), "tasks.md")); err == nil {
 			return b, true
 		}
 	}
 	if saved == nil {
 		return nil, false
 	}
-	return saved(r.ProjectKey, name, "tasks.md")
+	return saved(r.ProjectKey, r.Name, "tasks.md")
 }
 
 // savedFile reads one file a change saved in flowd, false when none is.
@@ -890,8 +856,6 @@ func toStateBoardDTOs(rows []store.LiveStateRow, saved savedFile) []stateBoardRo
 			Cost24h:     r.Cost24h,
 			Cost7d:      r.Cost7d,
 			Cost30d:     r.Cost30d,
-			WallClockMs: r.WallClockMs,
-			Errors:      r.Errors,
 
 			CurrentStage:          r.CurrentStage,
 			CurrentStageStartedAt: rfc3339OrNil(r.CurrentStageStartedAt),
@@ -899,9 +863,7 @@ func toStateBoardDTOs(rows []store.LiveStateRow, saved savedFile) []stateBoardRo
 			LastStageEndedAt:      rfc3339OrNil(r.LastStageEndedAt),
 			DoneTasks:             r.DoneTasks,
 			Tasks:                 tasks,
-			SelfReviewTasks:       selfReviewTasks(r),
 			Subagents:             r.Subagents,
-			SessionSeenAt:         rfc3339OrNil(r.SessionSeenAt),
 			OpenStageDispatches:   r.OpenStageDispatches,
 			Command:               command,
 
@@ -914,9 +876,6 @@ func toStateBoardDTOs(rows []store.LiveStateRow, saved savedFile) []stateBoardRo
 			Critical:               r.Critical,
 			Important:              r.Important,
 			Minor:                  r.Minor,
-			SelfReviewCritical:     r.SelfReviewCritical,
-			SelfReviewImportant:    r.SelfReviewImportant,
-			SelfReviewMinor:        r.SelfReviewMinor,
 		}
 	}
 	return out
@@ -1120,9 +1079,6 @@ type stageRunDTO struct {
 	// the allowlist's project_key filter entry maps.
 	ChangeName *string `json:"changeName,omitempty"`
 	ProjectKey *string `json:"projectKey,omitempty"`
-	// AutoOpened marks a run the store opened for a dispatch that began
-	// while the change had no open stage run.
-	AutoOpened bool `json:"autoOpened"`
 	// Request is the /flow-interactive request the run worked on
 	// (KAN-1061), omitted for a run of none.
 	Request *int `json:"request,omitempty"`
@@ -1143,7 +1099,6 @@ func toStageRunDTO(r store.StageRun) stageRunDTO {
 		Metrics:      r.Metrics,
 		ChangeName:   r.ChangeName,
 		ProjectKey:   r.ProjectKey,
-		AutoOpened:   r.AutoOpened,
 		Request:      r.RequestN,
 	}
 	if r.EndedAt != nil {
@@ -1167,8 +1122,9 @@ const (
 
 // listStageRuns serves GET /api/v1/stage-runs?<filters>&limit=&offset=,
 // oldest first, or newest first for sort=-started_at. The equality filters
-// are project (or project_key), name, command, stage and session_id; any
-// other parameter but the ignored "q" (and any other sort) is a 400.
+// are project (or project_key), name, command, stage and session_id, and
+// open=true keeps only runs that have not ended; any other parameter but the
+// ignored "q" is a 400.
 func (h *statsHandler) listStageRuns(w http.ResponseWriter, r *http.Request) {
 	f, err := parseStageRunFilter(r)
 	if err != nil {
@@ -1211,6 +1167,11 @@ func parseStageRunFilter(r *http.Request) (store.StageRunFilter, error) {
 			f.Stage = v
 		case "session_id":
 			f.SessionID = v
+		case "open":
+			if v != "true" {
+				return store.StageRunFilter{}, fmt.Errorf("invalid open %q: must be true", v)
+			}
+			f.OpenOnly = true
 		case "limit":
 			n, err := parseLimit(v)
 			if err != nil {

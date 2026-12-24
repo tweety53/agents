@@ -6,6 +6,8 @@ Loaded once `flow.implement` closes. The slots come from `decision.json` (on `/f
 flow stage begin -command '/flow' -stage flow.review <name>
 ```
 
+On `/flow-interactive`, both marks of this file take `-command '/flow-interactive' -request <n>`; end the stage before the executor fixes and begin it again for a re-run.
+
 | Slot | Prompt | Extra inputs |
 |---|---|---|
 | `primary` | `skills/flow/review-primary.md` | `plan.md`, `tasks.md`, and `<changeRoot>/visual-verification.md` when present |
@@ -46,7 +48,7 @@ flow stage begin -command '/flow' -stage flow.review <name>
 1. **Confirm** Criticals about external code against its source or docs, else withdraw them.
 2. **Fix.** Record `FIX_BASE` per worktree. Send findings in chunks of ≤10 to `Role: fixer` (`Key: panel-fix-<round>[-<n>]`, reading `skills/flow/worker-brief.md`, `REPORT FILE: <changeRoot>/fix-report-<round>[-<n>].md`). Push the new commits (`Flow-Key:` trailer). On `/flow-interactive`, the request's executor fixes.
 3. **Check** that the fix diff really changes a named path and that each fixed Critical or Important finding leaves a tracked regression test.
-4. **Re-run** as `Role: panel-rerun`, on `fix-round-<N>.diff`, only the slots that raised a fixed finding; skip when the diff is empty. A fixed `[mutation]` finding never re-runs `test-proof`; a fixed `[tests]` finding does, in a fresh copy. No round cap.
+4. **Re-run** as `Role: panel-rerun`, `Key: panel-<round>-<slot>` with a new `<round>` from step 1 of **A round**, on `fix-round-<N>.diff`, only the slots that raised a fixed finding; skip when the diff is empty. A fixed `[mutation]` finding never re-runs `test-proof`; a fixed `[tests]` finding does, in a fresh copy. No round cap.
 
 `undrawn:` keeps its finding open and goes to `designer` (`skills/flow/designer-brief.md`) or the operator. When rounds do not converge, decide under **Auto-resolution** and record `flow record pass -round <round> -note 'auto-decided F<n>: …'`; escalate only what you cannot judge or needs confirmation.
 

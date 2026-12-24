@@ -360,6 +360,7 @@ func TestStageEndSendsTheCallerToken(t *testing.T) {
 		want    any
 	}{
 		{"s1", []string{"-caller-agent", "a9"}, "cc-s1-a9"},
+		{"s1", nil, "cc-s1-main"},
 		{"", nil, nil},
 	} {
 		env := newTestEnv(t)

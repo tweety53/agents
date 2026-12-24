@@ -48,51 +48,6 @@ func TestPlanTasks(t *testing.T) {
 	}
 }
 
-// TestSelfReviewTasks pins the self-review plan's read: self-review-<name>'s
-// tasks.md, done only when ticked.
-func TestSelfReviewTasks(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	dir := filepath.Join(root, ".flow", "changes", "self-review-kan-1")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "tasks.md"), []byte("- [x] 1. Fix A\n- [ ] 2. Fix B\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	two := "2"
-	row := store.LiveStateRow{
-		Name: "kan-1", State: store.StateInProgress, RepoRoots: []string{root},
-		CommittedTasks: []string{"2"},
-		Subagents:      []store.ActiveDispatch{{Role: "implementer", TaskID: &two}},
-	}
-	got := selfReviewTasks(row)
-	if len(got) != 2 || got[0] != (taskDTO{N: 1, Title: "Fix A", State: "done"}) || got[1] != (taskDTO{N: 2, Title: "Fix B", State: "pending"}) {
-		t.Fatalf("selfReviewTasks = %+v", got)
-	}
-	if planTasks(row, nil) != nil {
-		t.Errorf("planTasks read the self-review plan as the change's own")
-	}
-}
-
-// TestSelfReviewTasksFromSubRun pins that the plan is read from the
-// self-review sub-run's own worktree, which is not one of the change's.
-func TestSelfReviewTasksFromSubRun(t *testing.T) {
-	t.Parallel()
-	sub := t.TempDir()
-	dir := filepath.Join(sub, ".flow", "changes", "self-review-kan-1")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "tasks.md"), []byte("- [ ] 1. Fix A\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	row := store.LiveStateRow{Name: "kan-1", State: store.StateInProgress, RepoRoots: []string{t.TempDir()}, SelfReviewRoots: []string{sub}}
-	if got := selfReviewTasks(row); len(got) != 1 || got[0] != (taskDTO{N: 1, Title: "Fix A", State: "pending"}) {
-		t.Fatalf("selfReviewTasks = %+v", got)
-	}
-}
-
 // TestFinishedPlanReadOnlyWhenScoped pins that a finished change's plan --
 // saved in flowd once cleanup removed the worktrees -- is read for a board
 // scoped to that change and never for the whole board.
@@ -103,11 +58,11 @@ func TestFinishedPlanReadOnlyWhenScoped(t *testing.T) {
 	if got := planTasks(row, saved); len(got) != 1 || got[0] != (taskDTO{N: 1, Title: "One", State: "done"}) {
 		t.Fatalf("scoped planTasks = %+v", got)
 	}
-	if planTasks(row, nil) != nil || selfReviewTasks(row) != nil {
+	if planTasks(row, nil) != nil {
 		t.Errorf("the whole board read a finished change's plan")
 	}
 	dtos := toStateBoardDTOs([]store.LiveStateRow{row}, saved)
-	if len(dtos[0].Tasks) != 1 || dtos[0].SelfReviewTasks != nil {
+	if len(dtos[0].Tasks) != 1 {
 		t.Errorf("scoped board DTO = %+v", dtos[0])
 	}
 	if dtos := toStateBoardDTOs([]store.LiveStateRow{row}, nil); dtos[0].Tasks != nil {

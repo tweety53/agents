@@ -426,14 +426,16 @@ func TestStageEndWithNoOpenRunIsNotFound(t *testing.T) {
 
 // tokens_available:false is stamped only for harnesses whose transcripts are
 // not harvested (and as the literal JSON false with no "tokens" key, never a
-// zero); a claude-code run ended without a harness on the wire gets no stamp.
+// zero); a harvested harness ended without a harness on the wire gets no stamp.
 func TestTokensAvailableFollowsTheBeginsHarness(t *testing.T) {
 	t.Parallel()
 	if raw := beginThenEnd(t, "no-transcript-harness"); !bytes.Contains(raw, []byte(`"tokens_available":false`)) || bytes.Contains(raw, []byte(`"tokens"`)) {
-		t.Errorf("non-claude metrics = %s, want the literal tokens_available:false and no tokens key", raw)
+		t.Errorf("unharvested metrics = %s, want the literal tokens_available:false and no tokens key", raw)
 	}
-	if raw := beginThenEnd(t, "claude-code"); bytes.Contains(raw, []byte("tokens_available")) {
-		t.Errorf("claude-code metrics = %s, want no tokens_available stamp", raw)
+	for _, harness := range []string{"claude-code", "antigravity"} {
+		if raw := beginThenEnd(t, harness); bytes.Contains(raw, []byte("tokens_available")) {
+			t.Errorf("%s metrics = %s, want no tokens_available stamp", harness, raw)
+		}
 	}
 }
 

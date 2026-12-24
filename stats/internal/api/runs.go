@@ -2,32 +2,26 @@ package api
 
 // runs.go serves GET /api/v1/runs/{project}/{change}: everything the run page
 // polls, in one response. Each source is read once -- a fixed number of store
-// reads whatever the change holds -- and the cost attribution, step list and
-// run timings are computed from those rows. Only the change, its stage runs,
-// cost totals and run record fail the request; any other read failing leaves
-// its section empty, logged and named in degraded. Parent transcripts are re-parsed only when
-// they change (transcriptGaps).
+// reads whatever the change holds -- and the cost attribution and step list
+// are computed from those rows. Only the change, its stage runs, cost totals
+// and run record fail the request; any other read failing leaves its section
+// empty, logged and named in degraded.
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/tweety53/agents/stats/internal/records"
 	"github.com/tweety53/agents/stats/internal/store"
 )
 
-const selfReviewPrefix = "self-review-"
-
 // RunStore is what the run route reads.
 type RunStore interface {
 	GetChange(ctx context.Context, projectKey, name string) (store.Change, error)
-	FindChangesByName(ctx context.Context, name string) ([]store.Change, error)
 	QueryStageRuns(ctx context.Context, f store.StageRunFilter) ([]store.StageRun, int, error)
 	CostPerChange(ctx context.Context, period store.Period, project, change *string) ([]store.CostPerChangeRow, error)
 	LiveStateBoard(ctx context.Context, period store.Period, project, change *string) ([]store.LiveStateRow, error)
@@ -36,9 +30,7 @@ type RunStore interface {
 	ListDecisions(ctx context.Context, projectKey, change string) ([]records.Decision, error)
 	ListRequests(ctx context.Context, projectKey, change string) ([]records.Request, error)
 	ListSelfReviewFindings(ctx context.Context, projectKey, change string) ([]records.SelfReviewFinding, error)
-	RolePairs(ctx context.Context) (map[string]store.RolePolicy, error)
 	RunFiles(ctx context.Context, projectKey, change string) (map[string]string, error)
-	ChangeGuardRuns(ctx context.Context, ws []store.GuardWindow) ([]store.ChangeGuards, error)
 }
 
 var _ RunStore = (*store.Store)(nil)
@@ -50,43 +42,19 @@ type runDTO struct {
 	StateBoard *stateBoardRowDTO           `json:"stateBoard"`
 	Decisions  []records.Decision          `json:"decisions"`
 	Steps      []StepDTO                   `json:"steps"`
-	Dispatches []records.Dispatch          `json:"dispatches"`
+	Dispatches []dispatchDTO               `json:"dispatches"`
 	Headless   []store.HeadlessRow         `json:"headless"`
 	Findings   []records.SelfReviewFinding `json:"findings"`
-	// SelfReviewRun is the self-review-<change> sub-change's rows, absent
-	// when there is none.
-	SelfReviewRun *subRunDTO `json:"selfReviewRun,omitempty"`
-	Costs         runCosts   `json:"costs"`
-	Timings       RunTimings `json:"timings"`
+	Costs      runCosts                    `json:"costs"`
 	// Degraded names each secondary read that failed and left its section
 	// empty, so the client keeps polling a finished change until none is.
 	Degraded []string `json:"degraded"`
 }
 
-type subRunDTO struct {
-	Project    string                      `json:"project"`
-	Name       string                      `json:"name"`
-	StageRuns  []stageRunDTO               `json:"stageRuns"`
-	Dispatches []records.Dispatch          `json:"dispatches"`
-	Findings   []records.SelfReviewFinding `json:"findings"`
-}
-
-// subRun is a sub-change's stored rows.
-type subRun struct {
-	project, name string
-	runs          []store.StageRun
-	dispatches    []records.Dispatch
-	findings      []records.SelfReviewFinding
-	finishedAt    time.Time
-}
-
 type runHandler struct {
-	store       RunStore
-	transcripts string
-	now         func() time.Time
-	log         *slog.Logger
-	// gaps caches parent transcripts' gaps across polls.
-	gaps transcriptGaps
+	store RunStore
+	now   func() time.Time
+	log   *slog.Logger
 }
 
 func (h *runHandler) get(w http.ResponseWriter, r *http.Request) {
@@ -138,19 +106,11 @@ func (h *runHandler) run(ctx context.Context, project, change string) (runDTO, e
 	secondary(h, &degraded, &findings, err, "self-review findings", key)
 	files, err := h.store.RunFiles(ctx, project, change)
 	secondary(h, &degraded, &files, err, "saved files", key)
-	rolePairs, err := h.store.RolePairs(ctx)
-	secondary(h, &degraded, &rolePairs, err, "role pairs", key)
-	sub, err := h.subRun(ctx, change)
-	secondary(h, &degraded, &sub, err, "self-review sub-run", key)
 	if ch.State == store.StateFinished {
-		// A finished change has nothing running: whatever main or its
-		// self-review left open is closed at its finish.
+		// A finished change has nothing running: whatever was
+		// left open is closed at its finish.
 		runs, record.Dispatches = closeOpenRows(runs, record.Dispatches, ch.UpdatedAt)
-		if sub != nil {
-			sub.close()
-		}
 	}
-	timings := h.timings(ctx, store.ChangeRef{ProjectKey: project, Name: change}, worktreeRoots(ch), record, runs, files, now, &degraded)
 
 	saved := savedOf(change, files)
 	var row *stateBoardRowDTO
@@ -160,26 +120,14 @@ func (h *runHandler) run(ctx context.Context, project, change string) (runDTO, e
 	steps := deriveSteps(stepsInput{
 		Change: ch, StageRuns: runs, Run: record, Decisions: decisions, Requests: requests,
 		Tasks: loadPlanTasks(ch, record, saved),
-	}).Steps
+	})
 
-	policy := make(map[string][]string, len(rolePairs))
-	for role, p := range rolePairs {
-		policy[role] = p.Base
-	}
-	in := runCostInput{change: change, runs: runs, dispatches: record.Dispatches, headless: headless, policy: policy}
-	var subDTO *subRunDTO
-	if sub != nil {
-		in.subRuns, in.subDispatches = sub.runs, sub.dispatches
-		subDTO = &subRunDTO{
-			Project: sub.project, Name: sub.name,
-			StageRuns: toStageRunDTOs(sub.runs), Dispatches: nonNil(sub.dispatches), Findings: nonNil(sub.findings),
-		}
-	}
 	return runDTO{
 		StageRuns: toStageRunDTOs(runs), Summary: summarizeCosts(totals), StateBoard: row,
-		Decisions: nonNil(decisions), Steps: steps, Dispatches: nonNil(record.Dispatches),
-		Headless: nonNil(headless), Findings: nonNil(findings), SelfReviewRun: subDTO,
-		Costs: attributeRunCosts(in), Timings: timings, Degraded: degraded,
+		Decisions: nonNil(decisions), Steps: steps, Dispatches: toDispatchDTOs(record.Dispatches),
+		Headless: nonNil(headless), Findings: nonNil(findings),
+		Costs:    attributeRunCosts(runCostInput{runs: runs, dispatches: record.Dispatches, headless: headless}),
+		Degraded: degraded,
 	}, nil
 }
 
@@ -190,37 +138,6 @@ func savedOf(change string, files map[string]string) savedFile {
 		b, ok := files[path]
 		return []byte(b), ok && name == change
 	}
-}
-
-// subRun reads change's self-review sub-change, nil when there is none or
-// change is itself one.
-func (h *runHandler) subRun(ctx context.Context, change string) (*subRun, error) {
-	if strings.HasPrefix(change, selfReviewPrefix) {
-		return nil, nil
-	}
-	found, err := h.store.FindChangesByName(ctx, selfReviewPrefix+change)
-	if err != nil || len(found) == 0 {
-		return nil, err
-	}
-	out := &subRun{project: found[0].ProjectKey, name: found[0].Name}
-	record, err := h.store.RunRecord(ctx, out.project, out.name)
-	if err != nil {
-		return nil, err
-	}
-	out.dispatches = record.Dispatches
-	if out.runs, _, err = h.store.QueryStageRuns(ctx, store.StageRunFilter{ProjectKey: out.project, ChangeName: out.name}); err != nil {
-		return nil, err
-	}
-	if out.findings, err = h.store.ListSelfReviewFindings(ctx, out.project, out.name); err != nil {
-		return nil, err
-	}
-	out.finishedAt = found[0].UpdatedAt
-	return out, nil
-}
-
-// close ends every run and dispatch still open at the sub-change's finish.
-func (s *subRun) close() {
-	s.runs, s.dispatches = closeOpenRows(s.runs, s.dispatches, s.finishedAt)
 }
 
 // closeOpenRows returns clones of runs and dispatches with any nil EndedAt set to
@@ -247,22 +164,6 @@ func closeOpenRows(runs []store.StageRun, dispatches []records.Dispatch, at time
 		}
 	}
 	return runs, dispatches
-}
-
-// timings is computeRun over the rows the run route already read; a failed
-// guard-run read leaves the guards out, logged.
-func (h *runHandler) timings(ctx context.Context, ref store.ChangeRef, roots []string, record records.Run, runs []store.StageRun, files map[string]string, now time.Time, degraded *[]string) RunTimings {
-	// The per-run computation reads stage runs in id order (timings ties break on it).
-	stages := slices.Clone(runs)
-	slices.SortStableFunc(stages, func(a, b store.StageRun) int { return cmp.Compare(a.ID, b.ID) })
-	in := store.RunInputs{Dispatches: record.Dispatches, Findings: record.Findings, Stages: stages, Files: files}
-	wall, _ := wallClock(in.Stages, in.Dispatches, now)
-	var guards store.ChangeGuards
-	gs, err := h.store.ChangeGuardRuns(ctx, []store.GuardWindow{{ProjectKey: ref.ProjectKey, Change: ref.Name, From: time.UnixMilli(wall.from), To: time.UnixMilli(wall.to)}})
-	if secondary(h, degraded, &gs, err, "guard runs", ref.ProjectKey+"/"+ref.Name); len(gs) > 0 {
-		guards = gs[0]
-	}
-	return computeTimings(ref, roots, in, guards, parentGaps(h.transcripts, in.Stages, &h.gaps, h.log), now)
 }
 
 // secondary leaves a secondary read's value as read, or logs its failure,

@@ -4,17 +4,17 @@ import { describe, expect, it } from "vitest";
 import type { StateBoardRow } from "../api";
 import { agentsDone, dispatchTasks, runningTask } from "./runningTask";
 
-const base = { projectKey: "p", name: "c", state: "IN_PROGRESS", updatedAt: "", updatedBy: "", nextCommand: "", runCount: 0, costUsd: 0, cost24h: 0, cost7d: 0, cost30d: 0, wallClockMs: 0, errors: 0 } as StateBoardRow;
-const reviewer = { role: "reviewer", key: "panel-2-primary", model: "opus", startedAt: "" };
+const base = { projectKey: "p", name: "c", state: "IN_PROGRESS", updatedAt: "", updatedBy: "", nextCommand: "", runCount: 0, costUsd: 0, cost24h: 0, cost7d: 0, cost30d: 0 } as StateBoardRow;
+const reviewer = { role: "reviewer", kind: "panel", label: "Code review round 2: primary", model: "opus", startedAt: "" };
 
 describe("runningTask", () => {
   it("names a running plan task", () =>
     expect(
       runningTask({ ...base, currentStage: "flow.implement", tasks: [{ n: 6, title: "Fix", state: "in progress" }], subagents: [{ ...reviewer, taskId: "6" }] }),
     ).toBe("Task 6: Fix"));
-  it("names a running plan task from a bare task key without a taskId", () =>
+  it("names a running plan task from a task row's part without a taskId", () =>
     expect(
-      runningTask({ ...base, currentStage: "flow.implement", tasks: [{ n: 6, title: "Fix", state: "pending" }], subagents: [{ ...reviewer, key: "task-6" }] }),
+      runningTask({ ...base, currentStage: "flow.implement", tasks: [{ n: 6, title: "Fix", state: "pending" }], subagents: [{ ...reviewer, kind: "task", part: "6" }] }),
     ).toBe("Task 6: Fix"));
   it("leaves a non-task dispatch to the open stage's name", () =>
     expect(runningTask({ ...base, currentStage: "flow.review", subagents: [reviewer] })).toBeNull());
@@ -31,10 +31,7 @@ describe("agentsDone", () => {
 });
 
 describe("dispatchTasks", () => {
-  it("splits a task group's id", () => expect(dispatchTasks({ taskId: "1+2+3+4" })).toEqual([1, 2, 3, 4]));
-  it("reads the ids off a task key without a taskId", () => expect(dispatchTasks({ key: "task-5+6-implementer" })).toEqual([5, 6]));
-  it("takes the group from the key when the taskId names only its first", () => expect(dispatchTasks({ taskId: "1", key: "task-1+2+3+4+6-implementer" })).toEqual([1, 2, 3, 4, 6]));
-  it("reads the ids off a bare task key", () => expect(dispatchTasks({ key: "task-6" })).toEqual([6]));
-  it("reads a bare task group key", () => expect(dispatchTasks({ key: "tasks-5+6" })).toEqual([5, 6]));
-  it("is empty for a non-task dispatch", () => expect(dispatchTasks({ key: "panel-1-correctness" })).toEqual([]));
+  it("splits a task group's id", () => expect(dispatchTasks({ kind: "task", taskId: "1+2+3+4" })).toEqual([1, 2, 3, 4]));
+  it("reads a task row's ids off its part without a taskId", () => expect(dispatchTasks({ kind: "task", part: "5+6" })).toEqual([5, 6]));
+  it("takes no task from another kind's part", () => expect(dispatchTasks({ kind: "panel-fix", part: "1" })).toEqual([]));
 });

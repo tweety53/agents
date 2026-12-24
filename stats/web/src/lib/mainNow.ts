@@ -3,7 +3,6 @@
 // and its plan.
 import type { PlanTask, StageRunDTO } from "../api";
 import { formatModel, formatSpan } from "../format";
-import { describeDispatch } from "./describeDispatch";
 import { PHASES, stagePhase, type Phase } from "./phase";
 import { stageLabel } from "./stageLabel";
 import type { SrDispatch } from "./selfReviewNow";
@@ -12,9 +11,8 @@ export type ProgressState = "done" | "current" | "todo";
 
 /** A dispatch in plain words, an implementer's task named with its plan title. */
 function dispatchLabel(d: SrDispatch, tasks: PlanTask[] | undefined): string {
-  const what = describeDispatch(d.key, d.role);
   const task = d.taskId ? tasks?.find((t) => String(t.n) === d.taskId) : undefined;
-  return task ? `${what} "${task.title}"` : what;
+  return task ? `${d.label} "${task.title}"` : d.label;
 }
 
 /**
@@ -50,9 +48,9 @@ export function mainProgress(runs: StageRunDTO[], finished = false): { phase: Ph
 
 /** Main's summary line: plan done/total, code-review rounds and their fix rounds, each left out when there are none. */
 export function mainSummary(tasks: PlanTask[] | undefined, dispatches: SrDispatch[]): string {
-  const rounds = (re: RegExp) => new Set(dispatches.map((d) => re.exec(d.key ?? "")?.[1]).filter((r) => r !== undefined)).size;
-  const review = rounds(/^panel-(\d+)-/);
-  const fix = rounds(/^panel-fix-(\d+)$/);
+  const rounds = (kind: string) => new Set(dispatches.filter((d) => d.kind === kind && d.round !== undefined).map((d) => d.round)).size;
+  const review = rounds("panel");
+  const fix = rounds("panel-fix");
   return [
     tasks?.length && `tasks ${tasks.filter((t) => t.state === "done").length}/${tasks.length}`,
     review > 0 && `review rounds ${review}`,

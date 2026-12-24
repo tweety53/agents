@@ -10,7 +10,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"reflect"
 	"sort"
 	"strings"
@@ -445,8 +444,7 @@ func TestErrorStatusMapping(t *testing.T) {
 	}{
 		{"change not found", store.ErrChangeNotFound, http.StatusNotFound},
 		{"monotonic violation", store.ErrMonotonicViolation, http.StatusConflict},
-		{"inline commit missing", store.ErrInlineCommitMissing, http.StatusConflict},
-		{"inline begun after commit", store.ErrInlineBegunAfterCommit, http.StatusConflict},
+		{"no open stage", store.ErrNoOpenStage, http.StatusConflict},
 		{"invalid state", store.ErrInvalidState, http.StatusBadRequest},
 		{"invalid main checkout path", store.ErrInvalidMainCheckoutPath, http.StatusBadRequest},
 		{"tokens unavailable", store.ErrTokensUnavailable, http.StatusUnprocessableEntity},
@@ -781,53 +779,6 @@ func TestStateFindRoute(t *testing.T) {
 	}
 	if status, _ := doGet(t, ts, "/api/v1/changes/find"); status != http.StatusBadRequest {
 		t.Errorf("missing name: status = %d, want 400", status)
-	}
-}
-
-func TestStepsEndpoint_HTTP(t *testing.T) {
-	t.Parallel()
-	fs := newFakeStore()
-	fs.changes[changeKey("agents", "kan-1")] = store.Change{
-		ProjectKey: "agents",
-		Name:       "kan-1",
-		State:      store.StateFinished,
-		UpdatedAt:  time.Now().UTC(),
-		UpdatedBy:  "/flow",
-	}
-
-	srv, err := api.New(config.Config{Host: "127.0.0.1", Port: 4173}, fs, fs, fs, fs, nil, api.ServerConfig{})
-	if err != nil {
-		t.Fatalf("api.New: %v", err)
-	}
-
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/changes/agents/kan-1/steps", nil)
-	rec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
-	}
-	if rec.Header().Get(api.DaemonHeader) != api.DaemonHeaderValue {
-		t.Fatalf("missing daemon header")
-	}
-	var got api.StepsResponse
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if got.Name != "kan-1" || len(got.Steps) == 0 {
-		t.Fatalf("unexpected response: %+v", got)
-	}
-	for _, s := range got.Steps {
-		if s.Status != "done" {
-			t.Errorf("finished change step %s status = %s, want done", s.ID, s.Status)
-		}
-	}
-
-	req404 := httptest.NewRequest(http.MethodGet, "/api/v1/changes/agents/missing/steps", nil)
-	rec404 := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rec404, req404)
-	if rec404.Code != http.StatusNotFound {
-		t.Fatalf("missing change status = %d, want 404", rec404.Code)
 	}
 }
 

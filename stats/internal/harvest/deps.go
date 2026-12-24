@@ -26,15 +26,6 @@ type DispatchAgentStamper interface {
 	// recorded under key in session sessionID -- the row a launch's
 	// description names (AgentLaunch.Key).
 	StampSessionDispatchAgent(ctx context.Context, sessionID, key, agentID string) (stamped bool, err error)
-	// DispatchEndedAt reads the id, ended_at (zero while open) and agent
-	// id of the latest row recorded under (sessionToken, key) -- the
-	// settle pass's answer to whether a begun row has closed and how
-	// (Watcher.settleClosedRows); found is false while no such row exists.
-	DispatchEndedAt(ctx context.Context, sessionToken, key string) (id int64, endedAt time.Time, agentID string, found bool, err error)
-	// MarkDispatchInline sets agent_id to inline on row id when it names
-	// no agent -- the settle pass stamps exactly the row DispatchEndedAt
-	// checked, never an older row sharing its key.
-	MarkDispatchInline(ctx context.Context, id int64) (marked bool, err error)
 	// EndAgentDispatch ends, outcome completed at endedAt, every row
 	// carrying agentID begun by endedAt that is open or ended earlier -- an
 	// Antigravity subagent's rows, which no hook ever ends
@@ -63,35 +54,11 @@ type DispatchAgentStamper interface {
 type Deps interface {
 	Pricer
 	DispatchMetricsSink
-	DispatchWindowSource
 	AgentWindowSource
 	DispatchAgentStamper
-	InlineDispatchRestamper
 	// MarkDispatchUnattributed stamps the one row id with reason, never a
-	// row carrying tokens -- the give-up sites (settleClosedRows' trim, the
-	// dispatch-meta give-up).
+	// row carrying tokens -- the dispatch-meta give-up.
 	MarkDispatchUnattributed(ctx context.Context, id int64, reason string) error
-}
-
-// InlineDispatchRestamper finds an inline row and replaces its figures with
-// the share its parent transcript's records give it (Watcher.settleClosedRows).
-type InlineDispatchRestamper interface {
-	InlineDispatchID(ctx context.Context, sessionToken, key string) (id int64, found bool, err error)
-	RestampInlineDispatch(ctx context.Context, dispatchID int64, patch json.RawMessage) error
-	// ClosedUnmeasuredInlineRows lists sessionID's closed inline rows ended
-	// at or before before with neither tokens nor an unattributed stamp --
-	// the settle pass's candidates whatever their begin command looked like
-	// (Watcher.settleClosedRows).
-	ClosedUnmeasuredInlineRows(ctx context.Context, sessionID string, before time.Time) ([]InlineRow, error)
-}
-
-// InlineRow is one closed inline dispatch row ClosedUnmeasuredInlineRows
-// returns.
-type InlineRow struct {
-	ID                int64
-	SessionToken, Key string
-	StartedAt         time.Time
-	EndedAt           time.Time
 }
 
 // AgentWindowSource answers which dispatch rows carry an agentId -- the
@@ -101,9 +68,8 @@ type InlineRow struct {
 // (started_at, id); the store query carrying that contract is
 // store.Store.DispatchWindowsForAgent (internal/store/records.go).
 //
-// Returned directly as harvest.DispatchWindow for the same reason
-// DispatchWindowSource's answer is: *store.Store then satisfies this
-// interface with no adapter, and internal/harvest keeps importing nothing
+// Returned directly as harvest.DispatchWindow, so *store.Store satisfies
+// this interface with no adapter, and internal/harvest keeps importing nothing
 // from internal/store.
 type AgentWindowSource interface {
 	DispatchWindowsForAgent(ctx context.Context, agentID string) ([]DispatchWindow, error)
@@ -133,16 +99,6 @@ func (NoDeps) MarkDispatchUnattributed(ctx context.Context, id int64, reason str
 	return nil
 }
 
-// ClosedUnmeasuredInlineRows always reports no rows.
-func (NoDeps) ClosedUnmeasuredInlineRows(ctx context.Context, sessionID string, before time.Time) ([]InlineRow, error) {
-	return nil, nil
-}
-
-// DispatchWindowsForSession always reports no dispatch windows.
-func (NoDeps) DispatchWindowsForSession(ctx context.Context, sessionID string) ([]DispatchWindow, error) {
-	return nil, nil
-}
-
 // DispatchWindowsForAgent always reports no dispatch windows.
 func (NoDeps) DispatchWindowsForAgent(ctx context.Context, agentID string) ([]DispatchWindow, error) {
 	return nil, nil
@@ -155,16 +111,6 @@ func (NoDeps) StampLoopDispatchAgent(ctx context.Context, key, agentID string) (
 
 // StampSessionDispatchAgent stamps nothing and reports false.
 func (NoDeps) StampSessionDispatchAgent(ctx context.Context, sessionID, key, agentID string) (stamped bool, err error) {
-	return false, nil
-}
-
-// DispatchEndedAt never finds a row.
-func (NoDeps) DispatchEndedAt(ctx context.Context, sessionToken, key string) (id int64, endedAt time.Time, agentID string, found bool, err error) {
-	return 0, time.Time{}, "", false, nil
-}
-
-// MarkDispatchInline never marks a row.
-func (NoDeps) MarkDispatchInline(ctx context.Context, id int64) (marked bool, err error) {
 	return false, nil
 }
 
@@ -181,14 +127,4 @@ func (NoDeps) ReopenAgentDispatch(ctx context.Context, agentID string, at time.T
 // OpenAgentDispatchIDs lists no agent.
 func (NoDeps) OpenAgentDispatchIDs(ctx context.Context, after string, limit int) ([]string, error) {
 	return nil, nil
-}
-
-// InlineDispatchID never finds a row.
-func (NoDeps) InlineDispatchID(ctx context.Context, sessionToken, key string) (id int64, found bool, err error) {
-	return 0, false, nil
-}
-
-// RestampInlineDispatch restamps nothing and never fails.
-func (NoDeps) RestampInlineDispatch(ctx context.Context, dispatchID int64, patch json.RawMessage) error {
-	return nil
 }

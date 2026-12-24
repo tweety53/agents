@@ -533,13 +533,15 @@ func TestRenderPanelPassLog(t *testing.T) {
 // panel-1-primary+principles, recorded nothing, and its record showed Round 0
 // alone. A panel-fix row and a non-panel reviewer add no round.
 func TestRenderPanelPassLogNamesEachRoundsDispatches(t *testing.T) {
+	zero, one, two := 0, 1, 2
 	out := records.RenderPanel(records.Run{
 		Change: "demo",
 		Dispatches: []records.Dispatch{
-			{Key: "panel-0-primary+principles", Role: "reviewer"},
-			{Key: "panel-1-primary+principles", Role: "reviewer"},
-			{Key: "panel-fix-2", Role: "panel-fix"},
-			{Key: "task-1-reviewer", Role: "reviewer"},
+			{Key: "panel-0-primary+principles", Role: "reviewer", Kind: "panel", Round: &zero},
+			{Key: "panel-1-primary+principles", Role: "reviewer", Kind: "panel", Round: &one},
+			{Key: "panel-fix-2", Role: "fixer", Kind: "panel-fix", Round: &two},
+			{Key: "task-1-reviewer", Role: "reviewer", Kind: "task"},
+			{Key: "plan-review-1", Role: "reviewer", Kind: "panel"},
 		},
 		Passes: []records.Pass{{ID: 1, Round: 0, Note: "roster: compact — 39"}},
 	})
@@ -690,77 +692,44 @@ func TestRenderKindPanelWithoutFindingsStillRenders(t *testing.T) {
 	}
 }
 
-// TestTokenLineMarksCallerReported pins the third provenance a token line
-// can carry (KAN-525): a bag the store wrote from a caller's own -tokens
-// report carries `reported: true`, and the ledger renders the figures with
-// a caller-reported qualifier -- the reader must be able to tell a
-// self-reported figure from a transcript-harvested one, the same rule the
-// apportioned qualifier exists for. A reported stamp without figures is
-// contradictory input and qualifies nothing, the apportioned rule again.
-func TestTokenLineMarksCallerReported(t *testing.T) {
-	t.Run("figures qualify", func(t *testing.T) {
-		out := records.RenderLedger(records.Run{
-			Change: "demo",
-			Dispatches: []records.Dispatch{{
-				Seq: 1, Role: "implementer", Model: "sonnet",
-				StartedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
-				Metrics:   json.RawMessage(`{"tokens":{"main":{"input":1234,"output":567,"cache_read":89,"cache_creation":12}},"reported":true}`),
-			}},
-		})
-
-		want := "- Tokens: input 1234, output 567, cache read 89, cache creation 12 — caller-reported\n"
-		if !strings.Contains(out, want) {
-			t.Errorf("a reported dispatch must render its figures with the caller-reported qualifier %q:\n%s", strings.TrimSuffix(want, "\n"), out)
+// Rows written before every begin came from a hook -- inline ones, and ones
+// stamped `reported` -- still show their tokens and cost.
+func TestLedgerShowsOldRowsTokensAndCost(t *testing.T) {
+	t.Parallel()
+	const figures = `"tokens":{"main":{"input":1234,"output":567,"cache_read":89,"cache_creation":12}},"cost_usd":1.5`
+	for name, d := range map[string]records.Dispatch{
+		"inline":   {AgentID: "inline", Metrics: json.RawMessage(`{` + figures + `}`)},
+		"reported": {Metrics: json.RawMessage(`{` + figures + `,"reported":true}`)},
+	} {
+		d.Seq, d.Role, d.Model = 1, "implementer", "sonnet"
+		d.StartedAt = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+		out := records.RenderLedger(records.Run{Change: "demo", Dispatches: []records.Dispatch{d}})
+		for _, want := range []string{"- Tokens: input 1234, output 567, cache read 89, cache creation 12\n", "- Cost: $1.50"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("%s: ledger lacks %q:\n%s", name, want, out)
+			}
 		}
-		if strings.Contains(out, "not measured") {
-			t.Errorf("a reported dispatch is measured:\n%s", out)
-		}
-	})
-
-	t.Run("no figures qualify nothing", func(t *testing.T) {
-		out := records.RenderLedger(records.Run{
-			Change: "demo",
-			Dispatches: []records.Dispatch{{
-				Seq: 1, Role: "implementer", Model: "sonnet",
-				StartedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
-				Metrics:   json.RawMessage(`{"reported":true}`),
-			}},
-		})
-
-		want := "- Tokens: not measured\n"
-		if !strings.Contains(out, want) {
-			t.Errorf("a reported stamp without figures must render %q:\n%s", strings.TrimSuffix(want, "\n"), out)
-		}
-		if strings.Contains(out, "caller-reported") {
-			t.Errorf("a qualifier must never render without figures to qualify:\n%s", out)
-		}
-	})
+	}
 }
 
-// TestRenderLedgerDerivesTheTaskFromTheKey pins that a dispatch recorded
-// without -task still names its task where its key does: the dispatch
-// key shapes `task-<ids>-implementer` and `task-<n+n+n>-reviewer` carry the
-// task ids, and a grouped bundle records no -task at all by contract, so
-// without the derivation the same change's ledger reads `Task: 10` on one
-// row and `Task: no task` on its sibling. An explicit -task still wins, and
-// a key naming no task (a panel slot, a pipeline fix) still reads no task.
-func TestRenderLedgerDerivesTheTaskFromTheKey(t *testing.T) {
-	cases := []struct{ task, key, want string }{
-		{"", "task-1-implementer", "- Task: 1\n"},
-		{"", "task-7-implementer-2", "- Task: 7\n"},
-		{"", "task-2+3+4+5-reviewer", "- Task: 2+3+4+5\n"},
-		{"", "task-2+3-implementer-fix-1", "- Task: 2+3\n"},
-		{"9", "task-1-implementer", "- Task: 9\n"},
-		{"", "pipeline-fix-1", "- Task: no task\n"},
-		{"", "panel-0-primary+principles", "- Task: no task\n"},
+// TestRenderLedgerNamesTheTask: a row's TaskID, else the task ids an old task
+// or recommit row holds in Part; another kind's Part names no task.
+func TestRenderLedgerNamesTheTask(t *testing.T) {
+	cases := []struct{ task, kind, part, want string }{
+		{"9", "task", "", "- Task: 9\n"},
+		{"9", "task", "1", "- Task: 9\n"},
+		{"", "task", "2+3", "- Task: 2+3\n"},
+		{"", "recommit", "7", "- Task: 7\n"},
+		{"", "panel-fix", "2", "- Task: no task\n"},
+		{"", "task", "", "- Task: no task\n"},
 	}
 	for _, c := range cases {
 		out := records.RenderLedger(records.Run{
 			Change:     "c",
-			Dispatches: []records.Dispatch{{Seq: 1, Role: "implementer", TaskID: c.task, Key: c.key}},
+			Dispatches: []records.Dispatch{{Seq: 1, Role: "implementer", TaskID: c.task, Kind: c.kind, Part: c.part, Key: "task-1-implementer"}},
 		})
 		if !strings.Contains(out, c.want) {
-			t.Errorf("task %q key %q: want %q in:\n%s", c.task, c.key, c.want, out)
+			t.Errorf("%+v: want %q in:\n%s", c, c.want, out)
 		}
 	}
 }

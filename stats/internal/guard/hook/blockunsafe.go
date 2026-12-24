@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tweety53/agents/stats/internal/caller"
 	"github.com/tweety53/agents/stats/internal/guard/core"
 )
 
@@ -36,8 +35,6 @@ import (
 // misses `sh -c`, eval and subshells and may block a quoted look-alike; widen it when a miss shows
 // up in a repo's reflog.
 //
-// It also records who sent each `flow` call (recordCallerAgent), writing nothing to stdout.
-//
 // Fails open: any unexpected input, git failure or internal fault exits 0 and lets the call through.
 func init() { hooks["block-unsafe-commands"] = blockUnsafeCommands }
 
@@ -63,7 +60,6 @@ func blockUnsafeCommands(env core.Env, payload map[string]any, stdout, _ io.Writ
 	if payload == nil {
 		return
 	}
-	recordCallerAgent(env, payload)
 	input, _ := payload["tool_input"].(map[string]any)
 	cwd := strOf(payload["cwd"])
 	if cwd == "" {
@@ -83,19 +79,6 @@ func blockUnsafeCommands(env core.Env, payload map[string]any, stdout, _ io.Writ
 	if reason != "" {
 		_, _ = io.WriteString(stdout, hookDenyJSON(reason))
 	}
-}
-
-// recordCallerAgent records a Bash call naming flow under its session and agent (caller.Record,
-// under $HOME/.cache/flow/caller-agent): subagents share their parent's session id and only a hook
-// payload names the agent, so the `flow` process finds its sender here. The main thread records
-// as "". Never fails the call.
-func recordCallerAgent(env core.Env, payload map[string]any) {
-	input, _ := payload["tool_input"].(map[string]any)
-	command := strOf(input["command"])
-	if env.Getenv == nil || payload["tool_name"] != "Bash" || !strings.Contains(command, "flow") {
-		return
-	}
-	_ = caller.Record(caller.Dir(env.Getenv("HOME")), strOf(payload["session_id"]), strOf(payload["agent_id"]), command)
 }
 
 // bucBashDenial is the reason command is refused, else "". agent is the payload's agent_id, "" for

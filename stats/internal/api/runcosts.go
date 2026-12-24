@@ -41,51 +41,21 @@ var (
 	modelIDPattern     = regexp.MustCompile(`^(?:claude-)?([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$`)
 	modelFamilyPattern = regexp.MustCompile(`^(?:claude-)?([a-z]+)`)
 	flowEffortPattern  = regexp.MustCompile(`^flow-(low|medium|high|xhigh)$`)
-	pairEffortPattern  = regexp.MustCompile(`@(\w+)$|flow-(?:planner-)?(\w+)$`)
-	panelKeyPattern    = regexp.MustCompile(`^panel-(\d+)-[a-z][a-z0-9+-]*$`)
 )
 
-// unrecordedRoles names an unrecorded agent's role by its description's lead; first match wins.
-var unrecordedRoles = []struct {
-	lead *regexp.Regexp
-	role string
-}{
-	{regexp.MustCompile(`^(fix|rebaseline|recommit)\b`), "fixer"},
-	{regexp.MustCompile(`^pipeline-fix\b`), "pipeline-fix"},
-	{regexp.MustCompile(`^runner\b`), "runner"},
-	{regexp.MustCompile(`^live[ -]check\b`), "live-check"},
-	{regexp.MustCompile(`^panel-\d.*\bre-?run\b`), "panel-rerun"},
-	{regexp.MustCompile(`^panel-\d`), "panel-reviewer"},
-	{regexp.MustCompile(`^operator-\d`), "operator-asked"},
-	{regexp.MustCompile(`^designer-\d`), "designer"},
-	{regexp.MustCompile(`^visual-verify-\d`), "visual-verifier"},
-	{regexp.MustCompile(`^qa-\d`), "qa-tester"},
-	{regexp.MustCompile(`^graph-check-\d`), "graph-checker"},
-	{regexp.MustCompile(`^self-review-.*-pass\b`), "self-review-pass"},
-}
-
-// runCostInput is what the run page's attribution reads. The sub rows are the
-// self-review-<change> sub-run's, its open ones already closed for a finished
-// change; policy is each role's base pairs.
+// runCostInput is what the run page's attribution reads.
 type runCostInput struct {
-	change        string
-	runs          []store.StageRun
-	dispatches    []records.Dispatch
-	subRuns       []store.StageRun
-	subDispatches []records.Dispatch
-	headless      []store.HeadlessRow
-	policy        map[string][]string
+	runs       []store.StageRun
+	dispatches []records.Dispatch
+	headless   []store.HeadlessRow
 }
 
 type runCosts struct {
-	Main panelCost `json:"main"`
-	// SelfReview is nil on a sub-run's own page, whose Main panel holds every phase.
-	SelfReview *panelCost `json:"selfReview"`
-	// PanelDispatches are rows rebuilt for the Decisions panel only.
-	PanelDispatches []records.Dispatch `json:"panelDispatches"`
-	// Steps are the change's and its sub-run's dispatches, each with the phase
+	Main       panelCost `json:"main"`
+	SelfReview panelCost `json:"selfReview"`
+	// Steps are the change's dispatches, each with the phase
 	// stage it ran in, by start; a dispatch outside every phase is left out.
-	// Each refers to its row in the payload's dispatches (or the sub-run's)
+	// Each refers to its row in the payload's dispatches
 	// rather than repeating it.
 	Steps []phaseStep `json:"steps"`
 	// Models names each model alias the rows carry by its version.
@@ -93,25 +63,23 @@ type runCosts struct {
 }
 
 // phaseStep is one dispatch as a step of the stage run it ran under: the
-// index of its row in the change's dispatches, or in the self-review sub-run's
-// when Sub. Effort is the one it really ran on: the row's unless "default",
+// index of its row in the change's dispatches. Effort is the one it really ran on: the row's unless "default",
 // else the harvester's.
 type phaseStep struct {
 	Dispatch int    `json:"dispatch"`
-	Sub      bool   `json:"sub,omitempty"`
 	Stage    string `json:"stage"`
 	Effort   string `json:"effort,omitempty"`
 }
 
 // panelCost is one work panel's header cost and the lines under it.
 type panelCost struct {
-	Cost         *float64         `json:"cost"`
-	Planner      *plannerCost     `json:"planner"`
-	Roles        []runRoleCost    `json:"roles"`
-	Unrecorded   []unrecordedCost `json:"unrecorded"`
-	Headless     []headlessCost   `json:"headless"`
-	Unattributed *float64         `json:"unattributed"`
-	Main         *float64         `json:"main"`
+	Cost         *float64        `json:"cost"`
+	Planner      *plannerCost    `json:"planner"`
+	Roles        []runRoleCost   `json:"roles"`
+	Unrecorded   *unrecordedCost `json:"unrecorded"`
+	Headless     []headlessCost  `json:"headless"`
+	Unattributed *float64        `json:"unattributed"`
+	Main         *float64        `json:"main"`
 }
 
 type plannerCost struct {
@@ -140,8 +108,8 @@ type roleFailure struct {
 	Cause   string `json:"cause,omitempty"`
 }
 
+// unrecordedCost is the spend of the priced agents no dispatch row claims.
 type unrecordedCost struct {
-	Role   string  `json:"role"`
 	Count  int     `json:"count"`
 	Models string  `json:"models"`
 	Cost   float64 `json:"cost"`
@@ -156,7 +124,7 @@ type headlessCost struct {
 
 type residual struct {
 	unattributed *float64
-	unrecorded   []unrecordedCost
+	unrecorded   *unrecordedCost
 	main         *float64
 }
 
@@ -174,7 +142,6 @@ type runSummary struct {
 // costStep is one dispatch as a step of a phase.
 type costStep struct {
 	index        int
-	sub          bool
 	stage        string
 	selfReview   bool
 	agentID      string
@@ -233,31 +200,23 @@ func summarizeCosts(rows []store.CostPerChangeRow) runSummary {
 
 // attributeRunCosts builds the run page's work panels from the change's rows.
 func attributeRunCosts(in runCostInput) runCosts {
-	steps := append(phaseSteps(in.runs, in.dispatches, false), phaseSteps(in.subRuns, in.subDispatches, true)...)
-	slices.SortStableFunc(steps, func(a, b costStep) int { return a.startedAt.Compare(b.startedAt) })
-	out := runCosts{PanelDispatches: panelBucketDispatches(in.runs, in.dispatches), Steps: []phaseStep{}, Models: map[string]string{}}
-	versionOf := versionResolver(steps, slices.Concat(in.runs, in.subRuns))
+	steps := phaseSteps(in.runs, in.dispatches)
+	out := runCosts{Steps: []phaseStep{}, Models: map[string]string{}}
+	versionOf := versionResolver(steps, in.runs)
 	for _, d := range steps {
-		out.Steps = append(out.Steps, phaseStep{Dispatch: d.index, Sub: d.sub, Stage: d.stage, Effort: d.effort})
+		out.Steps = append(out.Steps, phaseStep{Dispatch: d.index, Stage: d.stage, Effort: d.effort})
 	}
-	for _, d := range slices.Concat(in.dispatches, in.subDispatches, out.PanelDispatches) {
+	for _, d := range in.dispatches {
 		if d.Model != "" {
 			out.Models[d.Model] = versionOf(d.Model)
 		}
 	}
-	if strings.HasPrefix(in.change, selfReviewPrefix) {
-		out.Main = panelCosts(in.runs, steps, in.headless, in.policy)
-		return out
-	}
 	var mainRuns, srRuns []store.StageRun
 	for _, r := range in.runs {
-		if r.Stage != selfReviewStage {
-			mainRuns = append(mainRuns, r)
-		}
-	}
-	for _, r := range slices.Concat(in.runs, in.subRuns) {
 		if r.Stage == selfReviewStage {
 			srRuns = append(srRuns, r)
+		} else {
+			mainRuns = append(mainRuns, r)
 		}
 	}
 	var mainSteps, srSteps []costStep
@@ -268,15 +227,14 @@ func attributeRunCosts(in runCostInput) runCosts {
 			mainSteps = append(mainSteps, d)
 		}
 	}
-	out.Main = panelCosts(mainRuns, mainSteps, in.headless, in.policy)
-	sr := panelCosts(srRuns, srSteps, nil, in.policy)
-	out.SelfReview = &sr
+	out.Main = panelCosts(mainRuns, mainSteps, in.headless)
+	out.SelfReview = panelCosts(srRuns, srSteps, nil)
 	return out
 }
 
 // panelCosts is one panel's lines, which add up to its header cost. headless
 // calls run outside every stage run: the panel given them adds them to it.
-func panelCosts(runs []store.StageRun, steps []costStep, headless []store.HeadlessRow, policy map[string][]string) panelCost {
+func panelCosts(runs []store.StageRun, steps []costStep, headless []store.HeadlessRow) panelCost {
 	versionOf := versionResolver(steps, runs)
 	lines := headlessRoles(headless, versionOf)
 	var cost *float64
@@ -288,8 +246,7 @@ func panelCosts(runs []store.StageRun, steps []costStep, headless []store.Headle
 	}
 	// Costs are these runs' own priced buckets, so the lines add up to the header.
 	costs := dispatchCosts(runs)
-	res := residualCosts(runs, steps, costs, policy)
-	roles, unrecorded := mergeUnrecorded(roleSummary(steps, costs, versionOf), res.unrecorded)
+	res := residualCosts(runs, steps, costs)
 	planner := plannerLine(runs, steps)
 	// The planner's share leaves the "main session" line, so the lines still add up to the header.
 	var main *float64
@@ -300,7 +257,7 @@ func panelCosts(runs []store.StageRun, steps []costStep, headless []store.Headle
 		}
 		main = shown(left)
 	}
-	return panelCost{Cost: cost, Planner: planner, Roles: roles, Unrecorded: unrecorded, Headless: lines, Unattributed: res.unattributed, Main: main}
+	return panelCost{Cost: cost, Planner: planner, Roles: roleSummary(steps, costs, versionOf), Unrecorded: res.unrecorded, Headless: lines, Unattributed: res.unattributed, Main: main}
 }
 
 func shown(v float64) *float64 {
@@ -313,8 +270,8 @@ func shown(v float64) *float64 {
 // phaseSteps makes each dispatch a step of the phase whose stage run was the
 // latest to start at or before it (dispatches carry no stage run id), comparing
 // to the millisecond the page reads. Each step keeps its row's index in
-// dispatches; sub marks the self-review sub-run's.
-func phaseSteps(runs []store.StageRun, dispatches []records.Dispatch, sub bool) []costStep {
+// dispatches.
+func phaseSteps(runs []store.StageRun, dispatches []records.Dispatch) []costStep {
 	byStart := slices.Clone(runs)
 	slices.SortStableFunc(byStart, func(a, b store.StageRun) int { return cmp.Compare(a.StartedAt.UnixMilli(), b.StartedAt.UnixMilli()) })
 	order := make([]int, len(dispatches))
@@ -341,7 +298,7 @@ func phaseSteps(runs []store.StageRun, dispatches []records.Dispatch, sub bool) 
 			effort = stringKey(m, "effort")
 		}
 		out = append(out, costStep{
-			index: i, sub: sub, stage: stage,
+			index: i, stage: stage,
 			selfReview: stage == selfReviewStage,
 			agentID:    d.AgentID, role: d.Role, key: d.Key,
 			model: d.Model, modelVersion: stringKey(m, "modelVersion"), effort: effort,
@@ -623,59 +580,6 @@ func headlessRoles(rows []store.HeadlessRow, versionOf func(string) string) []he
 	return out
 }
 
-// mergeUnrecorded folds each unrecorded role into the recorded line of the same
-// role, its pairs marked `unrecorded`; rest is the roles with no recorded line.
-func mergeUnrecorded(roles []runRoleCost, unrecorded []unrecordedCost) (merged []runRoleCost, rest []unrecordedCost) {
-	merged = slices.Clone(roles)
-	rest = []unrecordedCost{}
-	for _, u := range unrecorded {
-		i := slices.IndexFunc(merged, func(r runRoleCost) bool { return r.Role == u.Role })
-		if i < 0 {
-			rest = append(rest, u)
-			continue
-		}
-		r := &merged[i]
-		r.Count += u.Count
-		r.Models += ", " + strings.ReplaceAll(u.Models, ", ", " unrecorded, ") + " unrecorded"
-		r.Cost = addKnown(r.Cost, &u.Cost)
-	}
-	return merged, rest
-}
-
-// unrecordedRole is the role of an agent no dispatch row claims, never its description.
-func unrecordedRole(desc, agentType string) string {
-	d := strings.ToLower(strings.TrimSpace(desc))
-	if agentType == "Explore" || strings.HasPrefix(d, "explor") {
-		return "explorer"
-	}
-	for _, r := range unrecordedRoles {
-		if r.lead.MatchString(d) {
-			return r.role
-		}
-	}
-	return "other"
-}
-
-// policyEffort is the one effort the policy gives role on a model family, empty when it gives several or none.
-func policyEffort(policy map[string][]string, role, family string) string {
-	efforts := map[string]bool{}
-	last := ""
-	for _, pair := range policy[role] {
-		if !strings.HasPrefix(pair, family+"/") {
-			continue
-		}
-		last = ""
-		if m := pairEffortPattern.FindStringSubmatch(pair); m != nil {
-			last = m[1] + m[2]
-		}
-		efforts[last] = true
-	}
-	if len(efforts) != 1 {
-		return ""
-	}
-	return last
-}
-
 func flowEffort(agentType string) string {
 	if m := flowEffortPattern.FindStringSubmatch(agentType); m != nil {
 		return m[1]
@@ -693,45 +597,10 @@ func claimedAgents[T any](rows []T, id func(T) string) map[string]bool {
 	return out
 }
 
-// panelBucketDispatches rebuilds the panel reviewers no dispatch row was
-// recorded for from their priced buckets, whose description leads with the
-// panel key. For the Decisions panel only: the cost lines already count these
-// buckets. A bucket carries no start time, so StartedAt is the epoch plus the
-// key's round in seconds, which orders the rows by round. Ids are negative: no
-// row's own.
-func panelBucketDispatches(runs []store.StageRun, dispatches []records.Dispatch) []records.Dispatch {
-	claimed := claimedAgents(dispatches, func(d records.Dispatch) string { return d.AgentID })
-	out := []records.Dispatch{}
-	for _, r := range runs {
-		for _, b := range dispatchBuckets(r.Metrics) {
-			words := strings.Fields(stringKey(b.bag, "description"))
-			model := stringKey(b.bag, "model")
-			if len(words) == 0 || claimed[b.agentID] || model == "" {
-				continue
-			}
-			m := panelKeyPattern.FindStringSubmatch(words[0])
-			if m == nil {
-				continue
-			}
-			round, err := strconv.ParseInt(m[1], 10, 64)
-			if err != nil {
-				continue
-			}
-			claimed[b.agentID] = true
-			out = append(out, records.Dispatch{
-				ID: int64(-(len(out) + 1)), AgentID: b.agentID, Key: words[0], Role: "reviewer", Model: model,
-				Effort: flowEffort(stringKey(b.bag, "agent_type")), StartedAt: time.Unix(round, 0).UTC(),
-			})
-		}
-	}
-	slices.SortStableFunc(out, func(a, b records.Dispatch) int { return a.StartedAt.Compare(b.StartedAt) })
-	return out
-}
-
 // residualCosts is what a panel's recorded lines leave of its cost: the priced
-// agents no dispatch row claims, by role, then the main session's own turns
+// agents no dispatch row claims, in one line, then the main session's own turns
 // (the runs' cost no bucket carries).
-func residualCosts(runs []store.StageRun, steps []costStep, costs agentCosts, policy map[string][]string) residual {
+func residualCosts(runs []store.StageRun, steps []costStep, costs agentCosts) residual {
 	var header *float64
 	// A run with no measured header cost holds buckets the header never counted: they are no part of
 	// the main session's share, whose header is the other runs' alone (else it reads negative).
@@ -753,13 +622,8 @@ func residualCosts(runs []store.StageRun, steps []costStep, costs agentCosts, po
 			unattributed += costs.by[id]
 		}
 	}
-	type group struct {
-		count  int
-		cost   float64
-		models tally
-	}
-	var roles []string
-	byRole := map[string]*group{}
+	var unrecorded *unrecordedCost
+	var models tally
 	// An agent whose usage spans several runs has a bucket in each; costs holds its total, so it counts once.
 	seen := map[string]bool{}
 	for _, r := range runs {
@@ -769,40 +633,24 @@ func residualCosts(runs []store.StageRun, steps []costStep, costs agentCosts, po
 				continue
 			}
 			seen[b.agentID] = true
-			desc := b.agentID
-			if v := b.bag["description"]; v != nil {
-				desc = fmt.Sprint(v)
+			if unrecorded == nil {
+				unrecorded = &unrecordedCost{}
 			}
-			agentType := stringKey(b.bag, "agent_type")
-			role := unrecordedRole(desc, agentType)
-			g := byRole[role]
-			if g == nil {
-				g = &group{}
-				byRole[role] = g
-				roles = append(roles, role)
-			}
-			g.count++
-			g.cost += cost
+			unrecorded.Count++
+			unrecorded.Cost += cost
 			model := "unknown"
 			if mv := cmp.Or(stringKey(b.bag, "modelVersion"), stringKey(b.bag, "model")); mv != "" {
-				// The effort rides in a flow agent's type (`flow-low`); an Explore or flow-planner agent's
-				// is set on the call and not recorded.
-				effort := flowEffort(agentType)
-				if family := modelFamilyPattern.FindStringSubmatch(mv); effort == "" && role == "explorer" && family != nil {
-					effort = policyEffort(policy, "explorer", family[1])
-				}
 				model = formatModel(mv)
-				if effort != "" {
+				// The effort rides in a flow agent's type (`flow-low`); any other agent's is set on the call and not recorded.
+				if effort := flowEffort(stringKey(b.bag, "agent_type")); effort != "" {
 					model += " · " + effort
 				}
 			}
-			g.models.add(model)
+			models.add(model)
 		}
 	}
-	unrecorded := make([]unrecordedCost, 0, len(roles))
-	for _, role := range roles {
-		g := byRole[role]
-		unrecorded = append(unrecorded, unrecordedCost{Role: role, Count: g.count, Cost: g.cost, Models: g.models.String()})
+	if unrecorded != nil {
+		unrecorded.Models = models.String()
 	}
 	out := residual{unattributed: shown(unattributed), unrecorded: unrecorded}
 	if header != nil {
@@ -836,7 +684,7 @@ func plannerLine(runs []store.StageRun, steps []costStep) *plannerCost {
 		}
 		pairs.add(pair)
 		one := []store.StageRun{r}
-		line.Cost = addKnown(line.Cost, residualCosts(one, steps, dispatchCosts(one), nil).main)
+		line.Cost = addKnown(line.Cost, residualCosts(one, steps, dispatchCosts(one)).main)
 		line.Running = line.Running || r.EndedAt == nil
 	}
 	if line.Count == 0 {

@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/tweety53/agents/stats/internal/guard/core"
-	"github.com/tweety53/agents/stats/internal/records"
 )
 
 var (
@@ -21,6 +20,12 @@ var (
 		"Minor":     regexp.MustCompile(`(?m)^Minor: (\d+)\s*$`),
 	}
 )
+
+// namesSlot reports whether a report file's slot part is slot itself, or slot
+// with a "-" suffix (-retry, -<repo>).
+func namesSlot(part, slot string) bool {
+	return slot != "" && (part == slot || strings.HasPrefix(part, slot+"-"))
+}
 
 // UnrecordedPanelFindings returns one reason per panel report under
 // worktree's .flow/changes/<name>/ that declares more findings (its Critical, Important
@@ -63,7 +68,7 @@ func UnrecordedPanelFindings(worktree, name string, findings []byte) ([]string, 
 		}
 		recorded := 0
 		for _, f := range all {
-			if f.Round == round && records.PanelKeyNamesSlot(key, f.Slot) {
+			if f.Round == round && namesSlot(m[2], f.Slot) {
 				recorded++
 			}
 		}

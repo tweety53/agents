@@ -35,17 +35,13 @@ import (
 // idempotent and what DispatchEnd closes the row by, and both properties
 // need the same thing of it: a value a *re-run* reproduces exactly. The
 // caller writes it as a literal, so a write re-run after a lost response
-// arrives carrying the identical key and updates the row the first attempt
+// arrives carrying the identical key and returns the row the first write
 // inserted rather than inserting a second row for one logical dispatch.
 // Seq cannot serve this purpose -- the store allocates it, so a caller
 // whose response was lost has never seen one.
 //
-// An empty Key is "not labelled": the store's uniqueness is enforced over
-// (change, session token, key), and SQL's NULLs-distinct rule means an
-// unlabelled row conflicts with nothing, including another unlabelled
-// row. Such a row can be inserted but never deduplicated and never closed
-// by DispatchEnd, which is why `flow record dispatch begin` requires
-// the flag.
+// An empty Key is "not labelled": DispatchEnd cannot close such a row, which
+// is why `flow record dispatch begin` requires the flag.
 //
 // AgentID is the harness's own identifier for the subagent this dispatch
 // dispatched, where the harness exposes one. It is what separates two
@@ -75,8 +71,7 @@ import (
 // SessionID is the harness session the begin ran in, from
 // CLAUDE_CODE_SESSION_ID. It binds the row to its
 // session where no stage run carries SessionToken -- a fix run that marks
-// no stage -- so an inline row still takes the parent's main-thread usage
-// (KAN-967). It is written at begin and never read back.
+// no stage (KAN-967). It is written at begin and never read back.
 type Dispatch struct {
 	ID         int64  `json:"id"`
 	AgentID    string `json:"agentId,omitempty"`
@@ -86,13 +81,18 @@ type Dispatch struct {
 	TaskID     string `json:"taskId,omitempty"`
 	Role       string `json:"role"`
 	Slot       string `json:"slot,omitempty"`
-	Model      string `json:"model"`
-	Effort     string `json:"effort,omitempty"`
-	CommitSHA  string `json:"commitSha,omitempty"`
-	// Supersedes is begin-only input, never a column: the agent id of a
-	// stopped attempt whose row, ended aborted under Key, moves to
-	// <Key>-stopped-<seq> so this begin records the restart as its own row.
-	Supersedes string `json:"supersedes,omitempty"`
+	// Kind, Round and Part are what Key says (ParseKey), set when the row is
+	// begun. Round is nil where the kind has none; Part tells apart parallel
+	// workers of one round. Kind is "other" on old rows no kind covers.
+	Kind  string `json:"kind,omitempty"`
+	Round *int   `json:"round,omitempty"`
+	Part  string `json:"part,omitempty"`
+	// Attempt counts the rows of one key, session token and request, from 1:
+	// a begin after the latest one ended is the next. The store sets it.
+	Attempt   int    `json:"attempt,omitempty"`
+	Model     string `json:"model"`
+	Effort    string `json:"effort,omitempty"`
+	CommitSHA string `json:"commitSha,omitempty"`
 	// Request is the /flow-interactive request an operator-asked dispatch
 	// ran for (-request); nil on every other row (kan-1081 self-review, F5).
 	Request      *int            `json:"request,omitempty"`
@@ -106,10 +106,6 @@ type Dispatch struct {
 	// Retimed is the audit a retime of the row leaves; nil on a row never
 	// retimed.
 	Retimed *Retime `json:"retimed,omitempty"`
-	// TimeSplit is the agent transcript's harvest.TimeSplit inside the
-	// row's window, as stored in time_split (0001_schema.sql);
-	// nil where none was stored.
-	TimeSplit json.RawMessage `json:"timeSplit,omitempty"`
 }
 
 // Retime is a retimed dispatch row's audit (decision retime-jsonb-drop-old):
@@ -164,54 +160,22 @@ type Retime struct {
 // own last-write-wins semantics -- an end that records another outcome with
 // no cause clears it -- so a row never keeps claiming a block its outcome
 // no longer reports (KAN-510).
-//
-// Tokens is the usage the caller reports for a same-session (inline)
-// dispatch (KAN-525). Where the harness writes a transcript, the harvester
-// credits an `inline` row with the parent's main-thread usage inside its
-// window; on a harness that writes none, a dispatch that ran in the parent
-// session itself -- an inline implementer -- would
-// otherwise carry an empty bag and read "not measured" forever, and the
-// caller, which did the work, reports it here at close. It is optional
-// and nil means "not reported": the ordinary case for every subagent
-// dispatch, whose figures still come from the transcript. The figures are
-// the caller's own statement, never verified here -- the store stamps the
-// row so a rendered ledger can say whose statement a token line is.
 type DispatchEnd struct {
 	SessionToken string `json:"sessionToken"`
 	Key          string `json:"key"`
 	// Request names which /flow-interactive request's row under Key ends,
-	// as Dispatch.Request: one key holds a row per request. Nil ends the
-	// row whose agent is AgentID, else the open one, else the latest.
-	Request   *int         `json:"request,omitempty"`
-	CommitSHA string       `json:"commitSha,omitempty"`
-	Outcome   string       `json:"outcome,omitempty"`
-	Cause     string       `json:"cause,omitempty"`
-	EndedAt   time.Time    `json:"endedAt"`
-	AgentID   string       `json:"agentId,omitempty"`
-	Tokens    *TokenReport `json:"tokens,omitempty"`
-	// CommitAt is the commit's committer time, as the CLI read it.
-	CommitAt *time.Time `json:"commitAt,omitempty"`
+	// as Dispatch.Request. Nil matches any request. Among the attempts, the
+	// one whose agent is AgentID ends, else the latest.
+	Request   *int      `json:"request,omitempty"`
+	CommitSHA string    `json:"commitSha,omitempty"`
+	Outcome   string    `json:"outcome,omitempty"`
+	Cause     string    `json:"cause,omitempty"`
+	EndedAt   time.Time `json:"endedAt"`
+	AgentID   string    `json:"agentId,omitempty"`
 	// ReEnd lets EndDispatch overwrite a closed row's ended_at. Only
 	// api.ApplyDispatchEndAt sets it, on its transcript restamp; no HTTP
 	// body can (kan-1044 self-review, F1-a).
 	ReEnd bool `json:"-"`
-	// StartedAt is an inline row's start the CLI derived from the commits,
-	// as the back-fill does; the store moves an inline row's start to it
-	// when it is earlier, never later (kan-1044 self-review, F1-b).
-	StartedAt *time.Time `json:"startedAt,omitempty"`
-}
-
-// TokenReport is the token usage a caller reports for a same-session
-// (inline) dispatch on `flow record dispatch end` (KAN-525): the four
-// figures the ledger's token line renders, under the metrics bag's own
-// snake_case names. Every field is a plain int64 with no omitempty
-// deliberately -- a reported zero is a reported figure, never an omitted
-// one, and a bag this marshals into always carries exactly the four keys.
-type TokenReport struct {
-	Input         int64 `json:"input"`
-	Output        int64 `json:"output"`
-	CacheRead     int64 `json:"cache_read"`
-	CacheCreation int64 `json:"cache_creation"`
 }
 
 // Finding is one review-panel finding. Ref is unique per change, not per

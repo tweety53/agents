@@ -47,7 +47,7 @@
 //
 // RECORDING. A run is no agent dispatch: flow-guard records it as its own
 // guard run, and <change> names the change it is counted under
-// (core.RecordChange), which run timings show as `lint & test`.
+// (core.RecordChange).
 //
 // OUTPUT, one block per command in list order: `- `<command>` — exit <n>`, then
 // its output indented two spaces (past 20 lines the last 20, after `(truncated

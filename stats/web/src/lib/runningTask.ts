@@ -1,7 +1,6 @@
 import type { StateBoardRow } from "../api";
-import { describeDispatch } from "./describeDispatch";
 
-/** What a running dispatch -- main's inline one first, then a subagent's -- works on: its plan task as "Task 6: <title>"; else, only between stages (where no stage name says it), the first dispatch's key in plain words; null otherwise. */
+/** What a running dispatch -- main's inline one first, then a subagent's -- works on: its plan task as "Task 6: <title>"; else, only between stages (where no stage name says it), what the first dispatch does; null otherwise. */
 export function runningTask(row: StateBoardRow): string | null {
   const ds = [...(row.subagents ?? [])].sort((a, b) => Number(!a.inline) - Number(!b.inline));
   for (const d of ds) {
@@ -9,7 +8,7 @@ export function runningTask(row: StateBoardRow): string | null {
     const t = n === undefined ? undefined : row.tasks?.find((t) => t.n === n);
     if (t) return `Task ${t.n}: ${t.title}`;
   }
-  return ds[0] && row.currentStage === undefined ? describeDispatch(ds[0].key, ds[0].role) : null;
+  return ds[0] && row.currentStage === undefined ? ds[0].label : null;
 }
 
 /** Whether the open stage's agents have all finished, leaving main to wrap the stage up. */
@@ -17,8 +16,8 @@ export function agentsDone(row: StateBoardRow): boolean {
   return row.currentStage !== undefined && (row.openStageDispatches ?? 0) > 0 && (row.subagents ?? []).length === 0;
 }
 
-/** The plan task numbers a dispatch carries: its taskId's and its task-<ids> key's together (a group's taskId may name only its first), each id of a stored `+`-joined key apart (historical task groups; new runs key one task). */
-export function dispatchTasks(d: { taskId?: string; key?: string }): number[] {
-  const ids = `${d.taskId ?? ""}+${/^tasks?-([\d+]+)(?:-|$)/.exec(d.key ?? "")?.[1] ?? ""}`.split("+").filter(Boolean).map(Number);
+/** The plan task numbers a dispatch carries: its taskId's, and a task row's `part`, which holds the ids of one recorded without a taskId; each id of a `+`-joined group apart. */
+export function dispatchTasks(d: { taskId?: string; kind: string; part?: string }): number[] {
+  const ids = `${d.taskId ?? ""}+${d.kind === "task" ? (d.part ?? "") : ""}`.split("+").filter(Boolean).map(Number);
   return [...new Set(ids)];
 }

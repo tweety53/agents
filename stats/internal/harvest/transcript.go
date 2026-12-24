@@ -28,8 +28,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
-	"sort"
 	"strings"
 	"time"
 )
@@ -72,13 +70,6 @@ const recordTypeAssistant = "assistant"
 // cache-creation usage -- and is the fact store.Store.Price (via
 // attribute.go's Bucket) relies on to refuse pricing that portion rather
 // than guessing which rate applied.
-//
-// Every numeric field here is also split field-by-field by splitUsage
-// (attribute.go) when a record's usage is apportioned across concurrent
-// dispatches. A new numeric field MUST be added to splitUsage's
-// field list in the same change: one restated there compiles and tests
-// green but is silently excluded from apportioned shares, splitting every
-// apportioned record's spend without it.
 type Usage struct {
 	InputTokens              int64
 	CacheCreationInputTokens int64
@@ -157,14 +148,6 @@ type rawLine struct {
 	MessageCount      int64             `json:"messageCount"`
 	CompactMetadata   *rawCompactMeta   `json:"compactMetadata"`
 	ToolUseResult     *rawToolUseResult `json:"toolUseResult"`
-	IsCompactSummary  bool              `json:"isCompactSummary"`
-	IsMeta            bool              `json:"isMeta"`
-	RowSource         string            `json:"rowSource"`
-	// Origin is who wrote a user line: human for one typed, peer for a
-	// subagent's message, task-notification for a background task's.
-	Origin *struct {
-		Kind string `json:"kind"`
-	} `json:"origin"`
 }
 
 // rawToolUseResult is a user line's top-level "toolUseResult" object, the
@@ -228,9 +211,8 @@ func contentBlocks(raw json.RawMessage) []rawContentBlock {
 	return blocks
 }
 
-// rawContentBlock is the minimal shape ParseCommandRecords needs from one
-// entry of message.content -- just enough to recognise a Bash tool call
-// and read the literal command text it carries. Every
+// rawContentBlock is the minimal shape the parsers need from one
+// entry of message.content -- a tool call or its result. Every
 // other content block shape (text, thinking, tool_result, and whatever
 // else a message carries) decodes into the same struct and is simply
 // ignored by name, the same tolerance rawLine's own doc comment already
@@ -245,10 +227,7 @@ type rawContentBlock struct {
 	Content   json.RawMessage `json:"content"`
 }
 
-// rawBashInput is the one field ParseCommandRecords reads out of a Bash
-// tool_use block's "input" object -- the command text exactly as the
-// caller wrote it, before the shell expands anything (design.md's "the
-// session token is a literal, never a shell substitution").
+// rawBashInput is the command text of a Bash tool_use block's "input".
 type rawBashInput struct {
 	Command string `json:"command"`
 }
@@ -400,37 +379,13 @@ func assistantRecords(lines []decodedLine) []Record {
 	return out
 }
 
-// CommandRecord is one recorded shell command found in a transcript,
-// alongside the session it was recorded under -- the settle pass's input
-// (watcher.go) and nothing about token usage, which ParseAssistantRecords already covers separately from the
-// same bytes. SessionID is the same top-level "sessionId" every Record
-// also carries; Command is the Bash tool_use block's "input.command"
-// field, read verbatim, before the shell ever expands it.
-//
-// Line is the command's own line index within the complete bytes it was
-// parsed from (0-based, counting every line, not only ones that parse to
-// something -- transcriptLines is the one numbering rule all three
-// extraction passes share). No production reader consumes Line; it records
-// where an event sits in its file.
-type CommandRecord struct {
-	SessionID string
-	Command   string
-	Line      int
-	// Timestamp is the command line's own instant -- when the dispatcher
-	// issued the command, the same write the daemon stamps the dispatch
-	// row's started_at at. A command whose line carries no parsable
-	// timestamp is never a settle candidate.
-	Timestamp time.Time
-}
-
 // AgentLaunch is one async agent launch's tool result as the watcher reads it
 // out of a parent transcript: a user-type line whose top-level
 // "toolUseResult" object carries a non-empty "agentId" and the status
 // "async_launched" (both confirmed against a live parent transcript
 // before this parser was written, not assumed). SessionID is the
 // dispatching session's own id and Line the launch line's index within
-// the complete bytes, CommandRecord.Line's counterpart in the begin/launch
-// pairing.
+// the complete bytes.
 //
 // AgentID is sent verbatim to whatever stores it -- never normalised,
 // never invented. A harness that reports no id produces no launch at all,
@@ -439,7 +394,6 @@ type CommandRecord struct {
 type AgentLaunch struct {
 	SessionID string
 	AgentID   string
-	Timestamp time.Time
 	Line      int
 	// LoopKey is the fix-loop dispatch key the launched prompt's own
 	// `Key:` line names (loopKeyPattern), empty for any other launch. A
@@ -457,9 +411,6 @@ type AgentLaunch struct {
 	// row's with its task ids, so either form names the row the launch
 	// belongs to.
 	Key string
-	// ToolUseID is the launching Agent call's id: a dispatch naming no key
-	// is begun under "agent-<id>" (flow-guard hook dispatch-tracker, dtKey).
-	ToolUseID string
 }
 
 // loopKeyPattern reads a fix-loop dispatch key off a launched prompt --
@@ -525,54 +476,9 @@ func decodeLines(complete []byte) []decodedLine {
 	return out
 }
 
-// ParseCommandRecords decodes every Bash tool_use command found in
-// complete's assistant lines. Unlike ParseAssistantRecords, it does not
-// require the line to carry a "usage" object: a mark's session token must
-// be discoverable from an assistant line even in the hypothetical case
-// that line's usage is absent, since nothing about session-token
-// resolution depends on token accounting. In the ordinary case both are
-// read from the same
-// bytes in the same pass (ReadNewRecords calls both), so this is not a
-// second read of the file -- it is a second, independent extraction over
-// bytes already in memory.
-//
-// A content block that is not a Bash tool_use, or whose input does not
-// decode as {"command": "..."}, contributes nothing -- the same
-// tolerance the rest of this package extends to a transcript format it
-// only reads and never writes.
-func ParseCommandRecords(complete []byte) []CommandRecord {
-	return commandRecords(decodeLines(complete))
-}
-
-// commandRecords is ParseCommandRecords over lines decodeLines already read.
-func commandRecords(lines []decodedLine) []CommandRecord {
-	var out []CommandRecord
-	for _, d := range lines {
-		raw, lineIndex := d.raw, d.index
-		if raw.Type != recordTypeAssistant || raw.Message == nil {
-			continue
-		}
-		ts, _ := time.Parse(time.RFC3339Nano, raw.Timestamp)
-		for _, block := range d.blocks {
-			if block.Type != "tool_use" || block.Name != "Bash" || len(block.Input) == 0 {
-				continue
-			}
-			var input rawBashInput
-			if err := json.Unmarshal(block.Input, &input); err != nil {
-				continue
-			}
-			if input.Command == "" {
-				continue
-			}
-			out = append(out, CommandRecord{SessionID: raw.SessionID, Command: input.Command, Line: lineIndex, Timestamp: ts})
-		}
-	}
-	return out
-}
-
 // ParseAgentLaunches decodes every async agent launch found in complete's
 // user lines into an AgentLaunch, in file order, its Line field numbering
-// every line of complete the way ParseCommandRecords' does. A line that
+// every line of complete, blank ones included. A line that
 // is not a user line, carries no toolUseResult, carries one whose status
 // is not launchStatus or whose agentId is empty, or fails to decode as
 // JSON at all, contributes nothing -- the same tolerance the rest of this
@@ -594,31 +500,16 @@ func agentLaunches(lines []decodedLine) []AgentLaunch {
 		raw, lineIndex := d.raw, d.index
 		if raw.Type == "user" && raw.ToolUseResult != nil &&
 			raw.ToolUseResult.AgentID != "" && raw.ToolUseResult.Status == launchStatus {
-			ts, err := time.Parse(time.RFC3339Nano, raw.Timestamp)
-			if err == nil {
-				out = append(out, AgentLaunch{
-					SessionID: raw.SessionID,
-					AgentID:   raw.ToolUseResult.AgentID,
-					Timestamp: ts,
-					Line:      lineIndex,
-					LoopKey:   loopKey(raw.ToolUseResult.Prompt),
-					Key:       launchKey(raw.ToolUseResult.Description, raw.ToolUseResult.Prompt),
-					ToolUseID: toolResultID(d),
-				})
-			}
+			out = append(out, AgentLaunch{
+				SessionID: raw.SessionID,
+				AgentID:   raw.ToolUseResult.AgentID,
+				Line:      lineIndex,
+				LoopKey:   loopKey(raw.ToolUseResult.Prompt),
+				Key:       launchKey(raw.ToolUseResult.Description, raw.ToolUseResult.Prompt),
+			})
 		}
 	}
 	return out
-}
-
-// toolResultID is the tool_use_id of raw's tool_result block, or "".
-func toolResultID(d decodedLine) string {
-	for _, b := range d.blocks {
-		if b.Type == "tool_result" {
-			return b.ToolUseID
-		}
-	}
-	return ""
 }
 
 // taskDescriptionRE matches a task launch's description, "Task 13/13 (...)"
@@ -664,17 +555,11 @@ func firstWord(s string) string {
 	return ""
 }
 
-// Batch is one transcript read's results: the token records and Bash
-// commands, agent launches, the dispatch attempts that demonstrably failed
-// (a denied or errored Agent/Task tool result), and the agent tool_use ids still unresolved by any result --
-// the set a caller carries into the next read so a denial landing in a
-// later batch can still be joined to its tool call.
+// Batch is one transcript read's results: the token and signal records and
+// the agent launches.
 type Batch struct {
-	Records   []Record
-	Commands  []CommandRecord
-	Launches  []AgentLaunch
-	Denials   []time.Time
-	OpenCalls []string
+	Records  []Record
+	Launches []AgentLaunch
 	// AgentEnd and AgentActive are an Antigravity conversation's agent
 	// finishing, or acting after it finished, in this batch
 	// (antigravityAgentState); zero when it did neither.
@@ -688,76 +573,9 @@ type Batch struct {
 	NewOffset int64
 }
 
-// agentToolNames are the tool names whose tool_use dispatches a subagent,
-// confirmed against real Claude Code transcripts ("Agent", and "Task",
-// its historical name). Extend only with a transcript sample.
-var agentToolNames = []string{"Agent", "Task"}
-
-// ParseDispatchEvents decodes the dispatch-attempt facts from complete:
-// every async agent launch (ParseAgentLaunches' own extraction, returned
-// separately by ReadNewRecords), every denied or failed one -- a
-// tool_result carrying is_error whose tool_use_id names an
-// agentToolNames tool call, resolved within this batch or against
-// openAgentCalls carried from the previous read -- and the agent tool_use
-// ids no result in this batch resolved (stillOpen), which the caller
-// carries forward so a straddled call can still be joined.
-//
-// A denial is the fact that a begin's dispatch never launched: the
-// watcher uses it to retire the pending begin, so a begin whose launch
-// was denied can never claim a later dispatch's agent id. Only
-// agent-named tool calls count -- a denied Bash call says nothing about
-// any dispatch.
-func ParseDispatchEvents(complete []byte, openAgentCalls map[string]bool) (denials []time.Time, stillOpen []string) {
-	return dispatchEvents(decodeLines(complete), openAgentCalls)
-}
-
-// dispatchEvents is ParseDispatchEvents over lines decodeLines already read.
-func dispatchEvents(lines []decodedLine, openAgentCalls map[string]bool) (denials []time.Time, stillOpen []string) {
-	open := make(map[string]bool, len(openAgentCalls)+8)
-	for id, isAgent := range openAgentCalls {
-		if isAgent {
-			open[id] = true
-		}
-	}
-	for _, d := range lines {
-		raw := d.raw
-		switch raw.Type {
-		case recordTypeAssistant:
-			for _, block := range d.blocks {
-				if block.Type != "tool_use" || block.ID == "" || !slices.Contains(agentToolNames, block.Name) {
-					continue
-				}
-				open[block.ID] = true
-			}
-		case "user":
-			for _, block := range d.blocks {
-				if block.Type != "tool_result" || block.ToolUseID == "" {
-					continue
-				}
-				if _, known := open[block.ToolUseID]; !known {
-					continue
-				}
-				delete(open, block.ToolUseID)
-				if !block.IsError {
-					continue
-				}
-				if ts, err := time.Parse(time.RFC3339Nano, raw.Timestamp); err == nil {
-					denials = append(denials, ts)
-				}
-			}
-		}
-	}
-	for id := range open {
-		stillOpen = append(stillOpen, id)
-	}
-	sort.Strings(stillOpen)
-	return denials, stillOpen
-}
-
 // ReadNewRecords reads path from offset to EOF, splits off any partial
 // trailing line (SplitCompleteLines), decodes each complete line once, and
-// returns the assistant and signal records, Bash commands, agent launches and
-// dispatch-attempt facts found in it as a Batch alongside the byte offset a
+// returns the assistant and signal records and agent launches found in it as a Batch alongside the byte offset a
 // caller should persist as "consumed" -- offset + len(complete), never
 // len(raw): a partial final line must never be counted as read, or a restart
 // that catches it mid-write would skip the rest of that same line forever
@@ -767,7 +585,7 @@ func dispatchEvents(lines []decodedLine, openAgentCalls map[string]bool) (denial
 // watcher) is reported via ErrOffsetBeyondEOF rather than silently
 // reread from 0, which would double-count everything already attributed
 // from it under the old identity.
-func ReadNewRecords(path string, offset int64, openAgentCalls map[string]bool) (Batch, error) {
+func ReadNewRecords(path string, offset int64) (Batch, error) {
 	f, err := openAt(path, offset)
 	if err != nil {
 		return Batch{NewOffset: offset}, err
@@ -781,13 +599,9 @@ func ReadNewRecords(path string, offset int64, openAgentCalls map[string]bool) (
 
 	complete, _ := SplitCompleteLines(raw)
 	lines := decodeLines(complete)
-	denials, stillOpen := dispatchEvents(lines, openAgentCalls)
 	return Batch{
 		Records:   append(assistantRecords(lines), signalRecords(lines)...),
-		Commands:  commandRecords(lines),
 		Launches:  agentLaunches(lines),
-		Denials:   denials,
-		OpenCalls: stillOpen,
 		NewOffset: offset + int64(len(complete)),
 	}, nil
 }
@@ -877,12 +691,36 @@ func ReadDispatchMeta(transcriptPath string) (DispatchMeta, bool) {
 // transcript (.../subagents/agent-<id>.jsonl) -- the same directory rule
 // ReadDispatchMeta applies, exported for the watcher's batch routing
 // : a batch read from such a file names its own dispatch, so it
-// is credited by the file's agentId instead of being offered to the
-// window-inference pass. The path name is the authority here rather than
+// is credited by the file's agentId. The path name is the authority here rather than
 // the records' agentId field, because it is what exists even for a batch
 // carrying no records at all.
 func IsAgentTranscriptPath(transcriptPath string) bool {
 	return filepath.Base(filepath.Dir(transcriptPath)) == subagentsDirName
+}
+
+// AgentTranscriptPath is agentID's own transcript under root (the file
+// AgentToolCalls reads), looked for under session's directory when session
+// is known; found is false where none exists.
+func AgentTranscriptPath(root, session, agentID string) (path string, found bool, err error) {
+	dir := "*"
+	if session != "" {
+		dir = session
+	}
+	paths, err := filepath.Glob(filepath.Join(root, "*", dir, subagentsDirName, "agent-"+agentID+".jsonl"))
+	if err != nil || len(paths) == 0 {
+		return "", false, err
+	}
+	return paths[0], true, nil
+}
+
+// SessionTranscriptPath is session's own transcript, <session>.jsonl under
+// root; found is false where none exists.
+func SessionTranscriptPath(root, session string) (path string, found bool, err error) {
+	paths, err := filepath.Glob(filepath.Join(root, "*", session+".jsonl"))
+	if err != nil || len(paths) == 0 {
+		return "", false, err
+	}
+	return paths[0], true, nil
 }
 
 // AgentIDFromTranscriptPath returns the agentId a per-agent transcript's

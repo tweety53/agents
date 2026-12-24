@@ -94,10 +94,10 @@ func TestRecordWritePrintsOneLineAndExitsZero(t *testing.T) {
 	}{
 		{name: "dispatch", status: 201, method: "POST", path: "/kan-258/dispatches",
 			args: []string{"record", "dispatch", "begin", "-effort", "default", "-agent-id", "none", "-change", "kan-258", "-task", "6",
-				"-role", "implementer", "-model", "unknown (agent-defined)", "-key", "task-6-implementer", "-session-token", "mf-record-dispatch-ok"},
+				"-role", "implementer", "-model", "unknown (agent-defined)", "-key", "task-6", "-session-token", "mf-record-dispatch-ok"},
 			resp:   `{"id":7,"seq":3,"role":"implementer","model":"opus","startedAt":"2026-01-02T03:04:05Z"}`,
 			stdout: "recorded: dispatch 3\nRole: implementer\n",
-			want: map[string]any{"role": "implementer", "model": "unknown (agent-defined)", "taskId": "6", "key": "task-6-implementer",
+			want: map[string]any{"role": "implementer", "model": "unknown (agent-defined)", "taskId": "6", "key": "task-6",
 				"sessionToken": "mf-record-dispatch-ok", "startedAt": "0001-01-01T00:00:00Z"},
 			absent: []string{"commitSha", "outcome"}},
 		{name: "finding created", args: finding, status: 201, resp: `{"ref":"F1","dispatchSeq":2}`, stdout: "recorded: F1\n", method: "POST", path: "/kan-258/findings",
@@ -275,7 +275,7 @@ func dispatchBeginBody(t *testing.T, env testEnv, extra ...string) map[string]an
 	repo := recordRepo(t, "kan-327")
 	srv, reqs := wireDaemon(http.StatusCreated, `{"id":7,"seq":1,"role":"reviewer","model":"sonnet","startedAt":"2026-01-02T03:04:05Z"}`)
 	args := []string{"record", "dispatch", "begin", "-effort", "default", "-agent-id", "none", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-		"-change", "kan-327", "-role", "reviewer", "-model", "sonnet", "-key", "panel-1-principles", "-slot", "principles",
+		"-change", "kan-327", "-role", "reviewer", "-model", "sonnet", "-key", "panel-1-principles",
 		"-session-token", "mf-record-dispatch"}
 	if code, _, stderr := flowRun(env, append(args, extra...)...); code != 0 {
 		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr)
@@ -550,7 +550,7 @@ func TestRunRecordNextRound(t *testing.T) {
 		  "findings":[{"ref":"F1","round":2,"slot":"primary","severity":"Minor","note":"n","status":"fixed"}],
 		  "passes":[{"id":1,"round":4,"note":"a"},{"id":2,"round":1,"note":"b"}],
 		  "mutations":[{"id":1,"round":3,"path":"p","mutated":"m","test":"t"}]}`, http.StatusOK, "5"},
-		{"round: a dispatch row alone", "next-round", `{"change":"demo","dispatches":[{"seq":1,"role":"panel-rerun","key":"panel-6-primary"}],
+		{"round: a dispatch row alone", "next-round", `{"change":"demo","dispatches":[{"seq":1,"role":"panel-rerun","key":"panel-6-primary","kind":"panel","round":6}],
 		  "findings":[],"passes":[{"id":1,"round":4,"note":"a"}],"mutations":[]}`, http.StatusOK, "7"},
 		{"round: no rows", "next-round", ``, http.StatusNotFound, "0"},
 	} {
@@ -1073,17 +1073,17 @@ func dispatchCall(t *testing.T, env testEnv, verb string, extra ...string) (int,
 
 // TestRecordDispatchRefusesAnInventedAgentID pins kan-1009's unmeasured
 // rows: a dispatch label passed as -agent-id blocks the daemon's stamp, so
-// begin and end refuse anything but a harness id, inline or none.
+// begin and end refuse anything but a harness id or none.
 func TestRecordDispatchRefusesAnInventedAgentID(t *testing.T) {
 	t.Parallel()
 	env := newTestEnv(t)
-	for _, c := range []struct{ verb, id string }{{"begin", "task-11"}, {"end", "visual-verify"}} {
+	for _, c := range []struct{ verb, id string }{{"begin", "task-11"}, {"end", "visual-verify"}, {"begin", "inline"}, {"end", "inline"}} {
 		code, stderr, requests := dispatchCall(t, env, c.verb, "-key", "verify-gymie", "-agent-id", c.id)
 		if code != 2 || !strings.Contains(stderr, fmt.Sprintf("%q", c.id)) || !strings.Contains(stderr, "omit -agent-id") || requests != 0 {
 			t.Errorf("%s -agent-id %s: exit %d, %d requests, stderr %q; want exit 2, 0 requests, the value named and omit -agent-id", c.verb, c.id, code, requests, stderr)
 		}
 	}
-	for _, id := range []string{"a30f48a5e14b11392", "inline", "none"} {
+	for _, id := range []string{"a30f48a5e14b11392", "none"} {
 		if code, stderr, _ := dispatchCall(t, env, "begin", "-key", "verify-gymie", "-agent-id", id); code != 0 {
 			t.Errorf("begin -agent-id %s: exit %d, stderr %q; want 0", id, code, stderr)
 		}
@@ -1137,77 +1137,10 @@ func TestRequireChangeCheckoutAcceptsTheChangeBranch(t *testing.T) {
 	}
 }
 
-// recordServer serves *record on GET, records each POST body and answers it
-// as a written dispatch (kan-1044 self-review, F1-b).
-func recordServer(t *testing.T, record *string) (*inProc, *[]map[string]any) {
-	t.Helper()
-	var bodies []map[string]any
-	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/decisions") {
-			_, _ = w.Write([]byte("[]"))
-			return
-		}
-		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/stage-runs") {
-			_, _ = w.Write([]byte(`{"stageRuns":[{"startedAt":"2026-01-01T00:00:00Z"}]}`))
-			return
-		}
-		if r.Method == http.MethodGet {
-			if *record == "" {
-				w.WriteHeader(http.StatusInternalServerError)
-				return
-			}
-			_, _ = w.Write([]byte(*record))
-			return
-		}
-		raw, _ := readAll(r)
-		var b map[string]any
-		_ = json.Unmarshal(raw, &b)
-		bodies = append(bodies, b)
-		if !strings.HasSuffix(r.URL.Path, "/end") {
-			w.WriteHeader(http.StatusCreated) // a begin answers 201, as the store's does
-		}
-		_, _ = w.Write([]byte(`{"id":7,"seq":1,"role":"implementer","model":"opus"}`))
-	}))
-	return srv, &bodies
-}
-
-// TestRecordDispatchEndInlineDerivesItsStart pins kan-1044 self-review F1-b:
-// a completed end of an inline task implementer row with -commit sends the
-// start the back-fill would derive; a subagent row sends none.
-func TestRecordDispatchEndInlineDerivesItsStart(t *testing.T) {
-	t.Parallel()
-	env := newTestEnv(t)
-	env["CLAUDE_CODE_SESSION_ID"] = ""
-	repo := recordRepo(t, "kan-258")
-	fixtureCommit(t, repo, "2026-10-21T11:02:00Z")
-	sha := fixtureCommit(t, repo, "2026-10-21T11:10:31Z")
-	reviewer := `,{"key":"task-8-reviewer","agentId":"a2","role":"reviewer","outcome":"completed","startedAt":"2026-10-21T11:02:00Z","endedAt":"2026-10-21T11:06:00Z"}`
-	for _, tc := range []struct{ name, agent, other, want string }{
-		{"inline", "inline", "", "2026-10-21T11:02:00Z"},
-		{"subagent", "a1", "", ""},
-		{"inline after a reviewer", "inline", reviewer, "2026-10-21T11:06:00Z"},
-	} {
-		record := `{"change":"kan-258","dispatches":[{"key":"task-9-implementer","agentId":"` + tc.agent +
-			`","role":"implementer","sessionToken":"mf-end-derive","startedAt":"2026-10-21T11:10:25Z"}` + tc.other + `]}`
-		srv, bodies := recordServer(t, &record)
-		args := []string{"record", "dispatch", "end", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-			"-change", "kan-258", "-key", "task-9-implementer", "-session-token", "mf-end-derive",
-			"-outcome", "completed", "-commit", sha}
-		var stdout, stderr bytes.Buffer
-		if code := run(context.Background(), routedDeps(), args, env.get, strings.NewReader(""), &stdout, &stderr); code != 0 {
-			t.Fatalf("%s: exit %d; stderr:\n%s", tc.name, code, stderr.String())
-		}
-		got, _ := (*bodies)[0]["startedAt"].(string)
-		if len(*bodies) != 1 || got != tc.want {
-			t.Errorf("%s: bodies = %v, want startedAt %q", tc.name, *bodies, tc.want)
-		}
-	}
-}
-
 // TestRecordDispatchBeginPrintsTheLaunchLines pins decision
 // sr3-begin-prints-launch-lines: a live begin prints, after its recorded:
 // line, the row's description opening and, where the row decides it, its
-// Role line; a back-fill and an inline row print only the recorded: line.
+// Role line; a back-fill prints only the recorded: line.
 func TestRecordDispatchBeginPrintsTheLaunchLines(t *testing.T) {
 	t.Parallel()
 	repo := recordRepo(t, "kan-258", "kan-259")
@@ -1233,13 +1166,12 @@ func TestRecordDispatchBeginPrintsTheLaunchLines(t *testing.T) {
 		extra             []string
 		want              string
 	}{
-		{"kan-258", "implementer", "task-2-implementer", nil, "recorded: dispatch 7\ndescription: Task 2/3\nRole: implementer\n"},
-		{"kan-258", "fixer", "task-1-implementer-fix-1", nil, "recorded: dispatch 7\ndescription: Task 1/3\nRole: fixer\n"},
-		{"kan-259", "panel-reviewer", "panel-2-primary", []string{"-slot", "primary"}, "recorded: dispatch 7\ndescription: panel-2-primary\nRole: panel-reviewer\n"},
+		{"kan-258", "implementer", "task-2", nil, "recorded: dispatch 7\ndescription: Task 2/3\nRole: implementer\n"},
+		{"kan-259", "panel-reviewer", "panel-2-primary", nil, "recorded: dispatch 7\ndescription: panel-2-primary\nRole: panel-reviewer\n"},
 		{"kan-258", "fixer", "panel-fix-3", nil, "recorded: dispatch 7\ndescription: panel-fix-3\nRole: fixer\n"},
 		{"kan-258", "visual-verifier", "visual-verify-2", nil, "recorded: dispatch 7\ndescription: visual-verify-2\nRole: visual-verifier\n"},
-		{"kan-258", "implementer", "task-1-implementer", []string{"-started-at", "2026-10-30T09:00:00Z"}, "recorded: dispatch 7\n"},
-		{"kan-259", "implementer", "task-1-implementer", nil, "recorded: dispatch 7\nRole: implementer\n"},
+		{"kan-258", "implementer", "task-1", []string{"-started-at", "2026-10-30T09:00:00Z"}, "recorded: dispatch 7\n"},
+		{"kan-259", "implementer", "task-1", nil, "recorded: dispatch 7\nRole: implementer\n"},
 	} {
 		code, stdout, stderr := begin(c.change, c.role, c.key, c.extra...)
 		if code != 0 {
@@ -1334,7 +1266,7 @@ func TestRecordDispatchBeginWritesNoPassRow(t *testing.T) {
 			"-change", "kan-258", "-session-token", "mf-record-pass-row"}, args...), env.get, strings.NewReader(""), &stdout, &stderr)
 		return code, stdout.String() + stderr.String(), passes
 	}
-	panel := []string{"-role", "panel-reviewer", "-slot", "primary", "-model", "sonnet", "-effort", "low", "-key", "panel-4-primary"}
+	panel := []string{"-role", "panel-reviewer", "-model", "sonnet", "-effort", "low", "-key", "panel-4-primary"}
 	code, out, passes := begin(t, false, panel...)
 	if code != 0 || len(passes) != 0 || strings.Contains(out, "recorded: pass") {
 		t.Fatalf("panel begin: exit %d, passes %+v; output:\n%s", code, passes, out)
@@ -1373,7 +1305,7 @@ func TestRecordDispatchAdmitsFirstReviewAfterPlanningPassRows(t *testing.T) {
 	}))
 	var stdout, stderr bytes.Buffer
 	code := run(context.Background(), routedDeps(), []string{"record", "dispatch", "begin", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-		"-change", "kan-258", "-role", "reviewer", "-model", "opus", "-key", "panel-1-primary", "-slot", "primary",
+		"-change", "kan-258", "-role", "reviewer", "-model", "opus", "-key", "panel-1-primary",
 		"-session-token", "mf-record-merger", "-effort", "default"}, env.get, strings.NewReader(""), &stdout, &stderr)
 	if code != 0 || posts != 1 {
 		t.Errorf("exit %d, dispatch posts %d; want 0 and 1; stderr:\n%s", code, posts, stderr.String())
@@ -1602,8 +1534,7 @@ func TestRecordDispatchEndInfersChange(t *testing.T) {
 
 // The session token is the calling agent's: with no -session-token, a
 // dispatch end under Claude Code carries cc-<session>-<agent>, a subagent's
-// call (here named outright by -caller-agent) its own,
-// the main thread's "main" -- so an executor's marks never supersede its
+// call, named by -caller-agent, its own, the main thread's "main" -- so an executor's marks never supersede its
 // coordinator's. With no harness session it is still required.
 func TestRecordDispatchEndInfersCallerToken(t *testing.T) {
 	t.Parallel()
@@ -1632,7 +1563,9 @@ func TestRecordDispatchEndInfersCallerToken(t *testing.T) {
 }
 
 // A stage begin with no -session-token under Claude Code carries the calling
-// agent's token, not a per-mark one, so its next begin supersedes its own run.
+// agent's token, not a per-mark one: two agents of one session named by
+// -caller-agent carry two, so neither's begin supersedes the other's open run,
+// and a call naming none is the main thread's.
 func TestStageBeginInfersCallerToken(t *testing.T) {
 	t.Parallel()
 	wt := changeWorktree(t, "kan-13")
@@ -1640,13 +1573,23 @@ func TestStageBeginInfersCallerToken(t *testing.T) {
 	env["CLAUDE_CODE_SESSION_ID"] = "s-13"
 	st := &sessionStore{}
 	srv := st.server(t)
-	var stdout, stderr bytes.Buffer
-	if code := run(context.Background(), routedDeps(), []string{"-caller-agent", "b2", "stage", "begin", "-addr", srv.URL, "-timeout", "500ms", "-C", wt,
-		"-command", "/flow", "-stage", "flow.implement"}, env.get, strings.NewReader(""), &stdout, &stderr); code != 0 {
-		t.Fatalf("exit %d; stderr:\n%s", code, stderr.String())
-	}
-	if got := st.bodies[len(st.bodies)-1]["sessionToken"]; got != "cc-s-13-b2" {
-		t.Errorf("token = %v, want cc-s-13-b2", got)
+	for _, c := range []struct {
+		lead []string
+		want string
+	}{
+		{[]string{"-caller-agent", "operator-1"}, "cc-s-13-operator-1"},
+		{[]string{"-caller-agent", "operator-2"}, "cc-s-13-operator-2"},
+		{nil, "cc-s-13-main"},
+	} {
+		var stdout, stderr bytes.Buffer
+		args := append(c.lead, "stage", "begin", "-addr", srv.URL, "-timeout", "500ms", "-C", wt,
+			"-command", "/flow", "-stage", "flow.implement")
+		if code := run(context.Background(), routedDeps(), args, env.get, strings.NewReader(""), &stdout, &stderr); code != 0 {
+			t.Fatalf("%q: exit %d; stderr:\n%s", c.lead, code, stderr.String())
+		}
+		if got := st.bodies[len(st.bodies)-1]["sessionToken"]; got != c.want {
+			t.Errorf("%q: token = %v, want %s", c.lead, got, c.want)
+		}
 	}
 }
 
@@ -1869,14 +1812,8 @@ func TestRecordDispatchBeginChecksRoleAndTokenBeforeTheStore(t *testing.T) {
 //     footnote this flag exists to retire, and a -cause rides only beside
 //     blocked; -cause is environment, test-failure or missing-fixture (the
 //     recordRoles/recordEfforts precedent).
-//   - -closes-loop is gone: an unknown flag.
-//   - -tokens is key=value pairs of the known keys, each once and a
-//     non-negative number; under Claude Code (CLAUDE_CODE_SESSION_ID set)
-//     it is refused, since the harvester credits that row from the
-//     transcript and a report would overwrite it.
-//   - -commit is a full 40-hex sha; its committer time rides as commitAt,
-//     so the store can refuse an inline row begun after it (kan-1003), and a
-//     sha no worktree knows sends none.
+//   - -closes-loop and -tokens are gone: unknown flags.
+//   - -commit is a full 40-hex sha.
 //   - skipped is an outcome: run-verify-list ends an all-skipped run with
 //     it, and a refusal would leave that row open.
 func TestDispatchEndValidatesItsFlagsBeforeTheStore(t *testing.T) {
@@ -1905,7 +1842,6 @@ func TestDispatchEndValidatesItsFlagsBeforeTheStore(t *testing.T) {
 	type tc struct {
 		name   string
 		args   []string
-		claude bool           // CLAUDE_CODE_SESSION_ID set
 		wire   map[string]any // nil: refused with exit 2 before the store
 		naming []string
 		absent []string // keys the wire must not carry
@@ -1917,16 +1853,14 @@ func TestDispatchEndValidatesItsFlagsBeforeTheStore(t *testing.T) {
 		{name: "a cause beside no outcome", args: []string{"-cause", "environment"}},
 		{name: "blocked with a cause", args: []string{"-outcome", "blocked", "-cause", "environment"}, wire: map[string]any{"cause": "environment"}},
 		{name: "-closes-loop", args: []string{"-outcome", "completed", "-closes-loop"}, naming: []string{"closes-loop"}},
-		{name: "-tokens under Claude Code", args: []string{"-tokens", "input=1,output=2"}, claude: true, naming: []string{"-tokens", "CLAUDE_CODE_SESSION_ID"}},
-		{name: "-tokens outside Claude Code", args: []string{"-tokens", "input=1,cache-read=2"}, wire: map[string]any{"tokens": map[string]any{"input": 1.0, "output": 0.0, "cache_read": 2.0, "cache_creation": 0.0}}},
+		{name: "-tokens", args: []string{"-tokens", "input=1"}, naming: []string{"-tokens"}},
 		{name: "no optional flag", wire: map[string]any{"key": "visual-verify", "sessionToken": "ff-kan510-end-cause", "endedAt": "0001-01-01T00:00:00Z"},
-			absent: []string{"agentId", "tokens", "commitSha", "outcome"}},
+			absent: []string{"agentId", "commitSha", "outcome"}},
 		{name: "-agent-id given", args: []string{"-agent-id", "a0123456789abcdef"}, wire: map[string]any{"agentId": "a0123456789abcdef"}},
 		// "none" is the word for "the harness exposes no id"; it must reach the wire as an absent key, and an end that omits the flag must never clear an id begin recorded.
 		{name: "-agent-id none", args: []string{"-agent-id", "none"}, wire: map[string]any{}, absent: []string{"agentId"}},
 		{name: "an abbreviated commit", args: []string{"-commit", "99153ab4"}, naming: []string{"40"}},
-		{name: "an unknown full commit", args: []string{"-commit", "99153ab4" + strings.Repeat("0", 32)}, wire: map[string]any{}, absent: []string{"commitAt"}},
-		{name: "a known commit", args: []string{"-commit", known, "-outcome", "completed"}, wire: map[string]any{"commitAt": "2026-10-21T11:10:31Z", "commitSha": known, "outcome": "completed"}},
+		{name: "a full commit", args: []string{"-commit", known, "-outcome", "completed"}, wire: map[string]any{"commitSha": known, "outcome": "completed"}},
 	}
 	for _, o := range []string{"completed", "timed-out", "aborted"} {
 		cases = append(cases, tc{name: "a cause beside " + o, args: []string{"-outcome", o, "-cause", "environment"}})
@@ -1941,24 +1875,11 @@ func TestDispatchEndValidatesItsFlagsBeforeTheStore(t *testing.T) {
 		}
 		cases = append(cases, tc{name: "outcome " + o, args: args, wire: map[string]any{"outcome": o}})
 	}
-	for _, v := range []struct{ name, value string }{
-		{"no equals sign", "input"},
-		{"unknown key", "bandwidth=5"},
-		{"duplicate key", "input=1,input=2"},
-		{"negative", "input=-3"},
-		{"not a number", "input=many"},
-		{"missing value", "input="},
-	} {
-		cases = append(cases, tc{name: "-tokens " + v.name, args: []string{"-tokens", v.value}, naming: []string{"-tokens"}})
-	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			env := newTestEnv(t)
 			env["FLOW_STATE_DIR"] = t.TempDir()
 			env["CLAUDE_CODE_SESSION_ID"] = ""
-			if c.claude {
-				env["CLAUDE_CODE_SESSION_ID"] = "s"
-			}
 			mu.Lock()
 			beforeCalls, beforeEnds := calls, len(ends)
 			mu.Unlock()

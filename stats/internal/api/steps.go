@@ -1,15 +1,11 @@
 package api
 
 import (
+	"cmp"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"log/slog"
-	"net/http"
-	"regexp"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -17,108 +13,17 @@ import (
 	"github.com/tweety53/agents/stats/internal/store"
 )
 
-// maxAbstractSteps caps the derived step list so harnesses with a fixed
-// checklist limit (Antigravity's update_steps accepts at most 12 items)
-// can mirror flowd's answer verbatim.
+// maxAbstractSteps caps the derived step list, so a long run stays readable.
 const maxAbstractSteps = 12
 
 // StepDTO is one item of a change's derived abstract task list. Status uses
-// the closed set pending | in_progress | done | skipped | failed so both the
-// RunDetail panel and terminal harnesses render the same vocabulary.
+// the closed set pending | in_progress | done | skipped | failed.
 type StepDTO struct {
 	ID      string `json:"id"`
 	Title   string `json:"title"`
 	Status  string `json:"status"`
 	Detail  string `json:"detail,omitempty"`
 	Dynamic bool   `json:"dynamic,omitempty"`
-}
-
-// StepsResponse is the wire shape GET /api/v1/changes/{project}/{name}/steps answers.
-type StepsResponse struct {
-	ProjectKey  string    `json:"projectKey"`
-	Name        string    `json:"name"`
-	State       string    `json:"state"`
-	Interactive bool      `json:"interactive"`
-	Steps       []StepDTO `json:"steps"`
-}
-
-type stepsHandler struct {
-	changes     ChangeStore
-	stats       StatsStore
-	records     RecordStore
-	changeFiles ChangeFileStore
-	logger      *slog.Logger
-}
-
-func (h *stepsHandler) get(w http.ResponseWriter, r *http.Request) {
-	project := r.PathValue("project")
-	name := r.PathValue("name")
-	if project == "" || name == "" {
-		writeError(w, http.StatusBadRequest, "project and change name are required")
-		return
-	}
-
-	ctx := r.Context()
-	ch, err := h.changes.GetChange(ctx, project, name)
-	if err != nil {
-		if errors.Is(err, store.ErrChangeNotFound) {
-			writeError(w, http.StatusNotFound, fmt.Sprintf("change %s/%s not found", project, name))
-			return
-		}
-		h.logger.Error("get change for steps failed", "project", project, "change", name, "err", err)
-		writeError(w, http.StatusInternalServerError, "failed to load change")
-		return
-	}
-
-	stageRuns, _, err := h.stats.QueryStageRuns(ctx, store.StageRunFilter{ProjectKey: project, ChangeName: name})
-	if err != nil {
-		h.logger.Error("query stage runs for steps failed", "project", project, "change", name, "err", err)
-		writeError(w, http.StatusInternalServerError, "failed to load stage runs")
-		return
-	}
-
-	runRec, err := h.records.RunRecord(ctx, project, name)
-	if err != nil && !errors.Is(err, store.ErrChangeNotFound) {
-		h.logger.Error("load run record for steps failed", "project", project, "change", name, "err", err)
-		writeError(w, http.StatusInternalServerError, "failed to load run record")
-		return
-	}
-
-	decisions, err := h.records.ListDecisions(ctx, project, name)
-	if err != nil && !errors.Is(err, store.ErrChangeNotFound) {
-		h.logger.Error("list decisions for steps failed", "project", project, "change", name, "err", err)
-		writeError(w, http.StatusInternalServerError, "failed to load decisions")
-		return
-	}
-
-	requests, err := h.records.ListRequests(ctx, project, name)
-	if err != nil && !errors.Is(err, store.ErrChangeNotFound) {
-		h.logger.Error("list requests for steps failed", "project", project, "change", name, "err", err)
-		writeError(w, http.StatusInternalServerError, "failed to load requests")
-		return
-	}
-
-	var saved savedFile
-	if h.changeFiles != nil {
-		saved = func(project, change, path string) ([]byte, bool) {
-			b, err := h.changeFiles.GetChangeFile(ctx, project, change, path)
-			if err != nil {
-				return nil, false
-			}
-			return []byte(b), true
-		}
-	}
-	tasks := loadPlanTasks(ch, runRec, saved)
-
-	resp := deriveSteps(stepsInput{
-		Change:    ch,
-		StageRuns: stageRuns,
-		Run:       runRec,
-		Decisions: decisions,
-		Requests:  requests,
-		Tasks:     tasks,
-	})
-	writeJSON(w, http.StatusOK, resp)
 }
 
 func loadPlanTasks(ch store.Change, runRec records.Run, saved savedFile) []taskDTO {
@@ -179,33 +84,14 @@ type stepsInput struct {
 	Tasks     []taskDTO
 }
 
-var (
-	stepPanelKeyRE     = regexp.MustCompile(`^panel-(\d+)-`)
-	stepPanelFixKeyRE  = regexp.MustCompile(`^(?:(?:panel-fix|minor-fix)-(\d+)|panel-(\d+)-minor-fix)(?:-\d+)?$`)
-	stepPanelMergerRE  = regexp.MustCompile(`^panel-\d+-merger(?:-\d+)?$`)
-	stepStoppedKeyRE   = regexp.MustCompile(`-stopped-\d+$`)
-	stepRecommitKeyRE  = regexp.MustCompile(`^recommit-(\d+)-`)
-	stepTestFixKeyRE   = regexp.MustCompile(`^test-fix-`)
-	stepVisualKeyRE    = regexp.MustCompile(`^visual-verify-\d+(?:-[a-z0-9]+)?$`)
-	stepVerifyFixKeyRE = regexp.MustCompile(`^(?:fix|fix-review)-(\d+)$`)
-)
-
-func deriveSteps(in stepsInput) StepsResponse {
+func deriveSteps(in stepsInput) []StepDTO {
 	interactive := len(in.Requests) > 0 || slices.ContainsFunc(in.StageRuns, func(r store.StageRun) bool {
 		return r.Command == "/flow-interactive"
 	})
-	resp := StepsResponse{
-		ProjectKey:  in.Change.ProjectKey,
-		Name:        in.Change.Name,
-		State:       string(in.Change.State),
-		Interactive: interactive,
-	}
 	if interactive {
-		resp.Steps = capSteps(deriveInteractiveSteps(in), maxAbstractSteps)
-		return resp
+		return capSteps(deriveInteractiveSteps(in), maxAbstractSteps)
 	}
-	resp.Steps = capSteps(deriveFlowSteps(in), maxAbstractSteps)
-	return resp
+	return capSteps(deriveFlowSteps(in), maxAbstractSteps)
 }
 
 func deriveInteractiveSteps(in stepsInput) []StepDTO {
@@ -258,6 +144,7 @@ func deriveInteractiveSteps(in stepsInput) []StepDTO {
 }
 
 func deriveFlowSteps(in stepsInput) []StepDTO {
+	current := latestAttempts(in.Run.Dispatches)
 	finished := in.Change.State == store.StateFinished && !in.Change.Withdrawn
 	hasStage := func(s string) bool {
 		return slices.ContainsFunc(in.StageRuns, func(r store.StageRun) bool {
@@ -329,19 +216,18 @@ func deriveFlowSteps(in stepsInput) []StepDTO {
 		Detail: implDetail,
 	})
 
-	// 3. Dynamic: Redo tasks (recommit-*)
+	// 3. Dynamic: Redo tasks
 	if redoStep, ok := deriveRedoStep(in.Run.Dispatches); ok {
 		steps = append(steps, redoStep)
 	}
 
-	// 4. Dynamic: Pre-panel check fixes (test-fix-*) and visual check
-	// (visual-verify-*), both of which run inside the open implement stage.
+	// 4. Dynamic: Pre-panel check fixes and visual check, both of which run inside the open implement stage.
 	laterActive := false
-	if tfStep, ok := deriveTestFixStep(in.Run.Dispatches); ok {
+	if tfStep, ok := deriveTestFixStep(current); ok {
 		steps = append(steps, tfStep)
 		laterActive = laterActive || tfStep.Status == "in_progress"
 	}
-	if vcStep, ok := deriveVisualCheckStep(in.Run.Dispatches, in.StageRuns); ok {
+	if vcStep, ok := deriveVisualCheckStep(current, in.StageRuns); ok {
 		steps = append(steps, vcStep)
 		laterActive = laterActive || vcStep.Status == "in_progress"
 	}
@@ -353,7 +239,7 @@ func deriveFlowSteps(in stepsInput) []StepDTO {
 
 	// 5. Review panel (+ dynamic review fix & re-review rounds)
 	reviewPassed := finished || stageStartedAfter("flow.review")
-	steps = append(steps, deriveReviewSteps(in.StageRuns, in.Run, reviewPassed)...)
+	steps = append(steps, deriveReviewSteps(in.StageRuns, current, in.Run.Findings, reviewPassed)...)
 
 	// 6. Verify (& visual check)
 	verifyPassed := finished || stageStartedAfter("flow.verify")
@@ -371,8 +257,8 @@ func deriveFlowSteps(in stepsInput) []StepDTO {
 		Detail: verifyDetail,
 	})
 
-	// 7. Dynamic: Verify fix loops (fix-<k> / fix-review-<k>)
-	steps = append(steps, deriveVerifyFixSteps(in.Run.Dispatches)...)
+	// 7. Dynamic: Verify fix loops
+	steps = append(steps, deriveVerifyFixSteps(current)...)
 
 	// 8. Land
 	landPassed := finished || stageStartedAfter("flow.land")
@@ -412,12 +298,14 @@ func deriveRedoStep(dispatches []records.Dispatch) (StepDTO, bool) {
 	seenTasks := map[string]bool{}
 	var taskIDs []string
 	for _, d := range dispatches {
-		if m := stepRecommitKeyRE.FindStringSubmatch(d.Key); m != nil {
-			matched = append(matched, d)
-			if !seenTasks[m[1]] {
-				seenTasks[m[1]] = true
-				taskIDs = append(taskIDs, m[1])
-			}
+		if d.Kind != "recommit" {
+			continue
+		}
+		matched = append(matched, d)
+		// Old rows carry their task in Part.
+		if id := cmp.Or(d.TaskID, d.Part); id != "" && !seenTasks[id] {
+			seenTasks[id] = true
+			taskIDs = append(taskIDs, id)
 		}
 	}
 	if len(matched) == 0 {
@@ -430,7 +318,7 @@ func deriveRedoStep(dispatches []records.Dispatch) (StepDTO, bool) {
 	return StepDTO{
 		ID:      "redo",
 		Title:   title,
-		Status:  dispatchesStatus(matched),
+		Status:  dispatchesStatus(latestAttempts(matched)),
 		Detail:  fmt.Sprintf("%d attempts", len(matched)),
 		Dynamic: true,
 	}, true
@@ -439,7 +327,7 @@ func deriveRedoStep(dispatches []records.Dispatch) (StepDTO, bool) {
 func deriveTestFixStep(dispatches []records.Dispatch) (StepDTO, bool) {
 	var matched []records.Dispatch
 	for _, d := range dispatches {
-		if stepTestFixKeyRE.MatchString(d.Key) {
+		if d.Kind == "test-fix" {
 			matched = append(matched, d)
 		}
 	}
@@ -469,7 +357,7 @@ func deriveVisualCheckStep(dispatches []records.Dispatch, stageRuns []store.Stag
 	}
 	var matched []records.Dispatch
 	for _, d := range dispatches {
-		if !stepVisualKeyRE.MatchString(d.Key) || (cutoff != nil && !d.StartedAt.Before(*cutoff)) {
+		if d.Kind != "visual-verify" || (cutoff != nil && !d.StartedAt.Before(*cutoff)) {
 			continue
 		}
 		matched = append(matched, d)
@@ -485,7 +373,7 @@ func deriveVisualCheckStep(dispatches []records.Dispatch, stageRuns []store.Stag
 	}, true
 }
 
-func deriveReviewSteps(stageRuns []store.StageRun, run records.Run, reviewPassed bool) []StepDTO {
+func deriveReviewSteps(stageRuns []store.StageRun, dispatches []records.Dispatch, findings []records.Finding, reviewPassed bool) []StepDTO {
 	reviewStageSt := stageStatus(stageRuns, "flow.review", reviewPassed)
 
 	panelByRound := map[int][]records.Dispatch{}
@@ -493,27 +381,20 @@ func deriveReviewSteps(stageRuns []store.StageRun, run records.Run, reviewPassed
 	findingsByRound := map[int][]records.Finding{}
 	roundSet := map[int]bool{}
 
-	for _, d := range run.Dispatches {
-		if stepStoppedKeyRE.MatchString(d.Key) {
+	for _, d := range dispatches {
+		if d.Round == nil {
 			continue
 		}
-		if m := stepPanelFixKeyRE.FindStringSubmatch(d.Key); m != nil {
-			rawRound := m[1]
-			if rawRound == "" {
-				rawRound = m[2]
-			}
-			r, _ := strconv.Atoi(rawRound)
-			fixByRound[r] = append(fixByRound[r], d)
-			roundSet[r] = true
-		} else if stepPanelMergerRE.MatchString(d.Key) {
-			continue
-		} else if m := stepPanelKeyRE.FindStringSubmatch(d.Key); m != nil {
-			r, _ := strconv.Atoi(m[1])
+		switch r := *d.Round; d.Kind {
+		case "panel":
 			panelByRound[r] = append(panelByRound[r], d)
+			roundSet[r] = true
+		case "panel-fix", "minor-fix":
+			fixByRound[r] = append(fixByRound[r], d)
 			roundSet[r] = true
 		}
 	}
-	for _, f := range run.Findings {
+	for _, f := range findings {
 		findingsByRound[f.Round] = append(findingsByRound[f.Round], f)
 		roundSet[f.Round] = true
 	}
@@ -609,9 +490,8 @@ func deriveReviewSteps(stageRuns []store.StageRun, run records.Run, reviewPassed
 func deriveVerifyFixSteps(dispatches []records.Dispatch) []StepDTO {
 	byRound := map[int][]records.Dispatch{}
 	for _, d := range dispatches {
-		if m := stepVerifyFixKeyRE.FindStringSubmatch(d.Key); m != nil {
-			k, _ := strconv.Atoi(m[1])
-			byRound[k] = append(byRound[k], d)
+		if (d.Kind == "fix" || d.Kind == "fix-review") && d.Round != nil {
+			byRound[*d.Round] = append(byRound[*d.Round], d)
 		}
 	}
 	if len(byRound) == 0 {
@@ -634,23 +514,36 @@ func deriveVerifyFixSteps(dispatches []records.Dispatch) []StepDTO {
 	return out
 }
 
-func dispatchesStatus(ds []records.Dispatch) string {
-	var live []records.Dispatch
+// latestAttempts keeps, of the rows of one key, the one that started last: a
+// restart under another session token is attempt 1 again, so the start decides
+// before the attempt does.
+func latestAttempts(ds []records.Dispatch) []records.Dispatch {
+	type step struct{ kind, key string }
+	at := map[step]int{}
+	var out []records.Dispatch
 	for _, d := range ds {
-		if stepStoppedKeyRE.MatchString(d.Key) {
-			continue
+		k := step{d.Kind, d.Key}
+		i, seen := at[k]
+		if !seen {
+			at[k] = len(out)
+			out = append(out, d)
+		} else if cmp.Or(d.StartedAt.Compare(out[i].StartedAt), cmp.Compare(d.Attempt, out[i].Attempt)) > 0 {
+			out[i] = d
 		}
-		live = append(live, d)
 	}
-	if len(live) == 0 {
+	return out
+}
+
+func dispatchesStatus(ds []records.Dispatch) string {
+	if len(ds) == 0 {
 		return "pending"
 	}
-	for _, d := range live {
+	for _, d := range ds {
 		if d.EndedAt == nil {
 			return "in_progress"
 		}
 	}
-	for _, d := range live {
+	for _, d := range ds {
 		if slices.Contains(failedOutcomes, strings.ToLower(d.Outcome)) {
 			return "failed"
 		}

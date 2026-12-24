@@ -29,36 +29,15 @@ running container.
 
 For ad-hoc data repairs, connect with `psql postgres://flow:flow@localhost:5433/flow`.
 
-### Migrations squash
-
-The schema is one migration, `internal/store/migrations/0001_schema.sql`. A database built by the
-earlier 0001..0147 migrations moves onto it once with `scripts/squash-cleanup.sql` (one
-transaction: drops the retired tables, columns and functions, normalises legacy stage, role and
-severity values, and resets `schema_migrations` to the one row; it aborts, changing nothing, on an
-unmapped stage or role or a duplicate dispatch key). From the main checkout, in this order, each step only after the previous
-succeeded: back up (stopping on an empty dump), build and install the new binaries, then run the
-script and restart at once:
-
-```bash
-docker exec flow-postgres pg_dump -U flow -Fc flow > ~/flow-backup.dump && test -s ~/flow-backup.dump
-./setup.sh global && make -C stats build
-docker exec -i flow-postgres psql -U flow -d flow -v ON_ERROR_STOP=1 < stats/scripts/squash-cleanup.sql && make -C stats restart
-```
-
-The old flowd serves until that restart: during the script its writes wait on the script's locks,
-after it a write naming a dropped column fails to its caller, so land with no `/flow` session
-running. To go back, restore the dump and restart on the pre-squash checkout:
-`docker exec -i flow-postgres pg_restore -U flow -d flow --clean --if-exists --single-transaction < ~/flow-backup.dump`.
-
 ## Dashboard
 
-The views, in nav order: Live state board (the default, and where an unknown `#/` hash lands), Spend over time (`#/spend`), Spend by stage (`#/spend-stages`), Reviewers (with its Dynamics section), Flow guards, Self-review and Agent roles. A state-board row opens that change's run page (`#/run/<project>/<change>`), which ends in its time and cost breakdown.
+The views, in nav order: Live state board (the default, and where an unknown `#/` hash lands), Spend over time (`#/spend`), Spend by stage (`#/spend-stages`), Reviewers (with its Dynamics section), Flow guards, Self-review and Agent roles. A state-board row opens that change's run page (`#/run/<project>/<change>`). Its Decisions, Timeline and Stage runs sit in a "Details" section at the bottom, closed until opened.
 
 Read endpoints the views share with other clients:
 
 | Endpoint | Serves |
 | --- | --- |
-| `GET /api/v1/runs/{project}/{change}` | everything the run page shows, run timings included (there is no `/api/v1/stats/run/...` route) |
+| `GET /api/v1/runs/{project}/{change}` | everything the run page shows |
 | `GET /api/v1/guards` | the guard groups, their notes and per-guard info |
 | `GET /api/v1/slots` | the review panel's slots, current and retired, in name order |
 

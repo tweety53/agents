@@ -30,7 +30,7 @@ func TestEnvHarness(t *testing.T) {
 	}
 }
 
-// EnvToken: $FLOW_SESSION_TOKEN, else the calling agent's token (internal/caller), else "".
+// EnvToken: $FLOW_SESSION_TOKEN, else the token of the agent named, else the main thread's, else "".
 func TestEnvToken(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct{ flow, session, agSession, agent, want string }{
