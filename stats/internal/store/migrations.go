@@ -51,14 +51,9 @@ type dbConn interface {
 	Begin(ctx context.Context) (pgx.Tx, error)
 }
 
-// RunMigrations applies every embedded migration that has not yet been
-// recorded as applied, in lexical filename order, inside its own
-// transaction, and records it in schema_migrations. Running it again is a
-// no-op.
-//
-// The whole run is wrapped in a Postgres advisory lock held on one
-// connection, so concurrent callers against the same fresh database
-// serialize instead of racing DDL from two sessions at once.
+// RunMigrations applies each unrecorded embedded migration in filename order,
+// each in its own transaction; re-running is a no-op. An advisory lock on one
+// connection serialises concurrent callers so they never race DDL.
 func (s *Store) RunMigrations(ctx context.Context) (err error) {
 	conn, err := s.pool.Acquire(ctx)
 	if err != nil {

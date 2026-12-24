@@ -1,11 +1,9 @@
 package repotest
 
-// TestFlowGuardHookLinksOnlyTheHookFamily pins cmd/flow-guard-hook, the binary
-// every Claude Code hook registration execs on each tool call, to the hook
-// family and the core it stands on: a guard family it links is start-up cost
-// paid per tool call for code no hook runs. The test fails naming each guard
-// package of `go list -deps ./cmd/flow-guard-hook` outside guard/core and
-// guard/hook.
+// TestFlowGuardHookLinksOnlyTheHookFamily pins cmd/flow-guard-hook, which
+// every Claude Code hook registration execs on each tool call, to guard/core
+// and guard/hook: any other guard family it links is start-up cost paid per
+// tool call for code no hook runs.
 
 import (
 	"go/build"

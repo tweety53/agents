@@ -7,13 +7,10 @@ import (
 	"github.com/tweety53/agents/stats/internal/guard/core"
 )
 
-// checkChangeWorktreeLocation refuses a worktree a change's branch is
-// rewritten in unless it is a linked worktree on flow/<name>:
-// WORKTREE-LOCATION-MAIN-CHECKOUT and/or WORKTREE-LOCATION-WRONG-BRANCH at exit
-// 1, or WORKTREE-LOCATION-OK at exit 0; exit 2 with nothing on stdout
-// when it cannot answer. integrate-change's commit calls it in-process
-// before it commits: a rewrite in the main checkout, or on another
-// change's branch, lands where no step of this change ever sees it.
+// checkChangeWorktreeLocation requires a linked worktree on flow/<name>, since
+// a rewrite elsewhere is never seen by this change. It prints
+// WORKTREE-LOCATION-MAIN-CHECKOUT and/or -WRONG-BRANCH at exit 1,
+// WORKTREE-LOCATION-OK at exit 0; exit 2, stdout empty, when it cannot answer.
 func checkChangeWorktreeLocation(args []string, env core.Env, stdout, stderr io.Writer) int {
 	die := func(id, format string, a ...any) int {
 		core.Reason(env, id)
@@ -31,12 +28,9 @@ func checkChangeWorktreeLocation(args []string, env core.Env, stdout, stderr io.
 	if inside, _ := core.Trimmed(git("-C", wt, "rev-parse", "--is-inside-work-tree")); inside != "true" {
 		return die("not-a-git-work-tree", "not a git work tree: %s", wt)
 	}
-	// "MAIN CHECKOUT" IS THE WORKTREE WHOSE GIT DIR IS THE COMMON DIR — the
-	// same test flow-guard hook block-unsafe-commands makes. A linked worktree's
-	// `--git-dir` is `<common>/worktrees/<id>`, so it differs from
-	// `--git-common-dir`; both are asked for with `--path-format=absolute` so
-	// a relative `.git` from a main checkout never compares unequal to its own
-	// absolute form.
+	// The main checkout is the worktree whose git dir is the common dir, as in
+	// flow-guard hook block-unsafe-commands. Both are asked for absolute, so a
+	// relative `.git` never compares unequal to its own absolute form.
 	gitDir, ok := core.Trimmed(git("-C", wt, "rev-parse", "--path-format=absolute", "--git-dir"))
 	if !ok {
 		return die("cannot-resolve-the-git-dir", "cannot resolve the git dir of: %s", wt)
@@ -47,7 +41,7 @@ func checkChangeWorktreeLocation(args []string, env core.Env, stdout, stderr io.
 	}
 
 	// symbolic-ref exits 1 on a detached HEAD, which is an answer here, not an
-	// inability. Its stderr is not silenced, as the bash's was not.
+	// inability. Its stderr is passed through.
 	sym := git("-C", wt, "symbolic-ref", "--short", "-q", "HEAD")
 	stderr.Write(sym.Stderr)
 	branch, ok := core.Trimmed(sym)

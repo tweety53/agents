@@ -1,25 +1,7 @@
-// Spend over time at Grain Week, split by Phase or Model · effort -- "What did
-// flow spend this week, and what moved it from last week?" (decision
-// weekly-costs-question), built as the approved prototype draws it
-// (.superpowers/sdd/weekly-costs-prototype.html).
-//
-// Project chips list every project with spend in the window, from
-// weekly-costs' projects=1 answer. The model · effort rows are requested only
-// under their split (fetch-split-on-demand).
-//
-// One stacked-bar chart, a bar per week and a segment per series
-// (one-stacked-bar-chart), at the prototype's fixed size, never scaled
-// (prototype-app-shell-fixed-chart), with the Y axis on tickStep
-// (y-axis-ticks-scale). The window's last week is the partial current one,
-// drawn translucent and dashed as "(so far)"; the one before is the last full
-// week, compared with the week before it by the tiles and the What moved table
-// (headline-last-full-week). Series colours run --series-1.. in split order,
-// model · effort keeping its six costliest pairs and folding the rest into
-// Other models (series-colours-and-other-models). Money is formatUsd
-// (money-format-usd); a rise is red ▲, a fall green ▼ (rise-red-fall-green);
-// a $0 change reads —, a week with no costed run reads "no data", and a series
-// at $0 in both compared weeks is left out of What moved
-// (zero-change-and-no-data).
+// Spend over time at Grain Week, split by Phase or Model · effort; the model rows are fetched only under their split. The chart is fixed-size, never scaled.
+// The last week is partial, drawn "(so far)"; tiles and What moved compare the last full week with the one before it.
+// Model · effort keeps the six costliest pairs and folds the rest into Other models. A rise is red ▲, a fall green ▼.
+// A $0 change reads —, a week with no costed run reads "no data", and a series at $0 in both compared weeks is left out of What moved.
 import type { ReactNode } from "react";
 import type { WeeklyCostPoint, WeeklyModelEffortPoint } from "../../api";
 import { DAY_MS, formatUsd, sum, type weekWindowFor } from "../../format";
@@ -46,7 +28,7 @@ function phaseSeries(weeks: string[], rows: WeeklyCostPoint[]): Series[] {
 }
 
 /** A model · effort series' label: the model id without its "claude-"
- * prefix, then the effort or "session" (decision model-label). */
+ * prefix, then the effort or "session". */
 function modelEffortName(model: string, effort: string): string {
   return `${model.replace(/^claude-/, "")} · ${effort}`;
 }

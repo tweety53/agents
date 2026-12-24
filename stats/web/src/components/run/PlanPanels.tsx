@@ -73,7 +73,7 @@ function TaskList({ tasks, current }: { tasks: PlanTask[]; current: number[] }) 
   );
 }
 
-/** An interactive session's requests in the Tasks slot (KAN-1061): each with its mark, its short commit or outcome, and its brainstorm reason under it. */
+/** An interactive session's requests in the Tasks slot: each with its mark, its short commit or outcome, and its brainstorm reason under it. */
 export function RequestsPanel({ tasks, order }: { tasks: PlanTask[]; order: number }) {
   const [all, setAll] = useState(false);
   const shown = all ? tasks : latestTasks(tasks, (t) => t.state === "in progress");

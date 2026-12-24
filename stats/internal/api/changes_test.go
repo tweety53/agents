@@ -35,27 +35,23 @@ type fakeStore struct {
 	// returns -- used to hold a request in flight for the shutdown test.
 	getDelay func()
 
-	// --- projects bookkeeping (internal/api/projects_test.go's
-	// fakeStore methods operate on these) ---
+	// --- projects bookkeeping ---
 	projectRoots    []store.ProjectRoot
 	projectRootsErr error
 
-	// --- stage-mark bookkeeping (internal/api/stages_test.go's fakeStore
-	// methods operate on these) ---
+	// --- stage-mark bookkeeping ---
 	stageRuns      []stageRunRecord
 	nextStageRunID int64
 
 	beginStageErr error
 	// beginStageSuperseded, when set, is canned into every run BeginStage
-	// returns as its SupersededRuns -- KAN-618's write-time warning needs a
-	// fake that can report a supersession the real store produces.
+	// returns as its SupersededRuns, to drive the supersession warning.
 	beginStageSuperseded []store.SupersededRun
 	endStageErr          error
 	mergeMetricsErr      error
 	queryStageRunsErr    error
 
-	// --- run-record bookkeeping (internal/api/records_test.go's fakeStore
-	// methods operate on these) ---
+	// --- run-record bookkeeping ---
 	dispatches     []dispatchRecord
 	findings       []findingRecord
 	nextDispatchID int64
@@ -65,26 +61,21 @@ type fakeStore struct {
 	setFindingStatusErr error
 	runRecordErr        error
 
-	// --- self-review findings (KAN-875, internal/api/selfreview_test.go's
-	// fakeStore methods operate on these) ---
+	// --- self-review findings ---
 	selfReviewFindings []selfReviewFindingRecord
 
-	// --- decision bookkeeping (internal/api/records_test.go's fakeStore
-	// methods operate on these) ---
+	// --- decision bookkeeping ---
 	decisions      []decisionRecord
 	nextDecisionID int64
 
-	// --- request bookkeeping (KAN-1061, internal/api/requests_test.go's
-	// fakeStore methods operate on these), keyed by changeKey then n ---
+	// --- request bookkeeping, keyed by changeKey then n ---
 	requests        map[string]map[int]records.Request
 	listRequestsErr error
 
-	// --- stage-completed bookkeeping (KAN-621, internal/api/
-	// selfreview_test.go's fakeStore method operates on these) ---
-	// stageCompleted and stageCompletedErr are what StageCompleted
-	// answers: the bundle handler's read of whether a flow.review-panel
-	// stage run completed for the change, the fact behind the
-	// records-loss note.
+	// --- stage-completed bookkeeping ---
+	// stageCompleted and stageCompletedErr are what StageCompleted answers: the
+	// bundle handler's read of whether a flow.review stage run completed for the
+	// change, the fact behind the records-loss note.
 	stageCompleted    bool
 	stageCompletedErr error
 	// stageCompletedKeys, when non-nil, answers per key instead of stageCompleted.
@@ -93,8 +84,7 @@ type fakeStore struct {
 	recordDecisionErr error
 	listDecisionsErr  error
 
-	// --- pass-log bookkeeping (KAN-331, internal/api/records_test.go's
-	// fakeStore methods operate on these) ---
+	// --- pass-log bookkeeping ---
 	passes     []passRecord
 	nextPassID int64
 
@@ -106,8 +96,7 @@ type fakeStore struct {
 	// rather than merely that it was answered with a 400.
 	recordCalls int
 
-	// --- statistics bookkeeping (internal/api/stats_test.go's fakeStore
-	// methods operate on these) ---
+	// --- statistics bookkeeping ---
 	liveStateBoard          []store.LiveStateRow
 	liveStateBoardErr       error
 	costPerChange           []store.CostPerChangeRow
@@ -119,21 +108,14 @@ type fakeStore struct {
 	reviewers               []store.ReviewerRow
 	reviewersErr            error
 
-	// lastStatsProject records the project pointer passed to whichever
-	// aggregation method a stats test just called, so a test can assert
-	// the handler forwarded the project filter it parsed from the request
-	// (TestProjectFilterRestrictsResults / TestNoProjectFilterAggregatesAcrossProjects)
-	// without needing real per-project filtering logic in this fake.
+	// lastStatsProject is the project pointer the last aggregation call received,
+	// so a test can assert the handler forwarded the parsed filter.
 	lastStatsProject *string
 
-	// --- project display-name resolution (task 3's resolveProjectParam,
-	// stats.go) --- projectKeysByDisplayName maps a display name to the
-	// project keys that resolve to it, so a test can seed a unique match,
-	// an ambiguous one (two-plus keys), or leave a name absent for the
-	// "unknown project" case. projectKeysByDisplayNameCalls records every
-	// display name actually queried, so a test can assert that an exact
-	// key -- one already carrying the derivation suffix -- never reaches
-	// this method at all (spec: "no resolution query is run").
+	// --- project display-name resolution ---
+	// projectKeysByDisplayName maps a display name to the project keys that resolve
+	// to it (none is unknown, two or more ambiguous). projectKeysByDisplayNameCalls
+	// records every name queried: an exact key is never resolved.
 	projectKeysByDisplayName      map[string][]string
 	projectKeysByDisplayNameErr   error
 	projectKeysByDisplayNameCalls []string

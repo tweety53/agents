@@ -146,13 +146,9 @@ func TestAttributeAgentFileCarriesDispatchSignals(t *testing.T) {
 	}
 }
 
-// TestAttributeSignalOnlyAgentRecordsCreateNoDispatchTokens is the guard
-// task 4's review flagged: a batch made entirely of signal records
-// carrying an AgentID must fold into DispatchSignals without ever
-// touching Dispatches, the token map -- an agentId with signals but no
-// usage has nothing to report as tokens, and a stray empty TokenDelta
-// entry there would misrepresent that as "zero tokens measured" instead
-// of "no tokens in this batch at all".
+// TestAttributeSignalOnlyAgentRecordsCreateNoDispatchTokens: a batch of only
+// signal records carrying an AgentID folds into DispatchSignals and never
+// into Dispatches, where an empty TokenDelta would read as zero tokens measured.
 func TestAttributeSignalOnlyAgentRecordsCreateNoDispatchTokens(t *testing.T) {
 	t.Parallel()
 	agent, _ := harvest.SplitCompleteLines(readFixture(t, "../../testdata/transcripts/signals-agent.jsonl"))
@@ -179,13 +175,9 @@ func TestAttributeSignalOnlyAgentRecordsCreateNoDispatchTokens(t *testing.T) {
 	}
 }
 
-// TestSyntheticAPIErrorLineDoesNotZeroContextEnd guards the same rule
-// ServedModels already applies (add's own doc comment): a synthetic
-// API-error assistant line carries an all-zero Usage, and when it is the
-// batch's chronologically latest record, letting it win the
-// "latest-seen" race would set context_end to "0" -- which
-// jsonb_deep_add's last-write-wins string replace then commits over the
-// stored real value for good, with no earlier value to fall back to.
+// TestSyntheticAPIErrorLineDoesNotZeroContextEnd: a synthetic API-error line
+// carries an all-zero Usage, and as the batch's latest record it would set
+// context_end to "0", overwriting the stored value for good.
 func TestSyntheticAPIErrorLineDoesNotZeroContextEnd(t *testing.T) {
 	t.Parallel()
 	lines := []byte(

@@ -15,16 +15,9 @@ import (
 	"github.com/tweety53/agents/stats/internal/web"
 )
 
-// TestEmbeddedAssetsArePresent asserts the embedded build is genuinely the
-// real, compiled React app -- not merely "some bytes exist" (this task's
-// own testing standard names that exact vacuous shape as a defect to
-// avoid). It cross-checks index.html's own <script> reference against the
-// embedded filesystem: a marker that could only be true of a real Vite
-// build, which hashes its output filenames from content and rewrites
-// index.html to reference the hash it actually produced. A stub dist/
-// containing an unrelated index.html plus an unrelated file would satisfy
-// "some bytes exist" but fail this cross-check, because the two would not
-// name each other.
+// TestEmbeddedAssetsArePresent asserts the embedded build is the compiled app,
+// not merely some bytes: the hashed script index.html references must exist in
+// the embedded tree.
 func TestEmbeddedAssetsArePresent(t *testing.T) {
 	fsys, err := web.FS()
 	if err != nil {
@@ -43,12 +36,8 @@ func TestEmbeddedAssetsArePresent(t *testing.T) {
 		t.Fatalf("index.html does not contain the app's #root mount point:\n%s", indexHTML)
 	}
 
-	// Find the built JS entrypoint index.html actually references, and
-	// confirm that exact file exists in the embedded tree -- the
-	// cross-check a "some bytes exist" assertion would miss entirely,
-	// since a mismatched pair (index.html referencing a script that isn't
-	// there, or vice versa) trivially satisfies "the directory is
-	// non-empty".
+	// The script index.html references must exist in the embedded tree; a
+	// mismatched pair would still be a non-empty directory.
 	scriptPath := extractModuleScriptSrc(t, indexHTML)
 	assetName := strings.TrimPrefix(scriptPath, "/")
 	if _, err := readFileString(fsys, assetName); err != nil {
@@ -59,12 +48,9 @@ func TestEmbeddedAssetsArePresent(t *testing.T) {
 	}
 }
 
-// TestUnknownPathServesIndexNotFound: a path the build did not produce as
-// a static file (a client-side route the SPA's own router owns, e.g.
-// "/changes/kan-16-flow-stats-app") is answered with the SPA's
-// index.html, 200 OK -- not a 404 -- so the client-side router can take
-// over, per design.md's "unknown non-API paths fall through to
-// index.html for client-side routing".
+// TestUnknownPathServesIndexNotFound: a path the build did not produce as a
+// static file (a client-side route) is answered with index.html and 200, not
+// 404, so the client-side router can take over.
 func TestUnknownPathServesIndexNotFound(t *testing.T) {
 	fsys, err := web.FS()
 	if err != nil {
@@ -110,15 +96,9 @@ func TestUnknownPathServesIndexNotFound(t *testing.T) {
 	}
 }
 
-// TestApiPathsAreNotSwallowedBySpaFallback exercises the full routing
-// split -- internal/api.New wired with ServerConfig.SPA (web's handler), exactly as
-// cmd/flowd wires it -- in both directions this task's own requirement
-// names: a real API route must still be handled as an API route, and an
-// API-shaped path that matches no real route must be rejected as an API
-// request (JSON, 404, naming the path) rather than "answered" with the
-// SPA's index.html. Testing only one direction would leave the other
-// unguarded -- exactly the single-branch gap this task's testing standard
-// calls out.
+// TestApiPathsAreNotSwallowedBySpaFallback exercises the routing split, api.New
+// with ServerConfig.SPA, both ways: a real API route is handled by the API, and
+// an unmatched API-shaped path is a JSON 404 naming it, never index.html.
 func TestApiPathsAreNotSwallowedBySpaFallback(t *testing.T) {
 	fsys, err := web.FS()
 	if err != nil {
@@ -197,12 +177,8 @@ func TestApiPathsAreNotSwallowedBySpaFallback(t *testing.T) {
 		}
 	})
 
-	// A genuinely unknown, non-API path is the SPA's job, still -- proven
-	// once already by TestUnknownPathServesIndexNotFound against the SPA
-	// handler alone, and repeated here against the *combined* mux so a
-	// regression that broke only the combined wiring (e.g. registering
-	// "/api/" before "/", relying on order instead of specificity) would
-	// still be caught.
+	// A non-API path still reaches the SPA on the combined mux, which catches
+	// wiring that relies on registration order instead of pattern specificity.
 	t.Run("a non-api path still reaches the SPA", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/changes/kan-16-flow-stats-app", nil)
 		rec := httptest.NewRecorder()
@@ -216,27 +192,11 @@ func TestApiPathsAreNotSwallowedBySpaFallback(t *testing.T) {
 		}
 	})
 
-	// F1 (post-commit review, task 12): Go's enhanced http.ServeMux (1.22+)
-	// resolves a pattern against r.URL.EscapedPath(), which keeps a
-	// percent-encoded slash as three literal characters rather than the
-	// "/" it decodes to in r.URL.Path. "/api%2Fv1/changes" therefore has no
-	// literal "/" where "/api/" needs one, matches neither the exact route
-	// nor the "/api/" catch-all, and -- absent the guard this subtest
-	// exercises -- falls through to the SPA and is answered with
-	// index.html: HTML with no DaemonHeader, which internal/client reads
-	// as "store unreachable" and silently falls back on, on a perfectly
-	// healthy daemon. internal/client.go's own url.PathEscape(project) /
-	// url.PathEscape(name) produces exactly this shape whenever a project
-	// key or change name contains a slash, so this is not only a crafted
-	// probe.
-	//
-	// Every case here must land on one of two outcomes -- reach the real
-	// API route, or be cleanly refused as a 400 -- and never on the SPA
-	// (200, text/html, index.html's own body). That is the dividing line
-	// these subtests assert on, not a specific status code, since a
-	// legitimate-shaped request (the real API route, or an encoded slash
-	// inside a change name) and a garbled one (a double-encoded slash
-	// splitting "api" itself) both satisfy it in different ways.
+	// http.ServeMux matches patterns against the escaped path, so "/api%2Fv1/..."
+	// misses "/api/" and would reach the SPA: HTML with no DaemonHeader, which
+	// internal/client reads as "store unreachable". url.PathEscape produces "%2F"
+	// for a slash in a project or change name. Every case must reach the API or be
+	// refused, never the SPA.
 	t.Run("a percent-encoded slash is never swallowed by the SPA fallback", func(t *testing.T) {
 		cases := []struct {
 			name string

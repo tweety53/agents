@@ -1,8 +1,5 @@
-// Readers for the metrics bag's known keys -- one test per absence, wrong
-// type and unknown-key case, per this task's own non-negotiable rule:
-// every reader returns null for an absent key and a null for a key
-// present with the wrong JSON type, never a coerced 0. This is the
-// absence-is-never-zero rule at the last layer that can still break it.
+// Readers for the metrics bag's known keys: each returns null for an absent key
+// or a wrong JSON type, never a coerced 0.
 import { describe, expect, it } from "vitest";
 import {
   readMainModels,
@@ -14,15 +11,10 @@ import {
   readModels,
   readSidechainTokens,
 } from "./metrics";
-// The one committed copy of the wire shape internal/harvest.MetricsPatch
-// actually marshals -- generated from that Go type by
-// internal/harvest/wireshape_test.go's TestSPAMetricsFixtureMatchesTheWireShape,
-// never hand-written here. Regenerate it from the Go side
-// (UPDATE_METRICS_FIXTURE=1 go test ./internal/harvest/ -run
-// TestSPAMetricsFixtureMatchesTheWireShape) rather than editing this file
-// directly -- editing it directly would recreate exactly the private-copy
-// problem this fixture exists to close (task 24's lesson, generalised: see
-// wireshape_test.go's own doc comment).
+// The one committed copy of internal/harvest.MetricsPatch's wire shape, generated
+// by TestSPAMetricsFixtureMatchesTheWireShape. Do not edit it by hand: regenerate
+// it (UPDATE_METRICS_FIXTURE=1 go test ./internal/harvest/ -run
+// TestSPAMetricsFixtureMatchesTheWireShape).
 import metricsPatchFixture from "./testdata/metricsPatchFixture.json";
 
 describe("readCostUsd", () => {
@@ -49,14 +41,9 @@ describe("readCostUsd", () => {
   });
 });
 
-// readModels reads the "models" bucket the harvester actually writes
-// (internal/harvest/attribute.go's MetricsPatch/ModelBucket: a stage run's
-// metrics bag carries `models.<model>.tokens`, keyed by every model that
-// touched the run -- never a single top-level scalar "model"). This
-// fixture is built from that real shape, not from the retired scalar the
-// old readModel used to read: metrics.test.ts's own private-copy problem
-// (task 24's own rationale, harvestshape_test.go) is exactly a fixture
-// that encodes a shape nothing writes passing against code that reads it.
+// readModels reads the "models" bucket the harvester writes (`models.<model>.tokens`,
+// every model that touched the run), never a top-level scalar "model". The
+// fixture must keep that real shape.
 describe("readModels", () => {
   it("reads a single model as a one-element array", () => {
     expect(readModels({ models: { "claude-sonnet-5": { tokens: { main: { input: 100 } } } } })).toEqual([

@@ -51,46 +51,25 @@ func validateCommitSHA(flagName, sha string) error {
 // mistake.
 var recordEfforts = []string{"low", "medium", "high", "default", "xhigh", "max"}
 
-// recordCauses is the closed set `-cause` accepts on a dispatch end closed
-// `-outcome blocked`: environment (a stack or tool the environment would
-// not run), test-failure (a failing lint/test command), missing-fixture
-// (an absent fixture the verify needed). Checked before the store is ever
-// contacted, the recordEfforts precedent -- and a cause is refused with
-// any other outcome, so a row can never carry a cause its outcome does not
-// explain (KAN-510).
+// recordCauses is the closed set `-cause` accepts on a dispatch end closed `-outcome blocked`; it is
+// refused with any other outcome. Checked before the store is contacted.
 var recordCauses = []string{"environment", "test-failure", "missing-fixture"}
 
-// recordOutcomes is the closed set `dispatch end -outcome` accepts: every
-// outcome a contract closes a dispatch row with -- completed, clean and fix
-// (a gated reviewer's verdict), blocked, aborted, fallback (a model
-// mismatch) and timed-out (a panel slot's breach). A free-text outcome
-// (`done`, `approve`) reads as no contract's word, so it is refused rather
-// than mapped; an empty one stays allowed.
+// recordOutcomes is the closed set `dispatch end -outcome` accepts; a free-text word (`done`,
+// `approve`) is refused rather than mapped, and an empty one stays allowed.
 var recordOutcomes = []string{"completed", "clean", "fix", "blocked", "aborted", "fallback", "timed-out", "skipped"}
 
-// greenClaimRe and runExitRe judge a withdrawal's reason: see validateFindingStatus.
+// greenClaimRe and runExitRe judge whether a withdrawal's reason claims a pass and names its run.
 var (
 	greenClaimRe = regexp.MustCompile(`(?i)\b(green|pass(es|ed|ing)?)\b`)
 	runExitRe    = regexp.MustCompile(`(?i)\bexit 0\b`)
 )
 
-// validateFindingStatus judges a finding's status the way validateRole
-// judges -role, before the store is ever contacted: "open" and "fixed" are
-// the two terminal words, and "withdrawn" and "deferred" are each legal
-// only carrying a reason -- a bare "withdrawn" or "deferred" (or one
-// trailing only whitespace) names nothing a reader could act on, so it is
-// refused here rather than stored. The CLI accepts
-// "deferred <reason>" exactly as it
-// accepts "withdrawn <reason>", and it is the store's SetFindingStatus,
-// not this validator, that refuses it on any severity but Minor.
-//
-// A "withdrawn <reason>" claiming a test passes or the finding is already
-// green names the run -- its command and its exit 0 -- or is refused: F27 and
-// F28 of kan-1083 were withdrawn "already green at HEAD" with no run behind
-// the claim (kan-1083 self-review, F5).
-// ponytail: the claim is matched by word (green, pass, passes, passed,
-// passing), so a reason using one of those words for anything else must
-// still name an exit; a parser of the claim is the upgrade if that bites.
+// validateFindingStatus judges a status before the store is contacted: "open", "fixed", and "withdrawn" or
+// "deferred" only with a non-blank reason (the store refuses deferred on any severity but Minor).
+// A withdrawn reason claiming a test passes or is already green must name the run: its command and exit 0.
+// ponytail: the claim is matched by word (green, pass, passes, passed, passing), so any other use of those
+// words must still name an exit; a parser of the claim is the upgrade if that bites.
 func validateFindingStatus(status string) error {
 	if status == "open" || status == "fixed" {
 		return nil
@@ -111,15 +90,9 @@ func validateFindingStatus(status string) error {
 	return fmt.Errorf("-status %q is not one of: open, fixed, withdrawn <reason>, deferred <reason>", status)
 }
 
-// validateFindingDeferralSeverity judges a deferral's severity on the
-// raise verb, where -severity and -status ride the same invocation: the
-// store refuses a deferral beside any severity but Minor -- the update
-// path's own rule, ErrDeferredNotMinor -- and this mirrors it here so the
-// caller mistake is refused before any network call, the
-// same pre-store shape validateFindingStatus gives the status rule.
-// Severity matches case-insensitively, the store's own rule. `record
-// status` cannot run this check: it names no severity, the row's own
-// severity being exactly what the store consults.
+// validateFindingDeferralSeverity mirrors the store's ErrDeferredNotMinor on the raise verb (severity
+// matched case-insensitively), refusing before any network call. `record status` names no severity, so
+// only the store can check it there.
 func validateFindingDeferralSeverity(severity, status string) error {
 	if !strings.HasPrefix(status, "deferred") {
 		return nil
@@ -130,10 +103,9 @@ func validateFindingDeferralSeverity(severity, status string) error {
 	return fmt.Errorf("-status %q is only valid beside a Minor severity, not %s", status, severity)
 }
 
-// validateFindingRef judges a finding's -ref before the store is contacted. F<positive int> is the
-// only shape a panel finding carries; a commit sha or a Jira key belongs
-// to `flow self-review finding`'s -ref, and storing one here mints a row
-// no fix round can ever key on.
+// validateFindingRef judges a finding's -ref before the store is contacted. F<n> is the only shape a
+// panel finding carries; a commit sha or Jira key belongs to `flow self-review finding`, and storing one
+// here mints a row no fix can key on.
 func validateFindingRef(flagName, ref string) error {
 	n, ok := strings.CutPrefix(ref, "F")
 	if v, err := strconv.Atoi(n); !ok || err != nil || v < 1 || strconv.Itoa(v) != n {
@@ -306,14 +278,8 @@ var roleShape = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 // and test runs are guard runs, not dispatches.
 func roleAccepted(role string) bool { return role != "verifier" && roleShape.MatchString(role) }
 
-// recordIdentityFlags is common to every record subcommand: the store
-// connection, the working directory the project key resolves from, and the
-// change the record belongs to.
-//
-// The change is a flag here, not the positional argument `stage begin`
-// takes: a record
-// subcommand carries no positional argument at all, so a stray one is a
-// mistyped flag rather than a change name and is reported as such.
+// recordIdentityFlags is common to every record subcommand. The change is a flag, not a positional
+// argument as in `stage begin`: record subcommands take none, so a stray one is a mistyped flag.
 type recordIdentityFlags struct {
 	addr    string
 	timeout time.Duration
@@ -321,20 +287,9 @@ type recordIdentityFlags struct {
 	change  string
 }
 
-// registerRecordConnFlags registers the store connection and project flags
-// every record subcommand takes -- -addr, -timeout and -C -- without
-// -change, which belongs only to a subcommand whose record is scoped to a
-// change.
-//
-// The -addr default is resolveRecordsAddr(getenv), and this registration is the
-// one place that decision is wired: the record family's rows must outlive an
-// apply worktree, so this is the only flag set that resolves
-// FLOW_RECORDS_ADDR. `flow self-review bundle` registers through here too,
-// for the same reason. `flow stage`, `flow state` and `flow policy` are
-// record-family members too (kan-1038): stage marks and state rows must
-// outlive the worktree's daemon,
-// so they register their -addr through registerRecordsAddrFlag. A verb
-// outside the record family (tasks) talks to no store.
+// registerRecordConnFlags registers -addr, -timeout and -C, without -change. The -addr default is
+// resolveRecordsAddr (FLOW_RECORDS_ADDR): record rows must outlive an apply worktree's daemon.
+// `flow self-review bundle` registers through here too; stage, state and policy use registerRecordsAddrFlag.
 func registerRecordConnFlags(fset *flag.FlagSet, f *recordIdentityFlags, getenv func(string) string) {
 	registerRecordsAddrFlag(fset, &f.addr, getenv)
 	fset.DurationVar(&f.timeout, "timeout", defaultTimeout, "store request timeout")
@@ -427,14 +382,8 @@ func requireRecordFlags(stderr io.Writer, pairs ...[2]string) bool {
 	return true
 }
 
-// callRecord runs one client call under addr/timeout, recovering from any
-// panic in the client path and reporting it as client.ErrUnavailable.
-//
-// It is generic over the call's result so the three write subcommands
-// share one copy of the timeout, the client construction and the recovery,
-// rather than one copy each. beginStage and endStage predate it and are
-// left alone: rewriting a shipped, tested path to share this would be a
-// refactor this task was not asked for.
+// callRecord runs one client call under addr/timeout, recovering from any panic in the client path and
+// reporting it as client.ErrUnavailable.
 func callRecord[T any](ctx context.Context, deps cmdDeps, addr string, timeout time.Duration, fn func(context.Context, *client.Client) (T, error)) (out T, err error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -450,13 +399,9 @@ func callRecord[T any](ctx context.Context, deps cmdDeps, addr string, timeout t
 	return fn(reqCtx, cl)
 }
 
-// classifyRecordWrite turns one record call's error into this command's
-// exit code. client.ErrRecordRejected (the daemon answered 400) and
-// client.ErrNotFound (it answered 404) are the store answering, so they are
-// reported as a refusal; everything else -- a dead port, a timeout, a
-// look-alike server on the configured port, a 500 -- is a flowd that could
-// not answer, reported loudly by storeUnreachable. Both exit 1; nothing is
-// queued for later.
+// classifyRecordWrite turns a record call's error into the exit code: client.ErrRecordRejected (400) and
+// client.ErrNotFound (404) are the store refusing; anything else is a flowd that could not answer
+// (storeUnreachable). Both exit 1; nothing is queued.
 func classifyRecordWrite(err error, kind string, stderr io.Writer) int {
 	switch {
 	case err == nil:
@@ -494,63 +439,17 @@ func runRecordDispatchVerb(ctx context.Context, deps cmdDeps, args []string, get
 // harnessAgentID is the id shape Claude Code writes: a<16 hex>.
 var harnessAgentID = regexp.MustCompile(`^a[0-9a-f]{16}$`)
 
-// validAgentIDFlag reports whether -agent-id is absent, none or a harness
-// id. A dispatch label passed instead blocks the daemon's stamp and
-// leaves the row unmeasured (kan-1009's self-review).
+// validAgentIDFlag reports whether -agent-id is absent, none or a harness id. A dispatch label passed
+// instead blocks the daemon's stamp and leaves the row unmeasured.
 func validAgentIDFlag(id string) bool {
 	return id == "" || id == "none" || harnessAgentID.MatchString(id)
 }
 
-// runRecordDispatchBegin implements `flow record dispatch begin`: the
-// opening call, sent as the dispatch starts, carrying everything already
-// known then -- the task, the role, the model, the harness's
-// agent id and the run's session token. The start instant is not among
-// them: the daemon stamps startedAt when it writes the row, at its own
-// clock (KAN-324), so a caller-typed approximation of the time can never
-// gate an attribution again.
-//
-// IT IS SENT AT THE START AND NOT AT THE CLOSE, and that is the whole
-// reason this command is a pair rather than the single call it once was.
-// The design this change shipped with recorded a dispatch once, at close,
-// on the reasoning that "a begin/end pair would double the call count and
-// buy nothing". That reasoning was wrong, and the thing it missed is the
-// harvester: internal/harvest commits the transcript offset it has consumed
-// every few seconds and never re-reads behind it (watcher.go). Attribution
-// therefore sees each transcript record exactly once, at the tick that
-// consumed it -- and a dispatch row that does not exist yet has no window
-// for those records to fall in. Every tick that elapsed while a dispatch
-// ran found no matching row, so its usage was dropped or, worse, credited
-// to whichever earlier dispatch still had an open window. Since a subagent
-// dispatch is routinely minutes long and a tick is seconds, that was most
-// of the cost this table exists to record.
-//
-// -model is recorded intent, never derived: a slot whose model the
-// dispatcher cannot read records the literal `unknown (agent-defined)`,
-// which this command accepts verbatim, and never a plausible-looking slug.
-// The token figures are not recorded here at all -- the harvester
-// attributes them to this row afterwards, from the harness transcript.
-//
-// -agent-id is optional, and unvalidated beyond being a string: it is the
-// harness's identifier, not this tool's, and the only thing this command
-// can say about it is whether it was reported. It used to be required,
-// because a dispatch recorded without one could not be attributed to its
-// transcript -- and every dispatch of one month's runs forgot it anyway,
-// exactly as KAN-212 predicted a hand-typed call would be. The daemon now
-// captures the id automatically (KAN-322): Claude Code writes it into the
-// parent transcript's launch tool result, the harvester pairs that result
-// with the begin command that preceded it, and the store fills the row's
-// empty agent_id from it -- so an omitted flag means "stamp it
-// automatically", not "no id". An explicit value still wins, recorded
-// intent the daemon will never overwrite. Where the harness exposes none,
-// the caller may pass the literal `none`, which is sent as nothing at all
-// rather than as an empty value, because the attributor treats an absent
-// id as "not reported" and must never pair two dispatches off by their
-// shared absence.
-//
-// -key is required, and is the one flag whose value the caller invents. It
-// names this dispatch within its run, so that `end` can close a row whose
-// seq the caller never saw, and so that a repeated begin collides with the
-// row it already wrote rather than inserting a second one.
+// runRecordDispatchBegin implements `flow record dispatch begin`, sent as the dispatch starts, not at close:
+// the harvester never re-reads consumed transcript, so usage before the row exists would be lost or misattributed.
+// The daemon stamps startedAt; token figures are attributed later; -model is recorded as given (`unknown (agent-defined)` verbatim).
+// -agent-id is optional: omitted, the daemon stamps it from the transcript; an explicit value wins; `none` is sent as absent, never empty.
+// -key is required, naming the dispatch within its run so `end` can close it and a repeated begin collides instead of duplicating.
 func runRecordDispatchBegin(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow record dispatch begin", flag.ContinueOnError)
 	fset.SetOutput(stderr)
@@ -670,10 +569,8 @@ func printLaunchLines(stdout io.Writer, dir, change, role, key string) {
 	fmt.Fprintf(stdout, "Role: %s\n", role)
 }
 
-// roundBeyondNext refuses a -round past the run's next round,
-// highestRecordedRound+1: a mistyped -round 7 after round 0 would make
-// next-round print 8 (kan-1088 self-review, F3). Rounds 0 and 1 are always within it, so
-// they read nothing; a failed read refuses nothing.
+// roundBeyondNext refuses a -round past highestRecordedRound+1, so a mistyped round cannot skew
+// next-round. The first two rounds are always within it and read nothing; a failed read refuses nothing.
 func roundBeyondNext(ctx context.Context, deps cmdDeps, f recordIdentityFlags, projectKey, kind string, round int, stderr io.Writer) bool {
 	if round <= 1 {
 		return false
@@ -714,21 +611,9 @@ func highestRecordedRound(run records.Run) int {
 	return top
 }
 
-// runRecordDispatchEnd implements `flow record dispatch end`: the closing
-// call, sent as the dispatch finishes, carrying the two facts knowable
-// only then -- the commit it produced and how it ended. The end instant is
-// not among them: the daemon stamps endedAt when it closes the row
-// (KAN-324), the same rule begin's start instant follows.
-//
-// WITHOUT IT THE ATTRIBUTION WINDOW NEVER CLOSES. A dispatch row with no
-// end instant is an open window, and an open window contains every later
-// timestamp forever: the dispatch goes on being a candidate for usage that
-// belongs to the dispatches after it, and the latest-start rule that
-// arbitrates overlapping windows keeps a stale sibling in the running
-// indefinitely.
-//
-// It names its row by -key and -session-token rather than by seq for the
-// reason `begin` gives.
+// runRecordDispatchEnd implements `flow record dispatch end`, sent as the dispatch finishes, carrying
+// the commit and outcome; the daemon stamps endedAt. Without it the attribution window never closes and
+// the row keeps claiming later dispatches' usage. The row is named by -key and -session-token, not seq.
 func runRecordDispatchEnd(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow record dispatch end", flag.ContinueOnError)
 	fset.SetOutput(stderr)
@@ -775,12 +660,8 @@ func runRecordDispatchEnd(ctx context.Context, deps cmdDeps, args []string, gete
 		fmt.Fprintf(stderr, "flow: %v\n", err)
 		return 2
 	}
-	// The begin handler's mapping, mirrored: "none" is the documented word
-	// for "the harness exposes no id" (see -agent-id's own help), so it
-	// reaches the wire as absence on both halves of the pair. On end that
-	// means "not given here" -- which never clears an identifier begin
-	// already recorded -- rather than the store's placeholder refusal
-	// (KAN-560, panel F2/F4).
+	// "none" reaches the wire as absence, as on begin; on end that means "not given here", which never
+	// clears an identifier begin already recorded.
 	if !validAgentIDFlag(*agentID) {
 		fmt.Fprintf(stderr, "flow: -agent-id %q is not a harness id -- omit -agent-id and the daemon stamps the launch\n", *agentID)
 		return 2
@@ -822,14 +703,9 @@ func runRecordDispatchEnd(ctx context.Context, deps cmdDeps, args []string, gete
 // or without the claude- prefix, and any numeric version suffix.
 var recordModelFamilyRe = regexp.MustCompile(`^(claude-)?(opus|sonnet|fable|haiku)(-[0-9]+)*$`)
 
-// recordModelAlias maps a Claude model spelling to the family dispatches are
-// recorded under (kan-939 self-review: a parent's inline row recorded
-// claude-opus-5-5 while every dispatch it made recorded opus, so one model
-// read as two; kan-1104 self-review, F17: a sonnet-5-5 row passed the
-// claude- prefix check and split the sonnet family the same way). Every other
-// value is kept verbatim. A claude-opus-/claude-sonnet- spelling with a
-// non-numeric tail -- claude-opus-4-6[1m], a -thinking variant -- falls back
-// to the prefix fold the anchored pattern replaced (kan-1104 self-review).
+// recordModelAlias maps a Claude model spelling to the family dispatches are recorded under, so one
+// family never reads as two. Every other value is kept verbatim. A claude-opus-/claude-sonnet- spelling
+// with a non-numeric tail (claude-opus-4-6[1m], a -thinking variant) falls back to the prefix fold.
 func recordModelAlias(model string) string {
 	if m := recordModelFamilyRe.FindStringSubmatch(model); m != nil {
 		return m[2]
@@ -865,12 +741,9 @@ func checkDispatchEndFields(outcome, cause string, stderr io.Writer) bool {
 	return true
 }
 
-// parseBackfillInstant reads -started-at or -ended-at: empty is the zero
-// instant, which the daemon stamps at its own clock (KAN-324); anything
-// else must be RFC 3339. The flags exist for a back-fill -- a row recorded
-// after its dispatch ran, whose daemon-stamped instants would all read the
-// back-fill's own moment (kan-982: five rows at 17:47:20Z); the daemon
-// keeps a supplied instant.
+// parseBackfillInstant reads -started-at or -ended-at: empty is the zero instant (the daemon stamps its
+// own clock), anything else must be RFC 3339. The flags back-fill a row recorded after its dispatch ran;
+// the daemon keeps a supplied instant.
 func parseBackfillInstant(flagName, v string, stderr io.Writer) (time.Time, bool) {
 	if v == "" {
 		return time.Time{}, true
@@ -1117,7 +990,7 @@ func recordReport(ctx context.Context, deps cmdDeps, f recordIdentityFlags, path
 }
 
 // runRecordStatus implements `flow record status`: the one column a fix
-// round rewrites about a finding it has resolved, and nothing else.
+// rewrites about a finding it has resolved, and nothing else.
 func runRecordStatus(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow record status", flag.ContinueOnError)
 	fset.SetOutput(stderr)
@@ -1155,18 +1028,9 @@ func runRecordStatus(ctx context.Context, deps cmdDeps, args []string, getenv fu
 	return classifyRecordWrite(callErr, "status", stderr)
 }
 
-// runRecordFindings implements `flow record findings`: a read-only verb
-// that prints one change's findings as a JSON array, so a guard can query
-// the store directly instead of re-deriving the same facts by parsing a
-// rendered Markdown record.
-//
-// It marshals Run.Findings ALONE, never the whole Run -- a guard consuming
-// this verb needs ref/status/reproducer, not dispatch rows it has no use
-// for and no reason to be coupled to.
-//
-// A store the call could not reach is reported to stderr and this exits
-// non-zero: a caller must never be told "no findings" for a question this
-// command could not actually answer.
+// runRecordFindings implements `flow record findings`: it prints one change's Run.Findings alone as a
+// JSON array, for guards. A store it could not reach is reported on stderr with a non-zero exit, never
+// rendered as "no findings".
 func runRecordFindings(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow record findings", flag.ContinueOnError)
 	fset.SetOutput(stderr)
@@ -1215,13 +1079,8 @@ func readFindings(ctx context.Context, deps cmdDeps, f recordIdentityFlags, proj
 	return run.Findings, nil
 }
 
-// runRecordDispatches implements `flow record dispatches`: the findings
-// verb's read contract over dispatch rows, so a guard can count one run's
-// dispatches instead of trusting prose. Like `findings`, it
-// marshals Run.Dispatches ALONE -- a guard consuming this verb needs
-// key/role/sessionToken, not findings it has no use for -- and a store the
-// call could not reach exits non-zero, never rendered as an empty array a
-// caller could mistake for "no dispatches."
+// runRecordDispatches implements `flow record dispatches`: Run.Dispatches alone as a JSON array, for
+// guards. A store it could not reach exits non-zero, never rendered as an empty array.
 func runRecordDispatches(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	return runRecordRunRows(ctx, deps, "dispatches", args, getenv, stdout, stderr, func(r records.Run) any {
 		if r.Dispatches == nil {
@@ -1327,19 +1186,9 @@ func readNextRecord(ctx context.Context, deps cmdDeps, name string, args []strin
 	return run, 0, true
 }
 
-// runRecordDecision implements `flow record decision`: one run's dynamic
-// decision, recorded once per -session-token so a resumed run can read it
-// back rather than re-rolling. -file names the whole JSON body -- a path,
-// or "-" to read it from stdin -- rather than a flag per field, because the
-// decision is a planner-authored block (the plan's `## Decision`), not a
-// handful of scalars a shell command line can carry cleanly.
-//
-// -session-token and the body are both validated before the store is ever
-// contacted, the identical caller-mistake contract every other required
-// flag on this command carries: an empty token is refused by
-// requireRecordFlags, a shell-substitution token by validateSessionToken,
-// a body that is not valid JSON by json.Valid, and one parseDecision
-// refuses, all before callRecord ever dials out.
+// runRecordDecision implements `flow record decision`: one run's decision, once per -session-token, so
+// a resumed run reads it back. -file is the whole JSON body, a path or "-" for stdin. Token and body
+// (json.Valid, parseDecision) are validated before the store is contacted.
 func runRecordDecision(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow record decision", flag.ContinueOnError)
 	fset.SetOutput(stderr)
@@ -1400,14 +1249,9 @@ func runRecordDecision(ctx context.Context, deps cmdDeps, args []string, getenv 
 	return classifyRecordWrite(callErr, "decision", stderr)
 }
 
-// runRecordDecisions implements `flow record decisions`: a change's
-// recorded decisions, newest first, as a JSON array -- `findings`' own read
-// contract, verbatim (see runRecordFindings' doc comment for the whole of
-// it). This is what a resumed run reads to recover a stopped run's own
-// choice rather than re-rolling; ListDecisions returns an empty slice for a
-// change the store has never heard of, so no ErrNotFound special case is
-// needed the way runRecordFindings and runRecordRender need one -- there is
-// no row to be missing, only zero of them.
+// runRecordDecisions implements `flow record decisions`: a change's recorded decisions, newest first,
+// as a JSON array, so a resumed run recovers its choice. An unreachable store exits non-zero; an unknown
+// change is just an empty list, with no ErrNotFound case.
 func runRecordDecisions(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow record decisions", flag.ContinueOnError)
 	fset.SetOutput(stderr)
@@ -1442,12 +1286,8 @@ func runRecordDecisions(ctx context.Context, deps cmdDeps, args []string, getenv
 	return 0
 }
 
-// runRecordPass implements `flow record pass`: one pass-log entry of the
-// review panel's record, recorded by the parent as the fact arises.
-// Append-only -- every call inserts a new row, exactly the guard-log
-// writes' shape -- so there is no key, no created/updated split and no
-// dedup: a pass entry is a line spoken once, and a replayed write can at
-// worst duplicate a line.
+// runRecordPass implements `flow record pass`: one append-only pass-log entry. There is no key or
+// dedup, so a replayed write at worst duplicates a line.
 func runRecordPass(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow record pass", flag.ContinueOnError)
 	fset.SetOutput(stderr)
@@ -1467,16 +1307,13 @@ func runRecordPass(ctx context.Context, deps cmdDeps, args []string, getenv func
 	if !requireRecordFlags(stderr, [2]string{"-note", *note}) {
 		return 2
 	}
-	// A one-word note is a placeholder, never a pass-log line: kan-991's
-	// parent looped `-note "x"` with its output silenced and landed two
-	// stray rows; no pass note in the store's history was one word and real.
+	// A one-word note is a placeholder, never a pass-log line.
 	if len(strings.Fields(*note)) < 2 {
 		fmt.Fprintf(stderr, "flow: record pass: -note %q is one word — a pass-log line says what happened, in two words at least\n", *note)
 		return 2
 	}
-	// The `dispatched:` line is rendered from the panel dispatch rows
-	// (kan-1086 self-review, F8): a hand copy can only contradict the row it
-	// describes.
+	// The `dispatched:` line is rendered from the panel dispatch rows: a hand copy can only contradict
+	// the row it describes.
 	if strings.HasPrefix(strings.TrimSpace(*note), "dispatched:") {
 		fmt.Fprintln(stderr, "flow: record pass: -note opens with dispatched: -- that line is rendered from each panel-<round>-<slot> key's `flow record dispatch begin` row, never written by hand; drop it from -note")
 		return 2
@@ -1501,21 +1338,10 @@ func runRecordPass(ctx context.Context, deps cmdDeps, args []string, getenv func
 	return classifyRecordWrite(callErr, "pass", stderr)
 }
 
-// requireChangeCheckout refuses a run-record write -- a dispatch row, a
-// finding, a finding's status, a pass -- for a change no checkout of the
-// repository holding dir carries: none of its worktrees, the main checkout
-// among them, holds .flow/changes/<change>, and none is on branch
-// flow/<change> -- a creating /flow run records its brainstorming
-// dispatches before the change directory exists. The project key derives
-// from dir, so a write run from the wrong repository -- the agents checkout,
-// a second repo's worktree, a call that dropped -C -- would otherwise file
-// the row under a project the change's own reads never look at. Every
-// worktree is searched, not dir's alone: a /flow parent runs from the main
-// checkout while the change lives only in its worktree until it lands. A
-// change flowd holds a record of under dir's project is accepted too -- a
-// landed change, its worktree removed by cleanup, leaves only that record.
-// It returns the exit code: 0 accepted, 2 refused, 1 flowd unreachable for
-// that record lookup.
+// requireChangeCheckout refuses a run-record write for a change no checkout of dir's repository carries,
+// so a write from the wrong repository is not filed under another project. Accepted: any worktree holding
+// .flow/changes/<change> or on branch flow/<change>, or a flowd record of the change under dir's project
+// (a landed change). It returns 0 accepted, 2 refused, 1 flowd unreachable for that lookup.
 func requireChangeCheckout(ctx context.Context, deps cmdDeps, addr string, timeout time.Duration, dir, change string, stderr io.Writer) int {
 	if change == "" || change == "archive" || change == "." || strings.Contains(change, "..") || strings.ContainsAny(change, `/\\`) {
 		fmt.Fprintf(stderr, "flow: %q is not a change name -- refused\n", change)
@@ -1580,12 +1406,9 @@ func changeCheckouts(deps cmdDeps, dir, change string) (carrying []string, err e
 	return carrying, nil
 }
 
-// findingLineBeyondFile judges a finding's file:line: path is the text
-// before the first :<digits>, line those digits. A relative path joins each
-// root; an absolute one is read as given. beyond is true only when at least
-// one root holds path as a regular file and every root holding it has fewer
-// than line lines -- a path no root holds is not judged. lines is the
-// longest holding file's line count.
+// findingLineBeyondFile judges a finding's file:line (path before the first :<digits>). A relative path
+// joins each root; an absolute one is read as given. beyond only when some root holds path as a regular
+// file and every holding root has fewer than line lines; an unheld path is not judged. lines is the longest.
 func findingLineBeyondFile(location string, roots []string) (path string, line, lines int, beyond bool) {
 	loc := locationLineRe.FindStringIndex(location)
 	if loc == nil {
@@ -1691,17 +1514,9 @@ func parseDecision(body []byte) error {
 	return nil
 }
 
-// inferChange: the change a `flow` call names none of, inferred from the
-// call's directory, so a skill's command line carries only what is not
-// already known. An explicit flag always wins; an inference that cannot be
-// made leaves the value empty, and the caller's own "required" check
-// reports it.
-//
-// inferChange is the change the checkout holding dir works on: its branch,
-// less a `flow/` prefix, when that checkout carries the change's
-// directory (.flow/changes/<name>) — the same
-// evidence requireChangeCheckout accepts. "" anywhere else, the main
-// checkout on its base branch included.
+// inferChange is the change a call that names none works on: the branch of dir's checkout, less a
+// `flow/` prefix, when that checkout carries .flow/changes/<name>; "" anywhere else. An explicit flag
+// wins, and an empty result is reported by the caller's "required" check.
 var executorBranch = regexp.MustCompile(`^(.+)-r[0-9]+$`)
 
 func inferChange(deps cmdDeps, dir string) string {

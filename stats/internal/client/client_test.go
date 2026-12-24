@@ -22,24 +22,9 @@ import (
 	"github.com/tweety53/agents/stats/internal/store"
 )
 
-// genuineDaemon wraps handler so every response it writes carries the
-// header a real flowd sets on every response (internal/api's
-// withDaemonHeader). Tests asserting client behaviour against a store that
-// genuinely answered use this; tests asserting the F1 fallback behaviour
-// against a look-alike server deliberately do not.
-//
-// This reads api.DaemonHeader / api.DaemonHeaderValue directly rather than
-// a hand-copied literal -- this package can afford to import internal/api
-// in its _test.go files (test code, never linked into the CLI binary), so
-// there is no reason for this specific fake to carry its own copy of a
-// value the real daemon already exports. internal/client's *production*
-// code still keeps its own literal copy of the same two strings (see
-// client.go's daemonHeaderName/daemonHeaderValue), per design.md's
-// boundary that the CLI binary itself must never import the daemon's
-// internal packages -- that copy is exactly what
-// TestClientAgreesWithRealDaemonOverDaemonHeader below exists to keep
-// honest, since nothing else in this suite would catch it drifting from
-// api.DaemonHeaderValue.
+// genuineDaemon wraps handler so its responses carry the daemon header; look-alike-server tests
+// deliberately skip it. It reads api.DaemonHeader and api.DaemonHeaderValue, which only test code
+// may import; client.go keeps its own copy of both strings.
 func genuineDaemon(handler http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set(api.DaemonHeader, api.DaemonHeaderValue)
@@ -116,12 +101,8 @@ func TestPutChangeSucceedsOn200(t *testing.T) {
 	}
 }
 
-// --- ListOpenChanges / ListChangesByPrefix: F1's own fix. cmd/flow's
-// `state list` and `state get`'s prefix resolver are required to go
-// through these methods rather than a hand-written curl call, specifically
-// so it inherits the header check, the ErrUnavailable classification and
-// the request timeout every other client method already has. These tests
-// are the proof that inheritance actually holds. ---
+// --- ListOpenChanges / ListChangesByPrefix: `flow state list` and `state get`'s prefix resolver
+// go through these, so they inherit the header check, error classification and timeout. ---
 
 // TestListOpenChangesAsksTheHeadsRoute pins the CLI's enumeration to the
 // lean heads route: the live board (/api/v1/stats/state-board) enriches
@@ -201,11 +182,8 @@ func TestListOpenChangesEmptyReturnsEmptyNotError(t *testing.T) {
 	}
 }
 
-// --- BeginStage / EndStage: the same per-failure-mode coverage PutChange
-// has above, plus the two distinct 400 cases a stage mark's rejection can
-// carry. Before this task's fix, BeginStage/EndStage mapped *every* 400 to
-// ErrUndocumentedStage regardless of the daemon's actual reason -- these
-// tests are what would have failed against that bug. ---
+// --- BeginStage / EndStage: the per-failure-mode coverage PutChange has above, plus the two
+// distinct 400 cases a stage mark's rejection can carry. ---
 
 func minimalBeginReq() client.BeginStageRequest {
 	return client.BeginStageRequest{
@@ -246,9 +224,8 @@ func TestBeginStageSucceedsOn200(t *testing.T) {
 	}
 }
 
-// TestBeginStageParsesSupersededRuns pins the wire side of KAN-618's
-// warning: a begin response that names superseded runs carries them into
-// the result, so the CLI can warn at write time.
+// TestBeginStageParsesSupersededRuns pins that a begin response naming superseded runs carries
+// them into the result, so the CLI can warn at write time.
 func TestBeginStageParsesSupersededRuns(t *testing.T) {
 	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -282,12 +259,9 @@ func TestEndStageSucceedsOn200(t *testing.T) {
 	}
 }
 
-// TestClientMapsEveryFailureToItsError covers how each write/list method
-// classifies a failed answer. A response lacking the daemon header is a
-// look-alike (a stale service, a gateway default, a process squatting the
-// port): never trusted, whatever its status, so it falls back instead of
-// reading as a refusal. A 400 maps to ErrUndocumentedStage only when the
-// body's code says so; any other 400 is the generic ErrStageMarkRejected.
+// TestClientMapsEveryFailureToItsError: a response lacking the daemon header is a look-alike,
+// never trusted whatever its status. A 400 is ErrUndocumentedStage only when the body's code says
+// so, else ErrStageMarkRejected.
 func TestClientMapsEveryFailureToItsError(t *testing.T) {
 	calls := map[string]func(context.Context, *client.Client) error{
 		"GetChange": func(ctx context.Context, c *client.Client) error {
@@ -389,7 +363,7 @@ type clientFailure struct {
 	wantErr    error
 }
 
-// --- F6: a real api.Server wired to a real client.Client ---
+// --- a real api.Server wired to a real client.Client ---
 
 // inMemoryChangeStore is a minimal in-memory api.ChangeStore -- just
 // enough to drive a real *api.Server without a database, so this test can
@@ -457,23 +431,15 @@ func (s *inMemoryChangeStore) ListChangeHeads(_ context.Context, projectKey, pre
 	return out, nil
 }
 
-// ProjectKeysByDisplayName is here purely to keep satisfying
-// api.ChangeStore -- see stubStageStore.ProjectKeysByDisplayName's own
-// doc comment for why: this file's tests never send a display-name
-// "project" value either.
+// ProjectKeysByDisplayName only satisfies api.ChangeStore.
 func (s *inMemoryChangeStore) ProjectKeysByDisplayName(context.Context, string) ([]string, error) {
 	return nil, nil
 }
 
 var _ api.ChangeStore = (*inMemoryChangeStore)(nil)
 
-// stubStageStore satisfies api.StageStore with nothing but errors: this
-// file's tests exercise the change endpoints only, never the stage-mark
-// ones, so there is nothing for a real implementation here to do -- but
-// api.New now requires a StageStore alongside a ChangeStore (task 8), and
-// a stub that answers everything with a clear "not implemented" is safer
-// than silently reusing inMemoryChangeStore's own zero-value behaviour for
-// methods it was never asked to have.
+// stubStageStore satisfies api.StageStore, which api.New requires, with errors only: these tests
+// exercise the change endpoints.
 type stubStageStore struct{}
 
 var errStageStoreNotImplemented = errors.New("stubStageStore: stage endpoints are not exercised by this test file")
@@ -508,10 +474,7 @@ func (stubStageStore) ListChangeHeads(context.Context, string, string) ([]store.
 
 var _ api.StageStore = stubStageStore{}
 
-// stubStageStore also stands in as api.StatsStore for this test file: task
-// 11's statistics endpoints, like the stage endpoints above, are not what
-// TestClientAgreesWithRealDaemonOverDaemonHeader exercises -- it only needs
-// a real *api.Server to exist, never a stats route to answer correctly.
+// stubStageStore also stands in as api.StatsStore: no test here needs a stats route to answer.
 func (stubStageStore) LiveStateBoard(context.Context, store.Period, *string, *string) ([]store.LiveStateRow, error) {
 	return nil, errStageStoreNotImplemented
 }
@@ -560,11 +523,7 @@ func (stubStageStore) GuardHealthProjects(context.Context, store.Period) ([]stor
 	return nil, errStageStoreNotImplemented
 }
 
-// AllRecordedRunsUnmeasured is here purely to keep satisfying
-// api.StatsStore -- this file's stubStageStore never exercises a stats
-// route (unanticipated file, task 5: the interface it implements gained
-// one method, and every implementer of it must compile; mechanical
-// substitution, no logic change).
+// AllRecordedRunsUnmeasured only satisfies api.StatsStore.
 func (stubStageStore) AllRecordedRunsUnmeasured(context.Context, store.Period, *string) (bool, error) {
 	return false, errStageStoreNotImplemented
 }
@@ -635,13 +594,7 @@ func (stubStageStore) RecordPass(context.Context, string, string, records.Pass) 
 
 var _ api.RecordStore = stubStageStore{}
 
-// ProjectKeysByDisplayName is here for the same reason
-// AllRecordedRunsUnmeasured's own doc comment gives: api.StatsStore (and
-// api.ChangeStore, which inMemoryChangeStore implements separately) gained
-// this method for task 3's project display-name resolution, and every
-// implementer must keep compiling -- this file's tests never send a
-// display-name "project" value, so there is nothing for a real
-// implementation here to do.
+// ProjectRoots and ProjectKeysByDisplayName only satisfy api.StatsStore.
 func (stubStageStore) ProjectRoots(context.Context) ([]store.ProjectRoot, error) {
 	return nil, nil
 }
@@ -652,27 +605,9 @@ func (stubStageStore) ProjectKeysByDisplayName(context.Context, string) ([]strin
 
 var _ api.StatsStore = stubStageStore{}
 
-// TestClientAgreesWithRealDaemonOverDaemonHeader is F6's fix: the daemon
-// header value exists in three places -- api.DaemonHeaderValue (the
-// source), internal/client's own literal copy (necessary, per the CLI's
-// "never import the daemon's internal packages" boundary), and every
-// other test in this file's genuineDaemon fake (now reading
-// api.DaemonHeaderValue directly, see genuineDaemon's doc comment). None
-// of that catches internal/client's copy drifting from api's real value --
-// a fake server that hand-sets the header always agrees with whatever the
-// test file believes the value is, never with what a real daemon actually
-// sends.
-//
-// This test is the one thing that does: it wires a real *api.Server
-// (internal/api, the same package cmd/flowd serves) directly to a real
-// *client.Client (internal/client, the same package cmd/flow drives) --
-// no fake server standing in for either side -- and asserts a genuine PUT
-// round-trips as success, a genuine GET returns it, and a genuine
-// monotonic refusal surfaces as client.ErrRefused. If internal/client's
-// literal ever drifts from api.DaemonHeaderValue, every response the real
-// daemon sends stops carrying a header the client recognises, and this
-// test is what turns that into a failure instead of a silent
-// always-falls-back CLI.
+// TestClientAgreesWithRealDaemonOverDaemonHeader wires a real *api.Server to a real *client.Client:
+// it is the one test that catches internal/client's copy of the daemon header drifting from
+// api.DaemonHeaderValue, which would make the CLI always fall back.
 func TestClientAgreesWithRealDaemonOverDaemonHeader(t *testing.T) {
 	cs := newInMemoryChangeStore()
 	cfg := config.Config{Host: "127.0.0.1", Port: 0, DSN: "unused"}

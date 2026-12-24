@@ -17,24 +17,19 @@ import (
 // flow-guard review-decide <session-worktree> <round> <request-brief> <diff>
 //
 // — decide whether one /flow-interactive request is reviewed, by `primary` alone, with one
-// headless, tool-less model call on the decider role's first base pair, the same call plan-check
-// makes for /flow. Its system prompt is the embedded rdPrompt; its stdin is the request brief and
-// the diff, cut at the digest cap. It names no pair: the dispatch takes pair-judge's.
+// headless, tool-less model call on the decider role's first base pair; its stdin is the request
+// brief and the diff, cut at the digest cap. It names no pair.
 //
-// The answer is `{"review":<bool>,"reason":…}`, held to rdSchema by the CLI. No review is a skip:
-// stdout is `review-decide: skip — <reason>`. The decider is asked once, and an unusable answer or
-// a failed call is reviewed, stderr naming the cause.
+// No review is a skip: stdout is `review-decide: skip — <reason>`. The decider is asked once, and an
+// unusable answer or a failed call is reviewed, stderr naming the cause.
 //
-// Size rule, read from the diff before the call: a trivial diff (one file, at most rdTrivialLines
-// changed lines) is skipped without asking. A deletion, rename, binary, mode-only or omitted file,
-// or a risky path (rdRiskyPath), is never trivial.
+// A trivial diff (one file, at most rdTrivialLines changed lines) is skipped without asking. A
+// deletion, rename, binary, mode-only or omitted file, or a risky path (rdRiskyPath), is never trivial.
 //
 // A reviewed request prints `panel-<round>-primary`.
 //
 // Exit 0 decided or skipped. Exit 2: usage (reason usage), an unreadable brief or diff
 // (input-unreadable), or no policy to read the decider's pair from (policy-unreadable).
-//
-// Go, in flow-guard (stats/internal/guard/plans/reviewdecide.go).
 func init() { core.Registry["review-decide"] = reviewDecide }
 
 //go:embed review_decide_prompt.md

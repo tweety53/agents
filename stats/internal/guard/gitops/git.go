@@ -15,42 +15,19 @@ import (
 // FinishPreflight decides whether /flow should integrate (run 1) or clean up
 // (run 2), or refuse because it cannot tell; integrate-change prepare calls it
 // with <worktree> <base-ref> <recorded-merge-base|->. Its verdict line:
-//   RUN1: <reason>    integrate — the branch has not reached the base branch
-//   RUN2: <reason>    clean up  — the branch is merged and nothing is outstanding
-//   REFUSE: <reason>  stop and ask the operator
+//
+//	RUN1: <reason>    integrate — the branch has not reached the base branch
+//	RUN2: <reason>    clean up  — the branch is merged and nothing is outstanding
+//	REFUSE: <reason>  stop and ask the operator
 //
 // rc 0 whenever a verdict was reached; 2 when the tree cannot be read, so
 // "cannot determine" never reads as a verdict.
 //
-// WHY SIGNAL ORDER IS THE WHOLE FIX. A branch with no commits of its own is an
-// ancestor of EVERY branch, so `merge-base --is-ancestor` answers "merged" on a
-// branch whose work is staged and never committed — the normal IN_PROGRESS
-// state, since /flow's implement phase may not commit before a PR exists. Run 2 would then
-// archive the change and `git worktree remove --force` the worktree holding all
-// of it. Comparing HEAD with the merge base RECORDED IN THE CHANGE RECORD catches
-// it; counting commits ahead of the base branch does NOT, because a genuinely
-// merged branch is also zero ahead once its commit joins the base branch.
-//
-// Base-branch resolution is owned by flow-guard resolve-base-branch, not by this
-// script — the caller resolves it and passes it in. That guard already
-// carries a hard-won assertion against HEAD@{upstream}; a second copy here
-// could drift from it.
-//
-// What THIS script owns (KAN-88, design.md:
-// preflight-resolves-remote-tracking): the base ref it was HANDED may name a
-// local branch that has fallen behind its remote-tracking counterpart — the
-// caller composes `origin/$BASE`, but a caller that regresses to a bare name
-// must not silently feed a stale local branch into the RUN1/RUN2 decision.
-// EFFECTIVE_REF (resolveRemoteBase in stats/internal/guard/gitops/git.go)
-// substitutes `refs/remotes/origin/<base-ref>` for BASE_REF when it resolves
-// (design.md: remote-lookup-is-a-preference-not-a-rewrite — a preference, not
-// a rewrite: `origin/main` looks up `origin/origin/main`, finds nothing, and
-// passes through unchanged); every verdict line names EFFECTIVE_REF rather
-// than the raw argument, so each names the ref the test actually ran against.
-//
-// HOW TO HAND-VERIFY A REFUSE VERDICT (KAN-446). Re-derive the refused signal
-// by hand: which of the branch states or the worktree's uncommitted entries
-// fired — fix the cause, never the verdict.
+// HEAD is compared with the recorded merge base before the ancestor test: a
+// branch with no commits of its own is an ancestor of every branch, and reading
+// it as merged would remove a worktree holding uncommitted work. The caller
+// resolves <base-ref>; origin/<base-ref> is preferred when it resolves, and
+// every verdict line that names the base names the ref actually tested.
 
 // Preflight is FinishPreflight's answer: Kind is RUN1, RUN2 or REFUSE and
 // Line its verdict line.
@@ -94,28 +71,23 @@ func FinishPreflight(env core.Env, worktree, baseRef, recorded string, stderr io
 	}
 
 	// (b) HEAD is still the merge base: the branch has no commits of its own.
-	//     This MUST be tested before the ancestor test. It reads only HEAD and
-	//     the recorded merge base, so it is deliberately answered BEFORE the
-	//     base ref is resolved below — an unresolvable base ref must not hide
-	//     this shape, which is the one this guard exists to catch.
+	//     Tested before the ancestor test, and before the base ref is resolved,
+	//     so an unresolvable base ref cannot hide this shape.
 	if headSHA == recordedSHA {
 		return Preflight{Kind: "RUN1", Line: "RUN1: HEAD is still the recorded merge base — the branch has no commits of its own"}, 0
 	}
 
-	// Resolve the effective base ref (KAN-88) before testing whether it
-	// resolves, so the substitution — not the raw argument — is what gets
-	// tested and named. A base ref that does not resolve would make the
-	// ancestor test below fail for an environmental reason and read as "not
-	// merged" — a RUN1 verdict reached by accident — so it is named instead.
+	// Resolve the effective base ref first, so the substitution is what gets
+	// tested and named. An unresolved base would fail the ancestor test and read
+	// as "not merged", a RUN1 reached by accident.
 	ref := resolveRemoteBase(git, worktree, baseRef)
 	if git("-C", worktree, "rev-parse", "--verify", "--end-of-options", ref+"^{commit}").Code != 0 {
 		return refuse("base ref '%s' does not resolve in %s — cannot test whether HEAD reached it", ref, worktree)
 	}
 
-	// (c) The ancestor test. Only exit 1 means "not an ancestor"; anything
-	//     else is git failing to answer, which must not be read as a RUN1
-	//     verdict. git's stderr is discarded so no chatter can prefix the
-	//     verdict line for a caller that merges the two streams.
+	// (c) The ancestor test. Only exit 1 means "not an ancestor"; anything else
+	//     is git failing to answer. git's stderr is discarded so nothing prefixes
+	//     the verdict line for a caller that merges the streams.
 	if rc := git("-C", worktree, "merge-base", "--is-ancestor", "--end-of-options", headSHA, ref).Code; rc == 1 {
 		return Preflight{Kind: "RUN1", Line: fmt.Sprintf("RUN1: HEAD is not an ancestor of %s — not merged", ref)}, 0
 	} else if rc != 0 {
@@ -124,13 +96,9 @@ func FinishPreflight(env core.Env, worktree, baseRef, recorded string, stderr io
 		return Preflight{}, 2
 	}
 
-	// (d) Merged by ancestry, so nothing should be outstanding. Tracked
-	//     changes and untracked-unignored files both count; ignored files do
-	//     not, because they are disclosed separately at removal time rather
-	//     than gating. An unreadable status (a held index lock, a transient
-	//     I/O error, a worktree that became unreadable mid-run) is the same
-	//     class of failure as an unreadable worktree — exit 2, named — never a
-	//     silent 0 that falls through to RUN2, the destructive verdict.
+	// (d) Merged, so nothing should be outstanding: tracked and untracked-unignored
+	//     files count, ignored ones are disclosed at removal. An unreadable status
+	//     is exit 2, never a fall-through to RUN2, the destructive verdict.
 	status, ok := core.Trimmed(git("-C", worktree, "status", "--porcelain", "--untracked-files=normal"))
 	if !ok {
 		fmt.Fprintf(stderr, "check-finish-preflight: cannot read the worktree status in %s — cannot determine anything\n", worktree)
@@ -145,26 +113,11 @@ func FinishPreflight(env core.Env, worktree, baseRef, recorded string, stderr io
 	return Preflight{Kind: "RUN2", Line: fmt.Sprintf("RUN2: HEAD is an ancestor of %s, differs from the recorded merge base, and the worktree is clean", ref)}, 0
 }
 
-// resolveRemoteBase is resolve_remote_base <worktree> <base-ref>:
-// `origin/<base-ref>` when `refs/remotes/origin/<base-ref>` resolves to a
-// commit in <worktree>, and <base-ref> unchanged otherwise.
-//
-// THE LOOKUP IS A PREFERENCE, NOT A REWRITE (design.md:
-// remote-lookup-is-a-preference-not-a-rewrite). The correct caller already
-// composes `origin/$BASE` itself; feeding that back in must be a no-op.
-// `origin/main` looks up `refs/remotes/origin/origin/main`, finds nothing,
-// and passes through unchanged — so the contract's own call site, and every
-// caller handed a repository with no `origin` remote, keep their behaviour.
-//
-// Never fails the caller: an unreadable worktree, or a ref that does not
-// resolve either way, still yields a value. The caller's own next step
-// already refuses a ref that does not resolve, by name — this function only
-// ever narrows which name that check tests.
-//
-// `--end-of-options` on the `rev-parse` so a ref beginning with `-` is read
-// as a ref rather than parsed as a git option, matching every other ref
-// resolution in this repository's guards. The fixed `refs/remotes/origin/`
-// prefix means no input can make the flag observable; a source test pins it.
+// ResolveRemoteBase returns `origin/<base-ref>` when
+// `refs/remotes/origin/<base-ref>` resolves to a commit in worktree, else
+// baseRef unchanged, so an `origin/<base>` argument passes through. It never
+// fails: the caller's own check refuses a ref that does not resolve.
+// `--end-of-options` keeps a ref beginning with `-` from parsing as an option.
 func ResolveRemoteBase(env core.Env, worktree, baseRef string) string {
 	return resolveRemoteBase(core.Git(env, 0), worktree, baseRef)
 }
@@ -206,22 +159,12 @@ func Exec(dir string, out, errw io.Writer, args ...string) (string, int) {
 //
 // Usage: flow-guard ignore-scratch <worktree>
 //
-// When `git -C <worktree> check-ignore -q --no-index` already passes for
-// `.flow/changes/`, nothing is written. Otherwise, in order:
-//  1. a non-empty index (`git diff --cached --quiet` fails) is refused —
-//     the commit below commits the index, so a pre-staged path would ride
-//     along;
-//  2. `.flow/changes/` is appended on its own line to `<worktree>/.gitignore`
-//     (created when absent; a newline first when the file does not end in
-//     one);
-//  3. `git add .gitignore`, then `git rm -r -q --cached --ignore-unmatch
-//     .flow/changes` — every tracked path under it untracked, the
-//     files kept on disk;
-//  4. `git commit -q -m "chore: ignore .flow/ scratch" -m "Flow-Key:
-//     flow.kickoff"` — the index, never a pathspec, since a pathspec commit
-//     re-reads the scratch from disk;
-//  5. one line on stdout: `ignore-scratch: committed <sha12> —
-//     .flow/changes/ ignored and untracked`.
+// When `check-ignore --no-index` already passes for `.flow/changes/`, nothing is
+// written. Otherwise a non-empty index is refused (the commit would carry it);
+// else `.flow/changes/` is appended to `<worktree>/.gitignore`, the tracked paths
+// under it are untracked (files kept on disk), and the index is committed, never
+// a pathspec, which would re-read the scratch from disk. It prints
+// `ignore-scratch: committed <sha12> — .flow/changes/ ignored and untracked`.
 //
 // Exit codes: 0 already ignored, or committed; 1 a git step failed or the
 // index was not clean (stderr names which; nothing committed); 2 usage (not

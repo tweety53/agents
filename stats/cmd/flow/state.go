@@ -19,24 +19,11 @@ import (
 	"github.com/tweety53/agents/stats/internal/stages"
 )
 
-// defaultAddr is flowd's default bind address (internal/config.DefaultHost
-// and DefaultPort), named again here rather than imported: cmd/flow does
-// not otherwise depend on internal/config, and importing it for one string
-// would pull the daemon's own configuration surface into the CLI for no
-// reason -- the two are allowed to agree on a string constant without
-// sharing a package.
+// defaultAddr is flowd's default bind address (config.DefaultHost and DefaultPort), repeated so the CLI
+// does not depend on internal/config.
 const defaultAddr = "http://127.0.0.1:4173"
 
-// resolveDefaultAddr returns resolveRecordsAddr's fallback:
-// FLOW_ADDR when it is set to a non-empty value, defaultAddr otherwise -- mirroring
-// how internal/config.FromEnv already treats an empty environment
-// variable as unset.
-//
-// The -addr flag itself already existed and was never the problem: it
-// simply was not passed. What was missing was a way to set the address
-// once per session instead of remembering it on every single command --
-// FLOW_ADDR is that mechanism. An explicit -addr still wins, since the
-// flag's default is all this changes.
+// resolveDefaultAddr returns FLOW_ADDR when non-empty, else defaultAddr. An explicit -addr still wins.
 func resolveDefaultAddr(getenv func(string) string) string {
 	if v := getenv("FLOW_ADDR"); v != "" {
 		return v
@@ -44,18 +31,9 @@ func resolveDefaultAddr(getenv func(string) string) string {
 	return defaultAddr
 }
 
-// resolveRecordsAddr returns the value the record family's -addr flag
-// registrations (registerRecordConnFlags, which `flow self-review bundle`
-// shares) take as their default: FLOW_RECORDS_ADDR when it is set to a
-// non-empty value, then FLOW_ADDR, then defaultAddr -- the same
-// empty-means-unset reading resolveDefaultAddr applies.
-//
-// The record family gets its own variable because the two addresses can
-// differ: FLOW_ADDR may point at a second daemon while the run record --
-// dispatches, findings, and everything else `flow record` writes and
-// `flow self-review bundle` renders -- stays in the persistent store. Unset,
-// the record family follows FLOW_ADDR, which keeps a main checkout and a session pointed
-// at a second daemon (the ui-test stack) exactly where they are today.
+// resolveRecordsAddr is the record family's -addr default: FLOW_RECORDS_ADDR, then FLOW_ADDR, then
+// defaultAddr, empty meaning unset. The separate variable lets the run record stay in the persistent
+// store while FLOW_ADDR points at a second daemon.
 func resolveRecordsAddr(getenv func(string) string) string {
 	if v := getenv("FLOW_RECORDS_ADDR"); v != "" {
 		return v
@@ -63,24 +41,9 @@ func resolveRecordsAddr(getenv func(string) string) string {
 	return resolveDefaultAddr(getenv)
 }
 
-// noteAddrUsage prints one line to stderr naming the environment variable
-// that decided the address a command is about to use, but only when that
-// address came from the environment rather than from an explicit -addr flag
-// on this invocation: fset.Visit only calls back for a flag actually set on
-// the command line, so "addr" not appearing there means the value is a
-// resolver default. The variable named is the one whose value the address
-// equals -- FLOW_RECORDS_ADDR first, since resolveRecordsAddr consults it
-// before FLOW_ADDR -- so a verb outside the record family never wears a
-// records line for an address the records variable did not decide, and an
-// explicit flag silences the note entirely.
-//
-// This exists because both variables are meant to be exported once per shell
-// session or workspace, and an export
-// outlives the command that motivated it -- every store-touching `flow`
-// command afterwards in that shell silently inherits it, with no other
-// signal, since a successful write exits 0 the same way whether it reached
-// the live daemon or a test one. Call this after fset.Parse succeeds, once
-// per command, so a stray or stale export is visible before its effect is.
+// noteAddrUsage prints one stderr line naming the environment variable that decided the address
+// (FLOW_RECORDS_ADDR checked first), silent for an explicit -addr. A stale export would otherwise
+// silently redirect later writes. Call it after fset.Parse, once per command.
 func noteAddrUsage(fset *flag.FlagSet, stderr io.Writer, addr string, getenv func(string) string) {
 	explicit := false
 	fset.Visit(func(fl *flag.Flag) {
@@ -105,13 +68,9 @@ func noteAddrUsage(fset *flag.FlagSet, stderr io.Writer, addr string, getenv fun
 // shorten it (shortDefaultTimeout in state_test.go).
 var defaultTimeout = 2 * time.Second
 
-// storeUnreachable reports a flowd that could not answer a call: one loud
-// line naming the cause and the start command, exit 1. Nothing is queued
-// for later -- flowd is a local daemon, every run's kickoff reads the state
-// first, and a run that finds it
-// down stops there rather than writing past it. Only a refused connection
-// proves nothing reached flowd; a timeout or a 5xx may follow a committed
-// write, so that line says to read it back before re-running.
+// storeUnreachable reports a flowd that could not answer: one line naming the cause and start command,
+// exit 1, nothing queued. Only a refused connection proves nothing reached flowd; after a timeout or 5xx
+// the write may have committed, so the line says to read it back first.
 func storeUnreachable(stderr io.Writer, err error) int {
 	if errors.Is(err, syscall.ECONNREFUSED) {
 		fmt.Fprintf(stderr, "⛔ flow: flowd unreachable -- nothing recorded (%v); start it with `make -C <agents repo>/stats restart` and re-run\n", err)
@@ -278,18 +237,9 @@ func parseStateFlagsN(deps cmdDeps, fset *flag.FlagSet, args []string, getenv fu
 	return f, nil
 }
 
-// markSyntheticIfNeeded decodes body as a JSON object and, when its
-// "updatedBy" field is exactly stages.SyntheticChangeUpdatedBy, adds
-// `"synthetic": true` to the object before re-encoding. This is the
-// machine-checkable form a caller
-// tests instead of comparing "updatedBy" strings itself -- a rule
-// enforced by a field a caller can test beats one enforced only by a
-// skill's prose.
-//
-// Any decode failure, or a body with no "updatedBy" field at all, passes
-// body through completely unchanged -- byte for byte when it is not a
-// synthetic record, which is the common case and is what keeps this
-// function from disturbing state get's existing pass-through behaviour.
+// markSyntheticIfNeeded adds `"synthetic": true` when body's "updatedBy" is
+// stages.SyntheticChangeUpdatedBy, so callers test a field rather than compare strings. Otherwise, decode
+// failure included, body passes through byte for byte.
 func markSyntheticIfNeeded(body []byte) []byte {
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(body, &raw); err != nil {
@@ -314,13 +264,8 @@ func markSyntheticIfNeeded(body []byte) []byte {
 	return out
 }
 
-// runStateGet implements `flow state get <name>`. It prints the store's
-// record to stdout on success; a flowd that cannot answer exits 1
-// (storeUnreachable).
-//
-// An exact-name miss (client.ErrNotFound) is not immediately reported: see
-// resolvePrefixCandidate for the one retry this command makes before
-// falling back to the plain "no state recorded" miss.
+// runStateGet implements `flow state get <name>`, printing the store's record; an unreachable flowd
+// exits 1. An exact-name miss is first retried through resolvePrefixCandidate.
 func runStateGet(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow state get", flag.ContinueOnError)
 	f, err := parseStateFlags(deps, fset, args, getenv, stderr)
@@ -412,7 +357,7 @@ func writeState(ctx context.Context, deps cmdDeps, f stateFlags, body []byte, st
 		return 1
 	}
 
-	// Before anything is written -- see validateWorktreeMergeBases.
+	// Merge bases are validated before anything is written.
 	if err := validateWorktreeMergeBases(body); err != nil {
 		fmt.Fprintf(stderr, "flow: %v\n", err)
 		return 2
@@ -436,14 +381,9 @@ func writeState(ctx context.Context, deps cmdDeps, f stateFlags, body []byte, st
 	}
 }
 
-// runStateAddWorktree implements `flow state add-worktree <name> <abs-path>
-// <merge-base>`: read the change's record, set worktrees[<abs-path>] to
-// <merge-base>, write it back through writeState. The merge is over the raw
-// JSON object, so every other field -- state included -- and every peer
-// worktree reaches the write unchanged. Both arguments are validated before
-// anything is read, and a missing or synthetic-only record is refused
-// before anything is written: a worktree is recorded only onto a change
-// whose STARTED write has happened.
+// runStateAddWorktree implements `flow state add-worktree <name> <abs-path> <merge-base>`: it sets
+// worktrees[<abs-path>] over the raw JSON, keeping every other field. Arguments are validated before any
+// read, and a missing or synthetic-only record is refused before any write.
 func runStateAddWorktree(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow state add-worktree", flag.ContinueOnError)
 	f, err := parseStateFlagsN(deps, fset, args, getenv, stderr, 3,
@@ -742,16 +682,8 @@ func listChangeHeads(ctx context.Context, deps cmdDeps, addr string, timeout tim
 	return cl.ListChangesByPrefix(reqCtx, projectKey, prefix)
 }
 
-// isJSONObject reports whether body is valid JSON whose top-level value is
-// a JSON object -- true for `{}` and `{"state":"IN_PROGRESS"}`, false for
-// `null`, `[]`, `"x"`, `42`, and for anything that is not valid JSON at
-// all. `state set` requires this, not merely json.Valid: a bare JSON
-// `null` satisfies json.Valid, decodes successfully into a nil
-// map[string]json.RawMessage (encoding/json's documented behaviour for
-// null into a map -- not a decode error), and previously reached
-// withMainCheckoutPath, which then panicked assigning into that nil map.
-// Rejecting a non-object body here, before the store call, is what stops
-// that record from ever being treated as storable.
+// isJSONObject reports whether body is a JSON object. `state set` needs more than json.Valid: `null`
+// decodes into a nil map, and assigning into it panics.
 func isJSONObject(body []byte) bool {
 	var v any
 	if err := json.Unmarshal(body, &v); err != nil {
@@ -761,35 +693,10 @@ func isJSONObject(body []byte) bool {
 	return ok
 }
 
-// resolvePrefixCandidate is `state get`'s one retry on an exact-name miss.
-// name is a change name in full already the common case, but a caller
-// holding only a bare Jira key (change names are always "<key>-<slug>",
-// never the bare key) misses every exact lookup by construction -- this is
-// the gap kan-574's manual re-sweep hit: a bare "kan-574" read as "no
-// state, create a new change" when "kan-574-step-1-..." already existed at
-// STARTED. Matching here, once, is cheaper than every caller re-deriving
-// the same candidate set by hand.
-//
-// It asks the store for the resolved project's changes whose Name equals
-// name or has the "name-" prefix (filtered server-side, re-checked here) --
-// FINISHED rows included: a caller landing here by way of an exact-name miss needs to
-// know a FINISHED change already exists under that key just as much as an
-// open one, so it can report "already done" instead of quietly proposing a
-// duplicate.
-//
-// Exactly one match returns its name, ambiguous false, nil candidates --
-// the one shape the caller retries getChange against. Zero matches returns
-// "", false, nil: the ordinary miss the caller already knows how to report.
-// More than one match returns "", true, and the full match list, so the
-// caller can print every candidate rather than guess.
-//
-// A store it cannot ask -- store unreachable, timeout, any other failure
-// -- returns "", false, nil: this retry only runs against a live store.
-// A guessed candidate set could silently resolve a bare key to the wrong change, or
-// falsely claim zero matches when the store holds more than one --
-// either is worse than the plain "no state" miss this retry would
-// otherwise replace, so a listChangeHeads failure here is silent and the
-// caller falls back to that miss.
+// resolvePrefixCandidate is `state get`'s one retry on an exact-name miss, for a caller holding a bare
+// Jira key: it lists the project's changes equal to name or prefixed "name-", FINISHED ones included.
+// One match returns its name; none returns "", false, nil; several return "", true and the full list.
+// A store it cannot ask returns the plain miss, never a guessed candidate set.
 func resolvePrefixCandidate(ctx context.Context, deps cmdDeps, addr string, timeout time.Duration, projectKey, name string) (resolved string, ambiguous bool, candidates []client.ChangeHead) {
 	rows, err := listChangeHeads(ctx, deps, addr, timeout, projectKey, name)
 	if err != nil {
@@ -831,16 +738,9 @@ func getChange(ctx context.Context, deps cmdDeps, addr string, timeout time.Dura
 	return cl.GetChange(reqCtx, projectKey, name)
 }
 
-// putChange calls the store's PUT endpoint under addr/timeout, injecting
-// mainCheckoutPath so the store can bootstrap the project row on its first
-// write. Its recover covers two distinct things, both correctly folded
-// into the same ErrUnavailable signal: a panic in the client
-// path proper (the same guarantee getChange's recover provides), and a
-// panic inside withMainCheckoutPath's own body encoding, e.g. a JSON value
-// that decodes without error but is not a map -- runStateSet's
-// isJSONObject check now rejects that case before putChange is ever
-// called, so this recover is a second, cheaper line of defence for that
-// specific bug rather than the only one.
+// putChange calls the store's PUT endpoint under addr/timeout, injecting mainCheckoutPath so the first
+// write bootstraps the project row. It recovers panics in the client path and in the body encoding as
+// ErrUnavailable.
 func putChange(ctx context.Context, deps cmdDeps, addr string, timeout time.Duration, projectKey, name, mainCheckout string, body []byte) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -860,30 +760,10 @@ func putChange(ctx context.Context, deps cmdDeps, addr string, timeout time.Dura
 	return cl.PutChange(reqCtx, projectKey, name, reqBody)
 }
 
-// stampUpdatedAt returns body with its "updatedAt" field set to this
-// process's own clock, at full precision, overwriting whatever value the
-// body carried. Every other field is left untouched.
-//
-// The field is CLI-owned: a
-// caller supplies it or not, and either way this value is the one that
-// reaches the store.
-// That single ownership is the whole fix for KAN-284. The store orders a
-// same-state write by this instant, and it was being fed two clocks at
-// two precisions -- a skill's `date -u +%Y-%m-%dT%H:%M:%SZ`, truncated to
-// the second, against a stage mark's synthetic bootstrap at nanosecond
-// precision. A truncated instant compares as earlier than any sub-second
-// instant inside the same second, so a write that followed a bootstrap in
-// the same second was refused as moving state backwards -- which blocks a
-// fix run, whose writes never move the state by design. With one writer
-// at one precision the store's strict `>` is satisfied by every live
-// write, so the monotonic rule needs no change.
-//
-// body is expected to already be a JSON object -- runStateSet's
-// isJSONObject check enforces that before this is ever called. The nil
-// check below is the same second, cheap guard withMainCheckoutPath
-// carries, and matters slightly more here: this call site sits outside
-// putChange's recover, so a nil-map assignment would take the process
-// down.
+// stampUpdatedAt returns body with "updatedAt" set to this process's clock at full precision, overwriting
+// the caller's. The field is CLI-owned: the store orders same-state writes by strict `>`, and a
+// second-truncated instant compares earlier than a sub-second one, refusing a later write.
+// body must be a JSON object; the nil check matters as this call sits outside putChange's recover.
 func stampUpdatedAt(body []byte) ([]byte, error) {
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(body, &raw); err != nil {
@@ -904,16 +784,8 @@ func stampUpdatedAt(body []byte) ([]byte, error) {
 	return out, nil
 }
 
-// formatUpdatedAt renders at as the "updatedAt" field's wire value: UTC,
-// at full precision. It is stampUpdatedAt's format step, named separately
-// so the format can be asserted against a fixed instant instead of
-// against whatever the clock happens to read
-// (TestStateSetStampIsFinerThanSecondPrecision).
-//
-// time.RFC3339Nano is the format toDTO already emits the field in, so the
-// value a `state get` prints and the value a `state set` sends are the
-// same shape. Narrowing it to time.RFC3339 would truncate to the second
-// and reintroduce the collision described on stampUpdatedAt.
+// formatUpdatedAt renders "updatedAt": UTC at full precision (time.RFC3339Nano, as toDTO emits).
+// Truncating to seconds would break the store's ordering of same-state writes.
 func formatUpdatedAt(at time.Time) string {
 	return at.UTC().Format(time.RFC3339Nano)
 }
@@ -925,21 +797,10 @@ func formatUpdatedAt(at time.Time) string {
 // uppercase value is a hand-edit and worth reporting as one.
 var mergeBasePattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
-// validateWorktreeMergeBases reports the first `worktrees` value that is
-// neither JSON null nor a sha, naming the worktree path it was recorded
-// against and the value itself. `null` is legal and means *no merge base
-// recorded*, which is what a
-// worktree registered before its base is known carries.
-//
-// Its caller in runStateSet exits 2 before anything is written: a
-// malformed merge base is a caller mistake that would otherwise surface
-// only when the finish preflight (integrate-change prepare) refuses
-// (KAN-265).
-//
-// The paths are sorted so that a body carrying several bad values names
-// the same one on every run. Decoding into *string is what separates a
-// JSON null (nil) from the empty string (non-nil, empty), which are
-// different answers: the first is legal, the second is not.
+// validateWorktreeMergeBases reports the first `worktrees` value that is neither null (no merge base
+// recorded) nor a sha, so runStateSet exits 2 before writing; it would otherwise surface only at
+// integrate-change prepare. Paths are sorted so the same one is named every run; *string separates
+// null from "".
 func validateWorktreeMergeBases(body []byte) error {
 	var raw struct {
 		Worktrees map[string]*string `json:"worktrees"`
@@ -964,21 +825,9 @@ func validateWorktreeMergeBases(body []byte) error {
 	return nil
 }
 
-// withMainCheckoutPath returns body with a "mainCheckoutPath" field added,
-// leaving every field body already carries untouched. This field is
-// transport-only: it is never part of the change record's shape, which is exactly why it is
-// injected into the wire request here rather than being something the
-// caller of `state set` has to know to include.
-//
-// body is expected to already be a JSON object -- runStateSet's
-// isJSONObject check enforces that before this is ever called. The nil
-// check below is a second, cheap guard rather than the enforcement point:
-// encoding/json decodes a JSON `null` into a nil map with no error (this
-// is documented encoding/json behaviour, not a bug in the decode), and
-// without the guard, assigning into that nil map on the next line would
-// panic -- which putChange's recover would still catch, but silently
-// writing the literal bytes `null` to disk as if it were a real record is
-// the actual defect isJSONObject exists to prevent at the boundary.
+// withMainCheckoutPath adds the transport-only "mainCheckoutPath" field, never part of the change record,
+// leaving the rest untouched. body is already a JSON object; the nil check guards a `null` body, which
+// decodes into a nil map.
 func withMainCheckoutPath(body []byte, mainCheckout string) ([]byte, error) {
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(body, &raw); err != nil {
@@ -999,18 +848,9 @@ func withMainCheckoutPath(body []byte, mainCheckout string) ([]byte, error) {
 	return out, nil
 }
 
-// runStateDir implements `flow state dir`. It prints the resolved
-// project's state directory -- config.StateRoot joined with the project
-// key config.ProjectKey derives from -C dir (default: cwd) -- as one
-// line to stdout, and contacts no store: the whole point of the command
-// is to be the one resolvable place for a path every caller would
-// otherwise guess. A flag or
-// argument problem is a usage error, exit 2 -- the working-directory
-// resolution included, the same course the sibling verbs' parsers take
-// for the same failure -- while a resolution failure of the -C target
-// itself (not a git repository, git missing) is one `flow:` line on
-// stderr and exit 1 -- an unresolvable directory never prints a path that
-// only looks resolved.
+// runStateDir implements `flow state dir`: it prints config.StateRoot joined with the project key of -C
+// dir (default cwd) and contacts no store. A flag or argument problem exits 2; a -C target that cannot be
+// resolved (not a git repository, git missing) prints one `flow:` line and exits 1, never a path.
 func runStateDir(deps cmdDeps, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow state dir", flag.ContinueOnError)
 	fset.SetOutput(stderr)

@@ -43,7 +43,7 @@ func dispatchLine(bundle, key string) string {
 }
 
 // TestBundleListsDispatchTranscriptsWorthOpening pins the "dispatch
-// transcripts to open" source: a failed dispatch, a retry, a fix round, a
+// transcripts to open" source: a failed dispatch, a retry, a fixer, a
 // reviewer that raised findings and a cost outlier are listed with their
 // transcript path or a note that it is not on disk; a cheap passing
 // dispatch is not.

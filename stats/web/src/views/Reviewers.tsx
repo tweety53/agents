@@ -1,30 +1,8 @@
-// Reviewers -- "Which reviewer slots earn their cost, find the most severe
-// defects, and raise false alarms?" (decision reviewers-three-questions),
-// built as the approved prototype draws it.
-//
-// Below the tables, its Dynamics section (components/ReviewDynamics) draws the
-// review-dynamics heatmaps over the same Period and Project.
-//
-// The view owns its filters: a KAN-1048 chip bar of Period (7d / 30d / 90d,
-// a rolling window computed when the chip is chosen) and Project (from the
-// response's `projects`, each with its reviewer dispatch count), replacing the
-// shared dashboard bar, so App's period, project and model props are ignored
-// (reviewers-chip-filters-period-project). A Rank by group re-ranks the table,
-// retitles its panel and moves the `aria-sort` marker; it is a view choice, so
-// Clear filters leaves it alone (reviewers-rank-by-chips). Chip state is local,
-// never written to the URL (reviewers-chip-state-local).
-//
-// Every ratio, rank, tile and footer total is derived here from the rows:
-// a weighted finding is critical 5 · important 2 · minor 0.25 (format.ts weightedOf), withdrawn findings
-// excluded (reviewers-withdrawn-excluded-shown); Severity ranks on weighted per
-// dispatch, ties by critical count (reviewers-severity-rank-weighted); a slot
-// ranks on its withdrawn share whatever its sample (reviewers-rank-small-samples-as-is);
-// $ per weighted finding is priced cost per priced dispatch over weighted per
-// dispatch, `—` with no priced dispatch (reviewers-unpriced-dispatch-rules).
-// One tile per question, each headed by the first slot of its own rank
-// (reviewers-one-tile-per-question, reviewers-tile-edge-states). Formats follow
-// reviewers-display-formats; the Changes column, the model variable and
-// the table search and dropdowns are gone (reviewers-dropped-elements).
+// Reviewers -- which reviewer slots earn their cost, find the most severe defects, and raise false alarms.
+// Its own Period and Project chips replace the shared bar (App's props ignored, never in the URL);
+// Rank by is a view choice, so Clear filters leaves it. Weighted: weightedOf (format.ts), withdrawn
+// excluded. Severity ties by critical count; withdrawn share ranks whatever the sample.
+// $ per weighted finding: cost per priced dispatch over weighted per dispatch, `—` if none priced.
 import { useState } from "react";
 import type { ReviewKind, ReviewerProject, ReviewerRow } from "../api";
 import { Chip, ChipGroup } from "../components/Chip";

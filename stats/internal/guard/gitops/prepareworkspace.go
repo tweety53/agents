@@ -20,58 +20,25 @@ import (
 //
 // Usage: flow-guard prepare-workspace [--create] <worktree>
 //
-// With --create, after the create command succeeds, the guard also renders
-// the design frames the worktree's change plan and tasks cite (AfterCreate;
-// `visual_verification`'s `design_repo`, `mockups` and `regression_checkout`
-// declared, a plan or tasks file present; else nothing). The render's output goes to stderr, a
-// render failure is that guard's non-zero exit (1 frames missing, 2 refused),
-// and the KEY=value lines are already printed by then.
-//
-// It validates the settings first — failing loudly
-// and stopping if it fails — then derives and exports the workspace variables
-// the project's `workspace_isolation` section declares, resolved against the
-// workspace id. The id is the change name lowercased, folded to `-` and cut to
-// at most 12 characters, plus a 4-hex sha256 suffix of the name (WorkspaceID);
-// a `port` resource is its default plus an offset derived from that suffix, and the
-// `<id>`, `<id_underscored>` and `<value:VARIABLE>` tokens are substituted
-// into the others.
-//
 // Prints `WORKSPACE_ID=<id>` first -- the id a caller substitutes into the
-// commands' `<id>`/`<id_underscored>` -- then one `KEY=value` line per
-// exported variable, one per declared resource that carries a value (see the
-// cache-index exception below), so a caller reads exactly what was exported
-// without re-deriving anything itself.
+// commands' `<id>`/`<id_underscored>` -- then one `KEY=value` line per declared
+// resource, in declaration order. A `cache index` resource is claimed by probing
+// the project's own cache, so it is only named on stderr and exports nothing.
 //
-// THE WORKSPACE ID NEEDS THE CHANGE NAME, AND THIS SCRIPT TAKES ONLY A
-// WORKTREE. The id is derived from the change name and from nothing else, so
-// this script reads the name from the worktree's own branch: every apply
-// worktree is created on `flow/<name>`, and that branch is the one place the
-// name is already recorded where a script can read it without being handed it
-// separately. A parallel executor's `<name>-r<n>` branch is its name whole, as
-// it needs a workspace of its own. A
-// worktree on none of these — detached HEAD, or checked out on something else —
-// cannot be resolved, and this script refuses rather than guessing at a name.
+// The id comes from the change name alone (WorkspaceID), read from the
+// worktree's branch: `flow/<name>`, `<name>-r<n>` or `<name>-t<id>`. A `port` is
+// its default plus an offset from the id's suffix; `<id>`, `<id_underscored>`
+// and `<value:VARIABLE>` are substituted into the others.
 //
-// THE CACHE INDEX IS THE ONE RESOURCE THIS SCRIPT DOES NOT EXPORT. A `cache index`
-// resource is claimed by probing the project's own cache, not derived from the id.
-// Probing means holding a client for whatever cache technology the project
-// actually runs, which is exactly the kind of project-specific knowledge a
-// script shipped into every project alike cannot carry. So a declared
-// `cache index` resource is reported by name on stderr — never silently dropped —
-// and exports nothing; claiming it stays the operator's or the agent's own
-// step, done against the real service, same as it was before this script
-// existed.
+// With --create, the create command then runs, and after it succeeds the design
+// frames the change's plan and tasks cite are rendered (AfterCreate), output on
+// stderr, the KEY=value lines already printed. A render failure is that guard's
+// exit (1 frames missing, 2 refused).
 //
-// Exit 0 when the section is absent (no-op: nothing exported, nothing
-// printed) or when isolation resolved and exported cleanly. Exit 1 when the
-// section breaks a rule, every breach on stdout followed by one
-// ISOLATION-INVALID line, or when the create command fails. Exit 2 when the
-// settings file is unreadable, invalid or outdated, or when the worktree names
-// no change.
-//
-// A project declaring no `workspace_isolation` section is the ordinary
-// case for a repository with no runnable application, and is never reported
-// as a misconfiguration.
+// Exit 0: the section is absent (nothing printed) or exported cleanly. Exit 1:
+// the section breaks a rule (every breach on stdout, then one ISOLATION-INVALID
+// line), or the create command fails. Exit 2: usage, not a directory, the
+// settings unreadable, invalid or outdated, or the worktree names no change.
 
 func init() { core.Registry["prepare-workspace"] = prepareWorkspace }
 
@@ -89,9 +56,7 @@ func ChangeName(branch string) (name string, ok bool) {
 // pwExecutorBranch is a parallel executor's `<name>-r<n>` or a task worktree's `<name>-t<id>` branch.
 var pwExecutorBranch = regexp.MustCompile(`^[^/]+-[rt][0-9]+$`)
 
-// prepareWorkspace is `flow-guard prepare-workspace`. Its contract —
-// arguments, the KEY=value lines, the cache-index exception and the exit
-// codes — is the comment above; the reasoning behind each step is here.
+// prepareWorkspace is `flow-guard prepare-workspace`.
 func prepareWorkspace(args []string, env core.Env, stdout, stderr io.Writer) int {
 	rc := prepareWorkspaceBase(args, env, stdout, stderr)
 	if rc == 0 && AfterCreate != nil && len(args) == 2 && args[0] == "--create" {
@@ -185,10 +150,6 @@ func prepareWorkspaceBase(args []string, env core.Env, stdout, stderr io.Writer)
 	}
 	resources := p.WorkspaceIsolation.Resources
 
-	// The change name, read from the worktree's own branch. Every apply
-	// worktree is created on `flow/<name>`, a parallel executor's on
-	// `<name>-r<n>` and a task worktree's on `<name>-t<id>`, its name whole.
-	// The id is derived from the change name and nothing else.
 	branch, _ := core.Trimmed(core.Git(env, 0)("-C", worktree, "symbolic-ref", "--quiet", "--short", "HEAD"))
 	name, ok := ChangeName(branch)
 	if !ok {
@@ -201,8 +162,7 @@ func prepareWorkspaceBase(args []string, env core.Env, stdout, stderr io.Writer)
 		return 2
 	}
 
-	// The workspace id — prefix and digest joined by '-' — from WorkspaceID,
-	// locale-independent by construction.
+	// The id is locale-independent by construction.
 	id := WorkspaceID(name)
 	idUnderscored := strings.ReplaceAll(id, "-", "_")
 	digest, _ := strconv.ParseUint(id[len(id)-4:], 16, 64)

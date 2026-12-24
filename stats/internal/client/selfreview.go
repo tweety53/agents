@@ -23,19 +23,10 @@ func (c *Client) selfReviewBundleURL(project, change, repo string) string {
 	return u
 }
 
-// GetSelfReviewBundle fetches a change's whole self-review
-// context bundle, assembled server-side by flowd. repo is the worktree root
-// the change-directory sources are read from — the caller resolves it from
-// its own location, the way every flow command resolves its project. The body arrives already rendered and is returned
-// verbatim — the CLI constructs none of it, the record-render rule, so a
-// bundle's shape is decided in the one binary versioned with the store
-// that produces it.
-//
-// A 404 is ErrNotFound — this daemon predates the endpoint. Every other
-// non-200, and any transport failure, is ErrUnavailable: a read that
-// cannot be answered reports that it could not, never a partial bundle.
-// Truncation at the client's response cap is do()'s own refusal, shared by
-// every read.
+// GetSelfReviewBundle fetches a change's self-review context bundle, assembled and rendered by
+// flowd and returned verbatim. repo is the worktree root the change-directory sources are read
+// from. A 404 is ErrNotFound (this daemon predates the endpoint); every other non-200, transport
+// failure or over-cap body is ErrUnavailable, never a partial bundle.
 func (c *Client) GetSelfReviewBundle(ctx context.Context, project, change, repo string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.selfReviewBundleURL(project, change, repo), nil)
 	if err != nil {

@@ -1,9 +1,7 @@
-// SelfReview -- the self-review pass's findings, To review first: a list of the improvements it
-// suggests with the selected one's structured detail beside it, each approved or declined here with
-// an optional reason. Auto-fixed, Approved and Declined are one chip away. No Period or Project
-// filter, and every list pages 25 rows at a time. An enriched finding's recurrence is the store's
-// count of earlier findings naming one of its files; an older row's is the API's count of the
-// project's findings that share its theme.
+// SelfReview -- the self-review pass's findings, To review first: a list of suggested improvements
+// beside the selected one's detail, each approved or declined with an optional reason. No Period or
+// Project filter; lists page 25 rows. An enriched finding's recurrence is the store's count of earlier
+// findings naming one of its files; an older row's is the API's count of those sharing its theme.
 import { useEffect, useState, type ReactNode } from "react";
 import { Chip, ChipGroup } from "../components/Chip";
 import { fetchSelfReviewPage, reviewSelfReviewFinding, type SelfReviewPage, type SelfReviewRow } from "../api";

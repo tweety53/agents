@@ -14,15 +14,10 @@ type changeFinder interface {
 }
 
 // ChangeProject returns the project a stage mark or record write for the
-// change named name lands on. A caller sends the project of its own
-// checkout, and a /flow-interactive executor working in another of the
-// operator's repositories sends that repository's project instead of the
-// change's. The rule: projectKey when it holds a row of that name (in any
-// state -- the same name legitimately in two projects stays where the
-// caller is); else the one other project holding an unfinished row of that
-// name; else projectKey -- several unfinished rows elsewhere are never
-// guessed between, and an unknown name keeps the begin mark's synthetic
-// bootstrap under the caller's project.
+// change named name lands on; a caller sends its own checkout's project,
+// which may be another repository's. projectKey wins when it holds a row of
+// that name (any state); else the one other project with an unfinished row of
+// it; else projectKey (several are never guessed between).
 func ChangeProject(ctx context.Context, find changeFinder, projectKey, name string) (string, error) {
 	if name == "" {
 		return projectKey, nil

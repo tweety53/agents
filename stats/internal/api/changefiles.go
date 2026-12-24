@@ -10,8 +10,8 @@ import (
 	"github.com/tweety53/agents/stats/internal/store"
 )
 
-// ChangeFileStore is the store dependency the change-file routes need
-// (KAN-1073), defined at the consumer. It is wired through ServerConfig.ChangeFiles,
+// ChangeFileStore is the store dependency the change-file routes need,
+// defined at the consumer. It is wired through ServerConfig.ChangeFiles,
 // as GuardRunStore is, so the positional stores' fakes need no new methods.
 type ChangeFileStore interface {
 	SaveChangeFile(ctx context.Context, projectKey, change, path, body string) error

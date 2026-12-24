@@ -1,13 +1,6 @@
-// The live state board -- the default route, laid out as the approved
-// prototype (spectre/changes/kan-1048-rework-live-board-and-run-view/design.md):
-// a chip filter bar, state tiles that filter by state, an Active runs strip of
-// one card per unfinished change or change with an open stage run, and the changes grouped by
-// state. pipeline-fix-* changes are hidden here, never on the wire.
-//
-// The board fetches every change ever recorded and applies every filter
-// here (design.md's board-client-side-filters): the list holds tens of rows,
-// and each chip count must reflect the other filters without a request per
-// click. It refetches every five seconds.
+// The live state board, the default route. pipeline-fix-* changes are hidden here, never on the wire.
+// It fetches every change ever recorded and filters here: the list holds tens of rows, and each
+// chip count must reflect the other filters without a request per click. Refetches every five seconds.
 import { Fragment, useEffect, useRef, useState } from "react";
 import type { StateBoardRow } from "../api";
 import { Chip } from "../components/Chip";
@@ -79,10 +72,9 @@ const EPOCH = new Date(0);
 const STATE_LABEL: Record<string, string> = { IN_PROGRESS: "Integrating & review", STARTED: "Planning & implementing", FINISHED: "Finished" };
 
 /**
- * The board's only navigation path into a single change's own dashboard.
- * Each segment is percent-encoded independently -- App.tsx's parseRunRoute
- * decodes them the same way -- so a URL-significant character in a project
- * key or change name survives the round trip.
+ * The board's only navigation path into a change's own dashboard. Each segment is
+ * percent-encoded independently (App.tsx's parseRunRoute decodes them the same way),
+ * so a URL-significant character in a project key or change name survives.
  */
 function runDetailHref(row: StateBoardRow): string {
   return `#/run/${encodeURIComponent(row.projectKey)}/${encodeURIComponent(row.name)}`;
@@ -295,14 +287,10 @@ export function StateBoard() {
     };
   }, []);
 
-  // Only open changes are polled: an empty period still lists every
-  // unfinished change, or finished one still running a stage, which the
-  // store adds whatever the period. Finished
-  // ones load once on open, so the Finished tile counts them at once,
-  // then once per Updated chip, inside the widest bounded chip unless All is
-  // chosen, and again whenever a polled change drops out of the open set,
-  // which is a change finishing. Each period is half-open, so
-  // it ends a day past its instant: a change updated then is still in it.
+  // Only open changes are polled: the store lists every unfinished or still-running change whatever
+  // the period. Finished ones load on open (so the tile counts them), once per Updated chip (inside
+  // the widest bounded chip unless All), and when a polled change leaves the open set. Each period
+  // is half-open, so it ends a day past its instant: a change updated then is still in it.
   const [filters, setFilters] = useState<Filters>(NO_FILTERS);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({ FINISHED: true });
   const live = new Date(now + DAY_MS);

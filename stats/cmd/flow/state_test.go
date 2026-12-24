@@ -46,8 +46,8 @@ func shortDefaultTimeout(t *testing.T) {
 
 // testEnv is one test's environment, handed to run as its getenv: the keys
 // the test sets; every other key reads the process's. A test that sets its
-// variables here instead of in the process environment can run under t.Parallel
-// (decision cli-per-call-env).
+// variables here instead of in the process environment can run under
+// t.Parallel.
 type testEnv map[string]string
 
 // get is e[k] when the test set k, the process's value otherwise.
@@ -87,12 +87,10 @@ func deadPortAddr(t *testing.T) string {
 	return "http://flowd-dead.invalid"
 }
 
-// daemonHeaderName and daemonHeaderValue must match internal/client's own
-// (unexported) constants and internal/api.DaemonHeader / DaemonHeaderValue
-// exactly. See internal/api.DaemonHeader's doc comment for why this header
-// exists: F1's fix for a look-alike server on the configured port
-// answering with a status the CLI would otherwise trust as a genuine
-// store answer.
+// daemonHeaderName and daemonHeaderValue must match internal/client's
+// unexported constants and internal/api.DaemonHeader / DaemonHeaderValue. The
+// header keeps the CLI from trusting a status answered by a look-alike server
+// on the configured port.
 const (
 	daemonHeaderName  = "Flow-Daemon"
 	daemonHeaderValue = "flowd/1"
@@ -100,8 +98,8 @@ const (
 
 // genuineDaemon wraps handler so every response it writes carries the
 // header a real flowd sets on every response. Tests exercising the CLI
-// against a store that genuinely answered use this; tests exercising F1's
-// look-alike-server fallback deliberately do not.
+// against a store that genuinely answered use this; tests of the
+// look-alike-server case deliberately do not.
 func genuineDaemon(handler http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set(daemonHeaderName, daemonHeaderValue)
@@ -188,13 +186,10 @@ func TestStateListNamesItselfOnAStrayArgument(t *testing.T) {
 
 // --- state set ---
 
-// TestStateSetRefusesWhatIsNotARecord pins the caller mistakes `state set`
-// refuses (exit 2) before the store is contacted -- so an unreachable store
-// never turns one into a fallback write: a body that is not a JSON object
-// (a bare `null` once panicked assigning into the nil map it decodes into,
-// and the literal was then written as a real record), and a worktrees entry
-// whose merge base is not a lowercase 40-hex sha (a worktree path once landed
-// in the merge-base position). A refusal names the offending path and value.
+// TestStateSetRefusesWhatIsNotARecord: `state set` refuses (exit 2) before the
+// store, so no fallback write happens: a body that is not a JSON object (bare
+// `null` included), and a worktrees merge base that is not a lowercase 40-hex
+// sha. A refusal names the offending path and value.
 func TestStateSetRefusesWhatIsNotARecord(t *testing.T) {
 	t.Parallel()
 	repo := gitRepo(t)
@@ -222,12 +217,9 @@ func TestStateSetRefusesWhatIsNotARecord(t *testing.T) {
 	}
 }
 
-// TestMergeBaseRefusalNamesTheSortedFirstOffender pins which offender a body
-// carrying several names: Go randomises map iteration, so without the sort in
-// validateWorktreeMergeBases the reported path is whichever entry the runtime
-// visited first and the same bad body gives a different message each run. The
-// paths are listed in reverse sorted order, and the loop makes the assertion
-// decisive rather than a coin toss.
+// TestMergeBaseRefusalNamesTheSortedFirstOffender: with several offenders the
+// sort in validateWorktreeMergeBases keeps the reported path independent of Go
+// map order. Paths are listed reverse-sorted and looped so it is no coin toss.
 func TestMergeBaseRefusalNamesTheSortedFirstOffender(t *testing.T) {
 	t.Parallel()
 	const body = `{"state":"IN_PROGRESS","worktrees":{"/w/zebra":"not-a-sha","/w/mike":"not-a-sha","/w/alpha":"not-a-sha"}}`
@@ -238,13 +230,10 @@ func TestMergeBaseRefusalNamesTheSortedFirstOffender(t *testing.T) {
 	}
 }
 
-// TestStateSetSendsTheRecord pins what a successful `state set` sends: the
-// main checkout's path beside the caller's state; updatedAt stamped by the CLI
-// over whatever the body carried (a truncated caller instant compares earlier
-// than any sub-second one in the same second, and the store refused the next
-// write as moving state backwards); and worktree merge bases carried as a sha
-// or null -- null is the contract's "no merge base recorded", not a lenient
-// case to tighten.
+// TestStateSetSendsTheRecord pins the wire: the main checkout's path beside
+// the caller's state; updatedAt stamped by the CLI over the body's (a
+// truncated instant compares as moving state backwards); worktree merge bases
+// as a sha or null, where null means "no merge base recorded".
 func TestStateSetSendsTheRecord(t *testing.T) {
 	t.Parallel()
 	repo := gitRepo(t)
@@ -345,12 +334,10 @@ func TestStateGetPrintsTheRecord(t *testing.T) {
 	}
 }
 
-// stateGetPrefixServer answers the heads GET with rowsJSON -- refusing any
-// lookup that does not carry the bare name as its prefix, so the filtering
-// stays server-side -- a GET for one of resolvedNames with a 200 and a trivial
-// record body (the dispatcher's own retry, once resolvePrefixCandidate has
-// picked a name), and every other GET -- the bare name's own exact-match miss
-// -- with 404.
+// stateGetPrefixServer answers the heads GET with rowsJSON, refusing a lookup
+// without the bare name as prefix (filtering stays server-side), a GET for one
+// of resolvedNames (the retry) with 200 and a trivial record, and every other
+// GET, the exact-name miss included, with 404.
 func stateGetPrefixServer(rowsJSON string, resolvedNames ...string) http.HandlerFunc {
 	return genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/changes/heads" {
@@ -372,11 +359,9 @@ func stateGetPrefixServer(rowsJSON string, resolvedNames ...string) http.Handler
 }
 
 // TestStateGetPrefixResolution pins state get's one retry on an exact-name
-// miss. Change names are always "<key>-<slug>", so a caller holding only
-// "kan-574" misses by construction: exactly one prefix match resolves (a
-// FINISHED row included -- the caller must learn a finished change exists
-// under that key), several are listed and never guessed between (exit 2, no
-// stdout), none is the ordinary miss (exit 1).
+// miss (names are "<key>-<slug>"): one prefix match resolves, FINISHED rows
+// included; several are listed, never guessed between (exit 2, no stdout);
+// none is the ordinary miss (exit 1).
 func TestStateGetPrefixResolution(t *testing.T) {
 	t.Parallel()
 	repo := gitRepo(t)
@@ -602,12 +587,10 @@ func TestNoteAddrUsageNamesTheDecidingVariable(t *testing.T) {
 
 // --- state dir: the one resolvable place for the state directory ---
 
-// contractProjectKey derives the project key from the change-record contract's
-// own formula -- basename of the main checkout plus the first 8 hex of its
-// sha1 -- computed here from first principles, never by calling
-// config.ProjectKey, the function under test: a derivation that drifts
-// from the contract (the hash width, the basename join) fails the tests
-// instead of defining its own expectation.
+// contractProjectKey derives the project key from the change-record contract:
+// the main checkout's basename plus the first 8 hex of its sha1. It never
+// calls config.ProjectKey, the function under test, so a drifting derivation
+// fails.
 func contractProjectKey(t *testing.T, mainCheckout string) string {
 	t.Helper()
 	resolved, err := filepath.EvalSymlinks(mainCheckout)
@@ -807,8 +790,8 @@ func TestStateAddWorktreeRefusals(t *testing.T) {
 	}
 }
 
-// TestStateResolvesTheRecordsAddress pins flow state to the record family
-// (kan-1038): a state get reads FLOW_RECORDS_ADDR, not FLOW_ADDR.
+// TestStateResolvesTheRecordsAddress pins flow state to the record family: a
+// state get reads FLOW_RECORDS_ADDR, not FLOW_ADDR.
 func TestStateResolvesTheRecordsAddress(t *testing.T) {
 	t.Parallel()
 	repo := gitRepo(t)

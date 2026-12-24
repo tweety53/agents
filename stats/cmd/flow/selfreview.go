@@ -111,10 +111,8 @@ func runSelfReview(ctx context.Context, deps cmdDeps, args []string, getenv func
 	}
 }
 
-// selfReviewBundleTimeout is the bundle call's default deadline: the daemon
-// assembles the bundle from the worktree and git, and the call has no fallback, so the
-// store-write fallback deadline (defaultTimeout) does not apply (kan-1072
-// self-review, F3).
+// selfReviewBundleTimeout is the bundle call's default deadline: the daemon assembles the bundle from
+// the worktree and git and the call has no fallback, so defaultTimeout does not apply.
 const selfReviewBundleTimeout = time.Minute
 
 func runSelfReviewBundle(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdout, stderr io.Writer) int {

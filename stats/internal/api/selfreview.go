@@ -15,29 +15,25 @@ import (
 	"github.com/tweety53/agents/stats/internal/store"
 )
 
-// selfreviewStore is the store dependency the self-review bundle endpoint
-// needs, defined here at the consumer per go-interface-design — exactly the
-// reads the handler calls, so a test needs no database. The worktree the
-// change-directory sources come from is not a store answer: the caller —
-// running inside the change's worktree — resolves it and passes it as the
-// repo query parameter.
+// selfreviewStore is the store dependency the self-review endpoints need,
+// defined at the consumer. The worktree the change-directory sources come from
+// is not a store answer: the caller passes it as the repo query parameter.
 type selfreviewStore interface {
 	RunRecord(ctx context.Context, projectKey, change string) (records.Run, error)
 
-	// StageCompleted reports whether a flow.review stage run for
-	// the change completed in this store — the fact that separates a
-	// records-source loss from a panel that never ran, which the bundle
-	// names loudly when the run holds no dispatch rows (KAN-621).
+	// StageCompleted reports whether a flow.review stage run for the change
+	// completed in this store: what separates a records-source loss from a panel
+	// that never ran, when the run holds no dispatch rows.
 	StageCompleted(ctx context.Context, projectKey, change, stage string) (bool, error)
 
 	// ProjectRoots names the repositories a request's commit is looked up in.
 	ProjectRoots(ctx context.Context) ([]store.ProjectRoot, error)
-	// ListRequests is a /flow-interactive session's requests (KAN-1061),
-	// the bundle's git-log source for a change that has any.
+	// ListRequests is a /flow-interactive session's requests, the bundle's
+	// git-log source for a change that has any.
 	ListRequests(ctx context.Context, projectKey, change string) ([]records.Request, error)
 
 	// RecordSelfReviewFinding and ListSelfReviewFindings back the findings
-	// route: one row per self-review finding and its outcome (KAN-875).
+	// route: one row per self-review finding and its outcome.
 	RecordSelfReviewFinding(ctx context.Context, projectKey string, in records.SelfReviewFinding) (records.SelfReviewFinding, error)
 	ListSelfReviewFindings(ctx context.Context, projectKey, change string) ([]records.SelfReviewFinding, error)
 	// GetSelfReviewFinding backs the by-id read the flow CLI's finding-get makes.
@@ -48,15 +44,9 @@ type selfreviewStore interface {
 
 // selfreviewHandler serves GET
 // /api/v1/self-review/{project}/{change}/bundle?repo=<abs-path>: the whole
-// self-review context bundle, assembled server-side — the ledger and panel
-// record rendered from the store exactly as the render route renders them,
-// the change directory's tasks.md, narrative.md,
-// visual-verification.md and live-verification.md read from disk in the
-// worktree the caller named — gitignored, never committed (KAN-1073) — the
-// dispatch transcripts worth opening, listed from the dispatch rows with
-// their paths under the transcripts root, and the git log of its first-parent merge-base..HEAD range, derived here
-// rather than in any Bash the caller would have to run. The CLI transports the result and
-// constructs none of it, the record-render rule.
+// self-review context bundle, assembled server-side from the store, the files
+// in the caller's worktree, the dispatch transcripts and the worktree's git
+// log. The CLI transports the result and constructs none of it.
 type selfreviewHandler struct {
 	store selfreviewStore
 	git   selfreview.Runner
@@ -67,14 +57,10 @@ type selfreviewHandler struct {
 	logger      *slog.Logger
 }
 
-// bundle answers with text/markdown. repo is required: without it the
-// route could only report the change-directory sources skipped, a false
-// fact about the change rather than the caller mistake it is — a 400 says
-// so plainly. A change the store has
-// never heard of is not an error — its ledger and panel sections report
-// skipped and the rest of the bundle still serves, the gather's own "a
-// missing source is never fatal" rule. Only a store read that fails for a
-// real reason is a 5xx.
+// bundle answers with text/markdown. A missing or relative repo is a 400. A
+// change the store has never heard of is not an error: its ledger and panel
+// sections report skipped (a missing source is never fatal). Only a store read
+// that fails for a real reason is a 5xx.
 func (h *selfreviewHandler) bundle(w http.ResponseWriter, r *http.Request) {
 	project, change := r.PathValue("project"), r.PathValue("change")
 	repo := r.URL.Query().Get("repo")

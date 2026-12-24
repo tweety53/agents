@@ -59,7 +59,7 @@ func TestGuardHealthCarriesItsRowsThrough(t *testing.T) {
 
 // TestGuardHealthAnswersProjects: guard-health?projects=1 carries each
 // project's guard-run count in the store's order; without it the count
-// does not run (decision guard-health-projects-param).
+// does not run.
 func TestGuardHealthAnswersProjects(t *testing.T) {
 	t.Parallel()
 	sts := &statsFake{guardHealthProjects: []store.ProjectGuardRuns{{ProjectKey: "z", Runs: 5}, {ProjectKey: "a", Runs: 2}}}

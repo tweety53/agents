@@ -4,8 +4,7 @@ import "testing"
 
 // TestLaunchKeyNamesAPlannersAgentRow pins that a planner's Explore or Plan
 // launch is keyed by the explore-<n> or design-<n> row its description
-// names, even behind the planner's own plan-<n> prefix (kan-1061's
-// explore-1..3 kept no agent id, so their cost stayed unattributed).
+// names, even behind the planner's own plan-<n> prefix.
 func TestLaunchKeyNamesAPlannersAgentRow(t *testing.T) {
 	t.Parallel()
 	for desc, want := range map[string]string{
@@ -22,11 +21,10 @@ func TestLaunchKeyNamesAPlannersAgentRow(t *testing.T) {
 	}
 }
 
-// TestLaunchKeyPrefersThePromptKeyLine pins decision f12-launch-key-from-prompt
-// (kan-1099 self-review, F12): a launch whose prompt carries a column-0 Key:
-// line is keyed by it, the row the hook began, not by a description naming a
-// task the row lacks; with no Key: line, or only an indented one, the
-// description rule stands.
+// TestLaunchKeyPrefersThePromptKeyLine pins that a launch whose prompt carries
+// a column-0 Key: line is keyed by it, the row the hook began, not by a
+// description naming a task the row lacks; with no Key: line, or only an
+// indented one, the description rule stands.
 func TestLaunchKeyPrefersThePromptKeyLine(t *testing.T) {
 	t.Parallel()
 	const desc = "Tasks 8+11+13/34 (fix)"

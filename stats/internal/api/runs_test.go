@@ -62,7 +62,7 @@ func rtInput() rtRows {
 	}
 }
 
-// runsFake is one change p/kan-1-a over rtInput, counting every call.
+// runsFake is one change of project p over rtInput, counting every call.
 type runsFake struct {
 	calls      map[string]int
 	stages     []store.StageRun

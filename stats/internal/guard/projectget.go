@@ -19,8 +19,6 @@ import (
 // <key> is dotted: `lint`, `visual_verification.verify`. A string prints raw,
 // anything else as YAML.
 //
-// THREE EXIT CODES:
-//
 //	0  the value is on stdout.
 //	1  the project has no settings file, or the file does not declare <key>.
 //	2  usage, <project-root> is not a directory, or the settings file is

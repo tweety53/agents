@@ -9,9 +9,8 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// RolePolicy is one role's pairs (kan-1103, decision pairs-in-db): Base is
-// always admitted; Optin is kept for the Agent roles view to edit. Each list keeps the order it was written in -- Base[0] is
-// the role's default.
+// RolePolicy is one role's pairs: Base is always admitted; Optin is kept for the
+// Agent roles view to edit. Lists keep written order; Base[0] is the default.
 type RolePolicy struct {
 	Base  []string `json:"base"`
 	Optin []string `json:"optin"`
@@ -21,8 +20,8 @@ type RolePolicy struct {
 // <model>/<type>[@<effort>], an empty role, or a pair named twice in a tier.
 var ErrInvalidPair = errors.New("store: invalid pair")
 
-// ValidPair reports whether p is shaped <model>/<type>[@<effort>] -- the
-// only check an edited pair gets (decision syntax-only-validation).
+// ValidPair reports whether p is shaped <model>/<type>[@<effort>], the only check
+// an edited pair gets.
 func ValidPair(p string) bool { return pairShape.MatchString(p) }
 
 var pairShape = regexp.MustCompile(`^[a-z][a-z0-9.-]*/[A-Za-z][A-Za-z0-9._-]*(@[a-z]+)?$`)

@@ -22,44 +22,33 @@ import (
 )
 
 // flow-guard plan-check <worktree> <changeRoot> <out-decision.json>
-// — review a change's plan and its tasks and decide its tasks' dependencies and paths, review panel
-// slots and visual verdict with one headless, tool-less model call.
+// — review a change's plan and tasks and decide task dependencies and paths, review panel slots and
+// visual verdict with one headless, tool-less model call on the decider role's first base pair, run
+// in <worktree>. Its stdin is whether <worktree>/.flow/project.yaml declares `visual_verification`,
+// then <changeRoot>/tasks.md and plan.md.
 //
-// The call is pjRun on the decider role's first base pair, run in <worktree>
-// with no tools under the pcLimit deadline (Env.PairJudgeTimeout overrides it).
-// Its system prompt is the embedded pcPrompt — the checks and the decision rules — followed by the
-// catalog of current reviewer slots (pcCatalog);
-// its stdin is whether <worktree>/.flow/project.yaml declares `visual_verification`,
-// followed by <changeRoot>/tasks.md and plan.md (planContext).
-//
-// The answer is `{findings, decision}`, held to pcSchema by the CLI. The report is written from the
-// findings to <changeRoot>/plan-check.md; its last line is `PLAN-CHECK-FINDINGS <n>`, n
+// The report goes to <changeRoot>/plan-check.md; its last line is `PLAN-CHECK-FINDINGS <n>`, n
 // counting blockers and findings, or `PLAN-CHECK-CLEAN` when there are none: an advisory is never
-// owed a fix. The decision is checked by dgpvInvalid and written to <out-decision.json>.
+// owed a fix. The decision is written to <out-decision.json>.
 //
 // The decision lists every plan task once, in any order, with the earlier tasks it depends on, the
 // paths it edits and whether it is serial; /flow runs tasks at once only when neither is serial,
-// neither depends on the other and their paths are disjoint.
+// neither depends on the other and their paths are disjoint. The panel carries `primary` and the
+// catalog slots the change gives something to read, each once, or the decision is unusable; the
+// decision names no pair.
 //
-// Each panel entry is one slot, one dispatch. The panel carries `primary` and the catalog slots the
-// change gives something to read, each once, or the decision is unusable. The decision names no pair: every implementer and
-// reviewer dispatch takes the pair judge's pick right before it runs.
-//
-// The model is asked once. A failed call (no decider pair, the command missing or failing, the
-// deadline), an answer that is not the schema's, or a decision failing its checks writes nothing:
-// a run on a made-up decision is an unplanned run.
+// The model is asked once. A failed call, an unusable answer or a decision failing its checks writes
+// nothing: a run on a made-up decision is an unplanned run.
 //
 // Stdout is one line, `plan-check (judge): <report's last line> · <n> tasks · panel <a> <b> … ·
 // visual <verify>`.
 //
 // Exit 0 on a written result. Exit 2, nothing on stdout and one stderr line naming the cause:
-// usage (reason usage), project settings the loader refuses (project-settings-refused), a multi-repo change whose tasks sit under no recorded `## <repo>`
-// heading (tasks-outside-repo-headings, before any judge run), a tasks.md that is unreadable or holds no
-// task, or a plan.md that is unreadable or empty (plan-unreadable), no policy (policy-unreadable), an
-// unusable answer (decision-unusable), or a decision or report that cannot be written
-// (cannot-write-result).
-//
-// Go, in flow-guard (stats/internal/guard/plans/plancheck.go).
+// usage (reason usage), project settings the loader refuses (project-settings-refused), a multi-repo
+// change whose tasks sit under no recorded `## <repo>` heading (tasks-outside-repo-headings, before
+// any judge run), a tasks.md that is unreadable or holds no task, or a plan.md that is unreadable or
+// empty (plan-unreadable), no policy (policy-unreadable), an unusable answer (decision-unusable), or
+// a decision or report that cannot be written (cannot-write-result).
 func init() { core.Registry["plan-check"] = planCheck }
 
 //go:embed plan_check_prompt.md

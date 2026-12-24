@@ -1,14 +1,9 @@
 package main
 
-// `flow setup start-daemon <bin> <log>` — the start half of `make restart`, run once the old flowd
-// has left its port.
-//
-// When the operator has loaded the launchd agent (stats/launchd/com.tweety53.flowd.plist), flowd is
-// started through it, so it runs with the agent's EnvironmentVariables. A daemon
-// started from the restarting shell inherits that shell's environment instead.
-//
-// With no agent loaded, <bin> is started detached in its own session, appending to <log>, as the
-// recipe's `nohup` did.
+// `flow setup start-daemon <bin> <log>` is the start half of `make restart`, run once the old flowd has
+// left its port. With the launchd agent (stats/launchd/com.tweety53.flowd.plist) loaded, flowd starts
+// through it, keeping the agent's EnvironmentVariables rather than the restarting shell's; otherwise <bin>
+// is started detached in its own session, appending to <log>.
 
 import (
 	"fmt"

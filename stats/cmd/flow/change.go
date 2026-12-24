@@ -147,13 +147,10 @@ func changeCallExit(err error, verb string, stderr io.Writer) int {
 	}
 }
 
-// changeReports reads every dispatch report and measure manifest the run
-// left under .flow/changes/<name>/ of wt and of every other worktree the
-// change's record names, each by its saved path reports.<repository>.<file>,
-// <repository> the worktree's main checkout's basename. Reports are evidence,
-// never a gate: a record that cannot be read leaves wt alone, a worktree or
-// file that cannot be read is skipped, and a report flowd refuses is named
-// on stderr and leaves the save's exit alone.
+// changeReports reads every dispatch report and measure manifest under .flow/changes/<name>/ of wt and of
+// the other worktrees the change's record names, each by its saved path reports.<repository>.<file>
+// (<repository> = the main checkout's basename). Reports are evidence, never a gate: an unreadable record
+// leaves wt alone, an unreadable worktree or file is skipped, and a refused report is only named on stderr.
 func changeReports(ctx context.Context, deps cmdDeps, f recordIdentityFlags, projectKey, name, wt string) (files, bodies []string) {
 	dirs := []string{wt}
 	var record struct {

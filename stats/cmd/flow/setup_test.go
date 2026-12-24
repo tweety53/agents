@@ -296,11 +296,9 @@ func TestHookChecksMatchTheirSnippets(t *testing.T) {
 
 // --- runSetup end to end, in process ---
 //
-// Every case runs runSetup against a temp HOME with a getenv map, so nothing reads or writes the
-// operator's home, and with setupFakes for its subprocesses: `go build -o dest` writes a stub
-// flow to dest, and `git rev-parse` answers from linkedWorktrees. The real build and git, and
-// the hooks the installer registers actually running, are covered by stats/internal/setuptest
-// (integration).
+// Every case runs runSetup against a temp HOME and a getenv map, with
+// setupFakes answering `go build` and `git rev-parse`. The real build, git and
+// installed hooks are covered by stats/internal/setuptest (integration).
 
 // fakeGuard is the stub `go build` writes.
 const fakeGuard = "#!/bin/sh\n# fake flow build\n"

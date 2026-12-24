@@ -5,56 +5,43 @@
 //
 // Each list is one SECTION. The visual checks are run-visual's.
 //
-// THE WORKSPACE. In a project that declares `workspace_isolation` the guard
-// exits 2 before any command unless WORKSPACE_ID is the id of <worktree>'s own
-// change branch, so no run reaches the default database: export what
-// `prepare-workspace <worktree>` prints first. A worktree on no change branch
-// has no such id and is refused too.
+// THE WORKSPACE. In a project that declares `workspace_isolation` the guard exits 2 before any
+// command unless WORKSPACE_ID is the id of <worktree>'s own change branch, so no run reaches the
+// default database: export what `prepare-workspace <worktree>` prints first. A worktree on no
+// change branch is refused too.
 //
-// THE LIST is `<list>.commands` of the project settings at HEAD, else of the
-// working tree (gitops.CommittedSettings): every non-blank, non-`#` line, in
-// order. A line holding a `<word>` placeholder is a template, not a command:
-// the section is refused (exit 2) before any of its commands runs. Each
-// command runs from <worktree>
-// in a fresh `bash -c`, stdin /dev/null, its own process group, and the whole
-// list always runs. A `test` list's commands run at once and report in list
-// order. A `lint` list runs in order, except that consecutive commands each
-// under a `# concurrent` line run at once, at most one per CPU.
+// THE LIST is `<list>.commands` of the project settings at HEAD, else of the working tree: every
+// non-blank, non-`#` line, in order. A line holding a `<word>` placeholder refuses the section
+// (exit 2) before any of its commands runs. Each command runs from <worktree> in a fresh `bash -c`,
+// stdin /dev/null, its own process group, and the whole list always runs. A `test` list's commands
+// run at once; a `lint` list runs in order, except that consecutive commands each under a
+// `# concurrent` line run at once, at most one per CPU.
 //
-// THE SECTIONS run at once, each to completion whatever another does. Each
-// section's output is buffered and printed contiguously, in list order, and
-// the run exits with the code of the earliest-listed failing section. A
-// section whose list is not declared prints `- <list> — not declared` and does
-// not fail the run; a run of one undeclared list exits 3 and prints nothing.
+// THE SECTIONS run at once, each to completion; output is printed contiguously, in list order, and
+// the run exits with the code of the earliest-listed failing section. An undeclared list prints
+// `- <list> — not declared` and does not fail the run; a run of one undeclared list exits 3 and
+// prints nothing.
 //
-// THE FULL SUITE. `-full` puts FLOW_VERIFY_FULL=1 in every command's
-// environment; a default run puts FLOW_VERIFY_FULL= there. It exits 2 before
-// any command when a `lint` list is named.
+// THE FULL SUITE. `-full` puts FLOW_VERIFY_FULL=1 in every command's environment; a default run
+// puts FLOW_VERIFY_FULL= there. It exits 2 before any command when a `lint` list is named.
 //
-// THE VERDICT. A run naming a `test` list, or with a failing section, ends
-// with `VERDICT: PASS`, or `VERDICT: FAIL` and one `  failing: <what> — <class>`
-// line per failure: a lint command as `lint`; a test command as `undecided`,
-// which a `general` agent triages, or as `defect` when its output carries a
-// data race; a refused section as `<list> list`.
-// No command is re-run: a flaky test is fixed at its source.
+// THE VERDICT. A run naming a `test` list, or with a failing section, ends with `VERDICT: PASS`, or
+// `VERDICT: FAIL` and one `  failing: <what> — <class>` line per failure: a lint command as `lint`;
+// a test command as `undecided`, or `defect` when its output carries a data race; a refused section
+// as `<list> list`. No command is re-run.
 //
-// THE GREEN STAMP. A `lint` or `test` section exiting 0 on a tree clean before
-// and after it writes HEAD to `git rev-parse --git-path flow-<list>-green`;
-// `flow record request end -outcome landed` and `flow task merge` of a request
-// refuse a commit the lint stamp does not hold. Outside -full, a section whose stamp
-// names HEAD on a clean tree prints `- `<list>` — skipped, green at this HEAD`
-// and runs no command.
+// THE GREEN STAMP. A section exiting 0 on a tree clean before and after it writes HEAD to `git
+// rev-parse --git-path flow-<list>-green`; `flow record request end -outcome landed` and `flow task
+// merge` of a request refuse a commit the lint stamp does not hold. Outside -full, a section whose
+// stamp names HEAD on a clean tree prints `- `<list>` — skipped, green at this HEAD` and runs no
+// command.
 //
-// RECORDING. A run is no agent dispatch: flow-guard records it as its own
-// guard run, and <change> names the change it is counted under
-// (core.RecordChange).
+// RECORDING. The run is recorded as flow-guard's own guard run, counted under <change>.
 //
-// OUTPUT, one block per command in list order: `- `<command>` — exit <n>`, then
-// its output indented two spaces (past 20 lines the last 20, after `(truncated
-// — last 20 of <N> lines)`), `data race — never environmental` when the output
-// carries one, and on a non-zero exit `full output: <git-path
-// flow-verify-failed>/<list>-<n>.log`, the earlier logs of that list removed
-// first.
+// OUTPUT, one block per command in list order: `- `<command>` — exit <n>`, then its output indented
+// two spaces (past 20 lines the last 20, after `(truncated — last 20 of <N> lines)`), `data race —
+// never environmental` when the output carries one, and on a non-zero exit `full output: <git-path
+// flow-verify-failed>/<list>-<n>.log`, the earlier logs of that list removed first.
 //
 // Exit codes:
 //

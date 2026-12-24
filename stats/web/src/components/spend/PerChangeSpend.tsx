@@ -1,18 +1,8 @@
-// Spend over time split Per change -- "Is a finished change getting cheaper as
-// flow changes?" (decision trend-question-cost-per-change), built as the
-// approved prototype draws it: whole-life cost per finished change, by the
-// Wednesday week it finished.
-//
-// Command has exactly one chip selected, default /flow, no "All"
-// (trend-command-chip-single); Period is whole Wednesday weeks ending with the
-// current one (trend-period-weeks).
-//
-// One request returns every finished change in the window; the chips filter
-// it client-side. The tiles compare the window's latest half with its first
-// (trend-headline-halves). Flow changes landed counts every command's
-// changes finished in the `agents` project, whatever the Command and Project
-// chips say (trend-flow-changes-agents-project). A week with no finished
-// change is a gap in both lines and "—" in the table, never $0.
+// Spend over time split Per change: whole-life cost per finished change, by the Wednesday week it finished; the chips filter one window's fetch client-side.
+// Command has exactly one chip selected (default /flow, no "All"); Period is whole Wednesday weeks ending with the current one.
+// The tiles compare the window's latest half with its first.
+// "Flow changes landed" counts every command's finished changes in the `agents` project, whatever the Command and Project chips say.
+// A week with no finished change is a gap in both lines and "—" in the table, never $0.
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import type { TrendChange } from "../../api";
@@ -58,9 +48,8 @@ const W = 960,
   T = 12,
   B = 34,
   FCH = 46;
-// Rendered at the approved Trend prototype's scale, never with the viewport
-// (decision trend-chart-beside-by-week): the geometry above stays, so no tick
-// or label coordinate moves.
+// Rendered at a fixed scale, never with the viewport: the geometry above stays,
+// so no tick or label coordinate moves.
 const SW = 1029,
   SH = 300;
 const plotB = H - B - FCH - 8;

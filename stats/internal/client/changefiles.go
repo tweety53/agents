@@ -7,7 +7,7 @@ import (
 	"net/url"
 )
 
-// changeFilesURL is a change's saved-file collection (KAN-1073); a path
+// changeFilesURL is a change's saved-file collection; a path
 // names one file in it.
 func (c *Client) changeFilesURL(project, change string) string {
 	return c.baseURL + "/api/v1/changes/" + url.PathEscape(project) + "/" + url.PathEscape(change) + "/files"

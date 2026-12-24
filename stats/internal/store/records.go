@@ -21,22 +21,14 @@ import (
 // server is broken".
 var ErrFindingNotFound = errors.New("store: finding not found")
 
-// ErrDeferredNotMinor is returned by SetFindingStatus when a `deferred
-// <reason>` status is set against a finding whose severity is not Minor.
-// design.md's `deferred <reason>` section: a Critical or Important finding is
-// always fixed, never deferred, so the store -- not just the CLI's
-// validator, which cannot see a finding's severity -- refuses the write
-// here rather than storing a status the finding is not allowed to carry.
+// ErrDeferredNotMinor refuses a `deferred <reason>` status on a non-Minor
+// finding: Critical and Important are always fixed. The store enforces it because
+// the CLI cannot see a finding's severity.
 var ErrDeferredNotMinor = errors.New("store: deferred status is Minor-only")
 
-// ErrWithdrawnReasonMissing is returned by SetFindingStatus and
-// UpsertFinding when a status is the bare word `withdrawn` -- no reason
-// after it, or only whitespace. A finding leaves the board only
-// into `fixed` or `withdrawn <reason>`, and a reasonless withdrawal is the
-// silent drop the contract forbids: the CLI's validateFindingStatus refuses
-// the same shape, but every HTTP write lands here, not in the validator, so the store refuses it too rather than storing a
-// status the next pass cannot audit. The reason rides inside the status
-// text itself -- no new column -- exactly as the CLI judges it.
+// ErrWithdrawnReasonMissing refuses a `withdrawn` status with no reason: a
+// reasonless withdrawal is a silent drop. HTTP writes bypass the CLI validator,
+// so the store refuses it too.
 var ErrWithdrawnReasonMissing = errors.New("store: withdrawn status carries no reason")
 
 // withdrawnWithoutReason reports whether status is the bare word
@@ -61,15 +53,9 @@ var ErrDispatchNotFound = errors.New("store: dispatch not found")
 // stage run the dispatch may link to.
 var ErrNoOpenStage = errors.New("store: no open stage run")
 
-// ErrAgentIDInvalid is returned by RecordDispatch and EndDispatch when a
-// non-empty agent id is a placeholder word or a malformed shape -- refused
-// at write time rather than stored. The refusal exists because
-// the daemon stamps a launch identifier only onto a row whose agent_id is
-// still empty (StampDispatchAgent), so a placeholder a dispatcher typed
-// before the launch -- an `-agent-id pending` -- would sit on the
-// row forever, block the real identifier from ever being stamped, and
-// leave the dispatch's attribution to the interval rule alone. It is
-// typed so internal/api answers 400.
+// ErrAgentIDInvalid refuses a placeholder or malformed agent id at write time:
+// StampDispatchAgent fills only an empty agent_id, so a placeholder would block
+// the real one forever. internal/api answers 400.
 var ErrAgentIDInvalid = errors.New("store: invalid agent id")
 
 // ErrDispatchEndsBeforeStart is returned by EndDispatch when the end
@@ -77,36 +63,17 @@ var ErrAgentIDInvalid = errors.New("store: invalid agent id")
 // same-second end is stored as the start instead.
 var ErrDispatchEndsBeforeStart = errors.New("store: dispatch ends before its start")
 
-// agentIDPlaceholders is the closed set of stand-in words a dispatcher
-// types when it does not hold the harness's identifier yet. Every word
-// claims "an id is coming" or "there is no id" -- which the wire shape
-// already says with an absent value (records.Dispatch.AgentID's doc
-// comment), so such a word carries no information and never names a real
-// identifier. Matched case-insensitively by validateAgentID; the set is
-// closed deliberately, the same way Cause's vocabulary is, so a future
-// stand-in word is added here by a change that names it rather than
-// invented ad hoc by a caller.
+// agentIDPlaceholders is the closed set of stand-in words for an id the
+// dispatcher does not hold yet, matched case-insensitively.
 var agentIDPlaceholders = []string{
 	"pending", "placeholder", "none", "unknown", "tbd", "todo",
 	"null", "nil", "n/a", "temp", "temporary",
 }
 
-// validateAgentID applies the one shape rule the dispatcher-typed paths
-// enforce: an absent agent id is ordinary (a harness may expose none), but
-// a present one is either a placeholder word or a plausible harness identifier, never
-// anything else. The plausible-id test is a charset, not a pattern: every
-// identifier this pipeline has observed -- `agent_<uuid>`, Claude Code's
-// bare launch hex -- is ASCII letters,
-// digits and the `-` `_` `.` separators, and the harvester
-// matches the column by exact equality, so whitespace, punctuation or
-// non-ASCII could never match a window and can only be a typo or a
-// stand-in.
-//
-// StampDispatchAgent deliberately does not call this: it stores verbatim
-// what a harness transcript itself carried (its own doc comment records
-// why), and both harness shapes above pass this charset anyway -- the
-// refusal is aimed at the dispatcher-typed paths the placeholder
-// rode in on.
+// validateAgentID accepts an empty id, else refuses placeholder words and any
+// character outside ASCII letters, digits, `-`, `_`, `.`: the harvester matches
+// the column by exact equality. StampDispatchAgent deliberately skips this,
+// storing verbatim what a harness transcript carried.
 func validateAgentID(agentID string) error {
 	if agentID == "" {
 		return nil
@@ -127,23 +94,12 @@ func validateAgentID(agentID string) error {
 	return nil
 }
 
-// ErrTooManyDispatchSeqCollisions is returned by RecordDispatch when it
-// could not allocate a seq after retrying past every concurrent collision
-// it was willing to absorb -- contention so extreme that the caller, not
-// the store, should decide what to do next. It is never returned for an
-// ordinary single collision, which RecordDispatch resolves itself by
-// retrying. It is a separate sentinel from ErrTooManyAttemptCollisions
-// rather than a reuse of it: the two name different allocations on
-// different tables, and a caller shown "allocating a stage run" for a
-// dispatch write would be sent looking in the wrong place.
+// ErrTooManyDispatchSeqCollisions is returned by RecordDispatch when retries are
+// exhausted, never for an ordinary single collision.
 var ErrTooManyDispatchSeqCollisions = errors.New("store: too many concurrent collisions allocating a dispatch seq")
 
-// dispatchesSeqConstraint is the name given, explicitly, to the
-// UNIQUE (change_id, seq) constraint in 0001_schema.sql.
-// RecordDispatch checks for this exact constraint name rather than for any
-// unique violation, so it never mistakes an unrelated conflict for the seq
-// race it knows how to retry -- the same reasoning
-// stageRunsAttemptConstraint carries.
+// dispatchesSeqConstraint names UNIQUE (change_id, seq) in 0001_schema.sql, so
+// RecordDispatch retries only the seq race, never an unrelated conflict.
 const dispatchesSeqConstraint = "dispatches_seq_key"
 
 // dispatchesKeyConstraint is the name of the UNIQUE NULLS NOT DISTINCT
@@ -159,13 +115,8 @@ const dispatchesKeyConstraint = "dispatches_key_key"
 // never accumulates a second row for one ref.
 const findingsRefConstraint = "findings_ref_key"
 
-// decisionsSessionConstraint is the name given, explicitly, to the
-// UNIQUE (change_id, session_token) constraint in 0001_schema.sql.
-// RecordDecision names it in its ON CONFLICT clause for the same reason
-// findingsRefConstraint is named rather than left as a column list: a
-// replayed write reaches the row a run already recorded instead of being
-// refused or silently matching some other unique index over the same
-// columns.
+// decisionsSessionConstraint names UNIQUE (change_id, session_token), which
+// RecordDecision's ON CONFLICT targets so a replayed write reaches its row.
 const decisionsSessionConstraint = "decisions_session_key"
 
 // ErrInvalidDecision is returned by RecordDecision when the session token
@@ -175,46 +126,17 @@ const decisionsSessionConstraint = "decisions_session_key"
 // dependency graph.
 var ErrInvalidDecision = errors.New("store: invalid decision")
 
-// maxDispatchSeqRetries bounds how many times RecordDispatch retries after
-// losing a seq or attempt race before giving up with ErrTooManyDispatchSeqCollisions.
-// It is set well above any concurrency the pipeline actually produces (a
-// review panel dispatches three slots at once; the store's own concurrency
-// test fires sixteen), on the same reasoning maxAttemptRetries records: N
-// concurrent writers need at most N-1 retries in the worst case, and this
-// bound leaves real margin above that rather than sitting exactly on it.
+// maxDispatchSeqRetries bounds RecordDispatch's retries: N concurrent writers
+// need at most N-1, and real concurrency is far below this.
 const maxDispatchSeqRetries = 100
 
-// RecordDispatch records one subagent dispatch for a change and allocates
-// its seq -- the dispatch's append order within that change, which is what
-// the rendered ledger reads in. The caller's own in.Seq is ignored; the
-// allocated value comes back on the returned row.
-//
-// The row's own id comes back on the returned record. Seq is what a
-// rendered record and a finding's DispatchSeq name a dispatch by, but
-// MergeDispatchMetrics is keyed by the id, so a caller that has just
-// recorded a dispatch can merge the harvester's figures into it without a
-// query of its own -- and without internal/store having to grow a
-// "look up the id of the row I just wrote" method that exists only because
-// the write path declined to say.
-//
-// The change lookup and the seq allocation happen inside one
-// INSERT ... SELECT, not as a read of the current maximum followed by a
-// gated insert. Two concurrent callers for the same change can still both
-// compute the same next seq before either commits; when that happens the
-// loser's insert collides with dispatches_seq_key and RecordDispatch
-// retries, recomputing the maximum from what is now committed, rather than
-// either caller observing a torn or duplicated position. This is the same
-// shape BeginStage's attempt allocation already uses: let the database
-// detect the race and report it as a typed, retryable condition, instead of
-// a client-side check-then-act.
-//
-// THE WRITE IS IDEMPOTENT under (change, session token, key, request). A
-// lost response is indistinguishable to the caller from a store that was
-// never reached, so the caller re-runs the write; a second row would split
-// one dispatch's cost in two. A begin while its key's latest attempt is open,
-// or from before that attempt's end, is such a replay: it returns the row and
-// changes nothing. A begin at or after that end is a restart and gets a row of
-// its own, attempt + 1; the earlier attempt keeps its agent, end and cost.
+// RecordDispatch records one dispatch and allocates its seq, the change's append
+// order (in.Seq is ignored); the returned row carries the id that
+// MergeDispatchMetrics is keyed by. Seq is allocated inside one INSERT ... SELECT
+// and a concurrent collision on dispatches_seq_key is retried.
+// The write is idempotent under (change, session token, key, request): a begin
+// while the key's latest attempt is open, or dated before its end, returns that
+// row unchanged; one at or after the end is a restart, attempt + 1.
 func (s *Store) RecordDispatch(ctx context.Context, projectKey, change string, in records.Dispatch) (records.Dispatch, error) {
 	if err := validateAgentID(in.AgentID); err != nil {
 		return records.Dispatch{}, fmt.Errorf("store: record dispatch for %s/%s: %w", projectKey, change, err)
@@ -235,12 +157,8 @@ func (s *Store) RecordDispatch(ctx context.Context, projectKey, change string, i
 	return records.Dispatch{}, fmt.Errorf("%w: %s/%s", ErrTooManyDispatchSeqCollisions, projectKey, change)
 }
 
-// dispatchColumns is the column list every read of a dispatch row selects,
-// in the order scanDispatchRow scans them. It is one constant rather than
-// two identical lists because the insert and the read used to carry a copy
-// each: fifteen columns and fifteen scan targets, twice, where adding a
-// sixteenth to one and not the other compiles cleanly and silently reads
-// the wrong column into the wrong field.
+// dispatchColumns is the one column list for dispatch reads, in scanDispatchRow's
+// order.
 const dispatchColumns = `id, seq, stage_run_id, task_id, role, slot, model, commit_sha, outcome,
 	          cause, session_token, started_at, ended_at, metrics, agent_id, dispatch_key,
 	          effort, request, retimed, kind, round, part, attempt`
@@ -268,16 +186,8 @@ func (p prefixScanner) Scan(dest ...any) error {
 	return p.row.Scan(append([]any{p.first}, dest...)...)
 }
 
-// scanDispatchRow decodes one row of dispatchColumns into a records.Dispatch,
-// mapping every nullable column back through derefOrEmpty.
-//
-// It is shared by insertDispatch, EndDispatch and readDispatches
-// deliberately. The insert and the read carried the same fifteen-column
-// scan and the same eight derefOrEmpty assignments, and the failure that
-// duplication invites is not a compile error: adding a column to one path
-// leaves the other reading a row whose shape it no longer matches, or --
-// worse -- reading the right shape into the wrong fields. One decode, named
-// by one column list, cannot drift from itself.
+// scanDispatchRow decodes one row of dispatchColumns, the one decode shared by
+// insertDispatch, EndDispatch and readDispatches.
 func scanDispatchRow(row pgx.Row) (records.Dispatch, error) {
 	var (
 		d            records.Dispatch
@@ -406,12 +316,8 @@ func insertDispatch(ctx context.Context, q interface {
 	if len(metrics) == 0 {
 		metrics = json.RawMessage(`{}`)
 	}
-	// effort has no nullIfEmpty treatment: the column is NOT NULL, and the
-	// vocabulary's own "default" word IS the absent case -- an absent
-	// effort is a known fact, never an unknown one (design.md's
-	// Enforcement), so a caller that recorded none is defaulted here
-	// rather than left to a SQL DEFAULT the explicit column list would
-	// never reach.
+	// effort is NOT NULL and "default" is its absent value, so it is defaulted here:
+	// the explicit column list never reaches a SQL DEFAULT.
 	effort := in.Effort
 	if effort == "" {
 		effort = "default"
@@ -439,39 +345,12 @@ func insertDispatch(ctx context.Context, q interface {
 	))
 }
 
-// EndDispatch closes the dispatch named by in.SessionToken and in.Key,
-// writing the three facts that are knowable only at its close: the commit
-// it produced, how it ended, and when.
-//
-// A row whose ended_at is NULL reads as a dispatch still running.
-//
-// It is idempotent by construction: re-sending it writes the same three
-// values onto the same row. A key naming no row is ErrDispatchNotFound
-// rather than a silent no-op, which the CLI reports as the store's
-// refusal.
-//
-// agent_id is written only when in.AgentID is non-empty, via
-// COALESCE($8, d.agent_id) rather than a plain assignment: `begin` may
-// already have recorded a real identifier for this row, and on Claude Code
-// the harness reports one only once the dispatch has launched, so `end`
-// has to be able to carry it too. A plain `SET agent_id = $8` would clear
-// that identifier on every ordinary end call that omits it -- destroying
-// the very thing this parameter exists to capture -- since nullIfEmpty
-// turns "" into SQL NULL and COALESCE is what lets a NULL argument here
-// mean "leave the column as it is" instead of "set it to NULL". Where
-// in.AgentID names a different identifier than `begin` already recorded,
-// end's value wins: this call has no notion of a conflict, only of
-// "supplied" versus "omitted".
-//
-// cause is the one opposite case, and deliberately so: it exists only
-// beside an outcome of `blocked`, so it takes the outcome's own plain
-// last-write-wins SET rather than agent_id's COALESCE -- an end that
-// records a non-blocked outcome with no cause clears a stale cause, and a
-// row never goes on claiming a block its outcome no longer reports.
-//
-// A closed row keeps its end: a second end -- the run's re-point after an
-// autosquash -- updates its commit and outcome only, and a closed row's end
-// moves only through a second end (kan-1046 self-review, 1a).
+// EndDispatch writes the commit, outcome and end time of the dispatch named by
+// in.SessionToken and in.Key; re-sending is idempotent, and an unknown key is
+// ErrDispatchNotFound. agent_id uses COALESCE, so an end omitting it keeps
+// begin's and a supplied one wins. cause is last-write-wins like outcome, so a
+// non-blocked end clears a stale cause. A closed row keeps its end: a second end
+// (after an autosquash) updates commit and outcome only.
 func (s *Store) EndDispatch(ctx context.Context, projectKey, change string, in records.DispatchEnd) (records.Dispatch, error) {
 	// Judged before the statement, not beside ErrDispatchNotFound below:
 	// a placeholder id is the caller's mistake however the lookup lands,
@@ -503,10 +382,9 @@ func (s *Store) EndDispatch(ctx context.Context, projectKey, change string, in r
 	if readErr != nil && !errors.Is(readErr, pgx.ErrNoRows) {
 		return records.Dispatch{}, fmt.Errorf("store: end dispatch %q: find row: %w", in.Key, readErr)
 	}
-	// An end before the start: within the start's own second it is the
-	// CLI's whole-second -ended-at truncating a fast end, stored as the
-	// start; earlier is refused, whatever the outcome (kan-1024's
-	// self-review: row 8281 ended 0.8 s before it began).
+	// An end before the start: within the start's second it is the CLI's
+	// whole-second -ended-at truncating a fast end, stored as the start; earlier is
+	// refused, whatever the outcome.
 	if readErr == nil && in.EndedAt.Before(startedAt) {
 		if in.EndedAt.Before(startedAt.Truncate(time.Second)) {
 			return records.Dispatch{}, fmt.Errorf("%w: %s/%s key %q begun %s, ended %s", ErrDispatchEndsBeforeStart, projectKey, change, in.Key, startedAt.UTC().Format(time.RFC3339Nano), in.EndedAt.UTC().Format(time.RFC3339Nano))
@@ -547,60 +425,15 @@ func severityIsMinor(severity string) bool {
 	return strings.EqualFold(severity, "minor")
 }
 
-// UpsertFinding records one review-panel finding, or updates the one
-// already recorded under the same ref for the same change, and reports
-// which of the two it did. A ref is unique per change, not per round: a
-// fix round restating F1 rewrites F1's row, so a change's findings never
-// accumulate a second row for one reference.
-//
-// The created result exists because nothing outside this statement can
-// know it. internal/api answers 201 for an insert and 200 for a replace,
-// so a caller can tell the round that first raised a finding from a round
-// that restated it, and the only place that distinction is observable is
-// inside the upsert itself.
-//
-// It is read from the returned row's xmax. A row this statement genuinely
-// inserted carries xmax = 0; a row ON CONFLICT DO UPDATE reached instead
-// carries the updating transaction's id, so (xmax = 0) is exactly "the
-// insert won". The test is per row and is evaluated as the row is
-// written, which is what makes it correct under concurrency.
-//
-// A lookup of the ref before the insert -- a CTE beside it, or a separate
-// SELECT -- is not. Both read the statement's own start snapshot, and
-// conflict resolution never re-evaluates it, so every writer racing to be
-// the first to record a new ref sees no row and every one of them reports
-// created. TestConcurrentUpsertFindingReportsCreatedExactlyOnce is that
-// race, and it is not theoretical: twenty concurrent writers reported
-// created two to three times each run against a real Postgres, which
-// would have the API answer 201 Created repeatedly for one ref -- the
-// ambiguity this flag exists to remove.
-//
-// The conflict is resolved by naming findings_ref_key rather than a column
-// list, so the clause fails loudly if that constraint is ever renamed
-// instead of quietly matching some other unique index that happens to cover
-// the same columns.
-//
-// dispatch_id is resolved from in.DispatchSeq in the same statement, by a
-// scalar subquery over the same change's dispatches. Seq is the only
-// identifier a caller has -- the row id is this package's own bookkeeping,
-// and internal/api never sees one -- so the translation belongs here
-// rather than in a caller that would have to query for it first. A nil
-// DispatchSeq, or a seq the change holds no dispatch under, falls back to
-// finding_dispatch (0008_dispatch_kind.sql): the latest panel dispatch
-// of the change in the finding's round whose slots include its slot, since
-// the coordinator recording a panel's findings never sees the
-// hook-recorded dispatch's seq. No such dispatch leaves the
-// column NULL: a finding no single dispatch raised is a legitimate case,
-// and this column records the raising slot where it is known rather than
-// refusing the finding where it is not. A restatement that resolves no
-// dispatch keeps the link the row already holds.
-//
-// A status that is the bare word `withdrawn` is refused with
-// ErrWithdrawnReasonMissing before the statement runs, the same
-// before-the-statement posture the Minor-only rule above takes: a
-// reasonless withdrawal is the silent drop the finding-status contract
-// forbids, and the raise path must no more land one than the update path
-// may rewrite into one.
+// UpsertFinding records one finding or updates the row under the same ref (unique
+// per change, not per round) and reports whether it created it.
+// created comes from the returned row's xmax = 0: a lookup before the insert
+// reads a stale snapshot and lets every racing writer report created. The
+// conflict names findings_ref_key so a renamed constraint fails loudly.
+// dispatch_id resolves from in.DispatchSeq, else finding_dispatch (the latest
+// panel dispatch in the finding's round holding its slot), else NULL; a
+// restatement resolving none keeps the existing link.
+// A reasonless `withdrawn` is ErrWithdrawnReasonMissing.
 func (s *Store) UpsertFinding(ctx context.Context, projectKey, change string, in records.Finding) (records.Finding, bool, error) {
 	var (
 		out         records.Finding
@@ -611,12 +444,8 @@ func (s *Store) UpsertFinding(ctx context.Context, projectKey, change string, in
 		created     bool
 	)
 
-	// The raise path carries both severity and status in the one row, so
-	// the update path's Minor-only rule (SetFindingStatus's ILIKE clause)
-	// is checkable here before the statement runs: a deferral raised
-	// beside any other severity is refused with the same sentinel the
-	// update refuses with, so no row ever carries a Critical the caller
-	// called deferred.
+	// The raise path carries severity and status together, so the Minor-only rule is
+	// checked here, with the sentinel SetFindingStatus returns.
 	if strings.HasPrefix(in.Status, "deferred") && !severityIsMinor(in.Severity) {
 		return records.Finding{}, false, fmt.Errorf("%w: %s in %s/%s has severity %s, not Minor", ErrDeferredNotMinor, in.Ref, projectKey, change, in.Severity)
 	}
@@ -672,30 +501,11 @@ func (s *Store) UpsertFinding(ctx context.Context, projectKey, change string, in
 	return out, created, nil
 }
 
-// SetFindingStatus updates one finding's status, and nothing else -- the
-// whole of what a fix round changes about a finding it has resolved. A ref the change holds no finding under is
-// ErrFindingNotFound, not a silent no-op, so a caller's typo is reported
-// rather than looking like a successful update.
-//
-// A `deferred <reason>` status carries the extra `AND f.severity ILIKE 'Minor'`
-// clause design.md's `deferred <reason>` section requires, so the update
-// itself never lands a deferral against a Critical or Important finding.
-// Severity is free text a caller writes verbatim (this package's
-// Reviewers/Decisions queries already match it case-insensitively), so the
-// guard is case-insensitive too -- a lowercase "minor" is still Minor. Zero
-// rows affected is ambiguous for that status alone -- the ref may not
-// exist, or it may exist at the wrong severity -- so a second, read-only
-// SELECT distinguishes the two: a row found is ErrDeferredNotMinor, no row
-// is ErrFindingNotFound, the same sentinel every other status's zero-row
-// case already returns.
-//
-// A status that is the bare word `withdrawn` is refused with
-// ErrWithdrawnReasonMissing before the statement runs: a
-// reasonless withdrawal is the silent drop the finding-status contract
-// forbids, and this function -- not the CLI's validator -- is the last
-// gate an HTTP write crosses, so the store
-// refuses the shape too rather than storing a status the next pass cannot
-// audit.
+// SetFindingStatus updates only one finding's status; an unknown ref is
+// ErrFindingNotFound. `deferred <reason>` updates only a Minor finding (severity
+// is free text, matched case-insensitively); zero rows then needs a second read to
+// tell ErrDeferredNotMinor from ErrFindingNotFound. A reasonless `withdrawn` is
+// ErrWithdrawnReasonMissing: this is the last gate an HTTP write crosses.
 func (s *Store) SetFindingStatus(ctx context.Context, projectKey, change, ref, status string) error {
 	deferred := strings.HasPrefix(status, "deferred")
 
@@ -738,19 +548,10 @@ func (s *Store) SetFindingStatus(ctx context.Context, projectKey, change, ref, s
 	return fmt.Errorf("%w: %s in %s/%s", ErrFindingNotFound, ref, projectKey, change)
 }
 
-// RecordDecision records one run's dynamic decision, or replaces the one
-// already recorded under the same session token for the same change --
-// exactly UpsertFinding's shape, moved from ref to session token as the key
-// design.md's decisions-jsonb-row decision names. The returned bool is
-// created, read from the returned row's xmax the same way UpsertFinding
-// reads it: a row this statement genuinely inserted carries xmax = 0, and a
-// row ON CONFLICT DO UPDATE reached instead carries the updating
-// transaction's id.
-//
-// An unknown (projectKey, change) pair is ErrChangeNotFound. An empty
-// SessionToken or a Decision that is not valid JSON is ErrInvalidDecision,
-// checked before the statement runs so the store never round-trips to
-// Postgres for a write jsonb would reject anyway.
+// RecordDecision records or replaces the decision under (change, session token);
+// created is read from xmax as in UpsertFinding. An unknown change is
+// ErrChangeNotFound; an empty SessionToken or invalid JSON is ErrInvalidDecision,
+// checked before the statement runs.
 func (s *Store) RecordDecision(ctx context.Context, projectKey, change string, in records.Decision) (records.Decision, bool, error) {
 	if in.SessionToken == "" {
 		return records.Decision{}, false, fmt.Errorf("%w: sessionToken is required", ErrInvalidDecision)
@@ -820,35 +621,11 @@ func (s *Store) ListDecisions(ctx context.Context, projectKey, change string) ([
 	return out, nil
 }
 
-// MergeDispatchMetrics merges patch into a dispatch's metrics bag and never
-// replaces it, recursively and as one atomic UPDATE rather than a
-// caller-side read-modify-write -- see MergeMetrics' doc comment for why a
-// stage run's bag needs both, which this column needs for the same reasons.
-//
-// The merge is jsonb_deep_add (0001_schema.sql), not
-// jsonb_deep_merge: structurally the same recursive merge, with the one
-// added case that two numbers at the same key sum instead of the second
-// replacing the first. That case is the whole difference between a
-// dispatch's figures being right and being the last batch's only. This
-// column has exactly one writer -- the harvester's agent-file pass
-// (internal/harvest, attributeAgentFile) -- and it sends a *batch delta*,
-// never a cumulative total, for the same reason CommitHarvestBatch does:
-// the harvester reads a transcript incrementally and holds no running
-// total anywhere, Postgres being the only place one exists. A dispatch
-// long enough to span two harvest cycles -- which is most of them, the
-// cycle being far shorter than a subagent's run -- would otherwise end up
-// recording only whichever batch landed last. Every non-numeric leaf still
-// resolves last-write-wins exactly as it did under jsonb_deep_merge, so a
-// descriptor or an outcome key merged into this bag behaves unchanged.
-//
-// Returns ErrNilMetricsPatch if patch itself is nil (Go nil, not the JSON
-// literal null): jsonb_deep_add(metrics, NULL) returns NULL, which this
-// column's NOT NULL constraint would reject as a raw Postgres error rather
-// than as the caller mistake it is.
-//
-// Once the merge lands, PriceDispatch reprices the row's own tokens into
-// its metrics.cost_usd -- set, never added, so the cost is not a numeric
-// leaf any patch carries (decision dispatch-cost-on-row-metrics).
+// MergeDispatchMetrics merges patch into a dispatch's metrics atomically and
+// recursively with jsonb_deep_add: numbers sum, other leaves are last-write-wins.
+// The harvester sends batch deltas, so replacing would keep only the last batch.
+// A nil patch is ErrNilMetricsPatch. After the merge PriceDispatch sets
+// metrics.cost_usd (set, never added, so no patch carries it).
 func (s *Store) MergeDispatchMetrics(ctx context.Context, dispatchID int64, patch json.RawMessage) error {
 	if patch == nil {
 		return ErrNilMetricsPatch
@@ -887,23 +664,11 @@ func (s *Store) MarkDispatchUnattributed(ctx context.Context, id int64, reason s
 	return nil
 }
 
-// DispatchWindowsForAgent returns every dispatch row recorded with agentID,
-// ordered by (started_at, id). One resumed agent shares its agentId
-// across several dispatch rows (the conductor and per-task fix rounds do
-// exactly that), and the agent-file attribution pass
-// (internal/harvest's attributeAgentFileRecords) splits that agent's
-// transcript usage among its own rows by this order.
-//
-// The order is (started_at, id) because seconds-resolution hand-typed
-// starts make exact ties ordinary, and an empty agent_id means "not
-// reported" and never matches a lookup -- including an empty one, which
-// this query's caller can never make, the filter keeping the rule true at
-// the store regardless.
-//
-// It returns harvest.DispatchWindow directly, so *store.Store satisfies
-// harvest.AgentWindowSource with no adapter (cmd/flowd asserts harvest.Deps
-// at compile time), and internal/harvest keeps importing nothing from
-// internal/store.
+// DispatchWindowsForAgent returns agentID's dispatch rows ordered by
+// (started_at, id): a resumed agent spans several rows, and attribution splits
+// its usage in this order (second-resolution starts often tie). An empty
+// agent_id never matches. It satisfies harvest.AgentWindowSource directly, so
+// internal/harvest imports nothing from internal/store.
 func (s *Store) DispatchWindowsForAgent(ctx context.Context, agentID string) ([]harvest.DispatchWindow, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT d.id, d.started_at, d.ended_at, d.agent_id
@@ -941,12 +706,10 @@ const antigravityAgentID = `^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-
 // harvester set itself. A hand-set outcome (blocked, failed, ...) stays.
 const harvesterOwnsEnd = `COALESCE(d.outcome, 'completed') = 'completed'`
 
-// EndAgentDispatch ends at endedAt every row carrying agentID begun by
-// endedAt that is still open, and extends to endedAt every one the
-// harvester ended earlier -- an Antigravity subagent's rows, which no hook
-// ever ends (harvest.DispatchAgentStamper). It writes ended_at, and outcome
-// completed where none is set, by row id and nothing else. ended is
-// false, with a nil error, when no row qualifies.
+// EndAgentDispatch ends every still-open row of agentID begun by endedAt and
+// extends those the harvester ended earlier (Antigravity subagents, which no hook
+// ends), setting outcome completed where unset. ended is false, err nil, when no
+// row qualifies.
 func (s *Store) EndAgentDispatch(ctx context.Context, agentID string, endedAt time.Time) (bool, error) {
 	if agentID == "" || agentID == "inline" {
 		return false, nil
@@ -996,12 +759,10 @@ func (s *Store) OpenAgentDispatchIDs(ctx context.Context, after string, limit in
 	return ids, nil
 }
 
-// StampLoopDispatchAgent is StampDispatchAgent for a fix-loop row, named
-// by its key alone (harvest.AgentLaunch.LoopKey): the loop's begin is
-// recorded by the PreToolUse hook, so the transcript carries no session
-// token for it. It fills only an empty agent_id, on the latest row
-// recorded under key -- check-loop-dispatch refuses a key that already
-// ran, so an older row sharing it is a different loop's.
+// StampLoopDispatchAgent is StampDispatchAgent for a fix-loop row, found by key
+// alone since the hook-recorded begin leaves no session token in the transcript.
+// It fills only an empty agent_id on the latest row under key; an older one is a
+// different loop's.
 func (s *Store) StampLoopDispatchAgent(ctx context.Context, key, agentID string) (bool, error) {
 	tag, err := s.pool.Exec(ctx, `
 		UPDATE dispatches
@@ -1020,17 +781,11 @@ func (s *Store) StampLoopDispatchAgent(ctx context.Context, key, agentID string)
 	return tag.RowsAffected() > 0, nil
 }
 
-// StampSessionDispatchAgent fills an empty agent_id on the latest row
-// recorded under key in session sessionID, reporting whether it stamped.
-// It is the harvester's keyed stamp: a launch whose Agent-tool description
-// opens with its row's key names that row in the launching session, so no
-// time pairing is needed. A row already carrying an agent is never touched, and
-// neither is an earlier attempt of a restarted key.
-//
-// A key ending in "-" is a prefix -- a task launch's "task-<ids>-"
-// (harvest.launchKey) -- and matches the newest open row whose key starts
-// with it: open rows only, the hook's own open-row rule, since a closed
-// agentless row is never a launch's.
+// StampSessionDispatchAgent fills an empty agent_id on the latest row under key
+// in sessionID and reports whether it did; a row with an agent, or an earlier
+// attempt, is never touched. A key ending in "-" is a prefix (a task launch's
+// "task-<ids>-") matching the newest open row only: a closed agentless row is
+// never a launch's.
 func (s *Store) StampSessionDispatchAgent(ctx context.Context, sessionID, key, agentID string) (bool, error) {
 	tag, err := s.pool.Exec(ctx, `
 		UPDATE dispatches
@@ -1055,19 +810,10 @@ func (s *Store) StampSessionDispatchAgent(ctx context.Context, sessionID, key, a
 	return tag.RowsAffected() > 0, nil
 }
 
-// RunRecord returns one change's whole derived record: its dispatches in
-// seq order and its findings in the order the numbers their refs spell,
-// which is the order every rendering of the record reads them in.
-//
-// A change the store has never heard of is ErrChangeNotFound; a change that
-// exists and holds no rows is an empty record with no error. The two are
-// deliberately distinct, because the render's own report distinguishes them
-// -- "the store holds no rows of this kind for this change" is a value, not
-// a failure, and it must never be reachable by mistyping a change name.
-//
-// All five reads share one REPEATABLE READ, read-only transaction
-// (queryTxOptions), so a write landing mid-read cannot produce a record
-// whose findings reference a dispatch its dispatch list does not contain.
+// RunRecord returns a change's dispatches in seq order and findings in ref-number
+// order. An unknown change is ErrChangeNotFound; an existing one with no rows is
+// an empty record. All reads share one REPEATABLE READ transaction, so findings
+// never reference a dispatch missing from the list.
 func (s *Store) RunRecord(ctx context.Context, projectKey, change string) (records.Run, error) {
 	tx, err := s.pool.BeginTx(ctx, queryTxOptions())
 	if err != nil {
@@ -1109,14 +855,9 @@ func (s *Store) RunRecord(ctx context.Context, projectKey, change string) (recor
 		Passes: passes}, nil
 }
 
-// RecordPass records one pass-log entry -- a pass-by-pass metadata line of
-// the review panel's record -- against a change. Append-only, exactly the
-// guard-log writes' shape: the parent records each fact once as it
-// arises. A note identical to one the change already holds for the same
-// round is not inserted again: that existing row is returned instead
-// (kan-1040, a replayed write doubled a line). An unknown (projectKey, change)
-// pair is ErrChangeNotFound, the same sentinel every change-scoped write
-// here returns.
+// RecordPass appends one review-panel pass-log entry. A note identical to one
+// already held for the same round returns that row, so a replayed write never
+// doubles a line. An unknown change is ErrChangeNotFound.
 func (s *Store) RecordPass(ctx context.Context, projectKey, change string, in records.Pass) (records.Pass, error) {
 	var out records.Pass
 	err := s.pool.QueryRow(ctx, `
@@ -1209,18 +950,9 @@ func readDispatchesOf(ctx context.Context, tx pgx.Tx, changeIDs []int64) (map[in
 	return out, nil
 }
 
-// readFindings orders findings by the number their refs spell rather than
-// by the refs themselves. Lexically, F10 sorts between F1 and F2, so a
-// panel that raised ten findings would render its tenth second -- an order
-// a reader would take for the order the panel actually worked in. A ref no
-// digits can be read out of sorts last (NULLS LAST) and lexically among
-// its own kind, so a value this change does not control degrades to a
-// stable position instead of failing the cast and taking the whole record
-// down with it.
-//
-// dispatch_id is read back out as the raising dispatch's seq, through a
-// LEFT JOIN so a finding no dispatch raised still returns. Seq is the
-// identifier the wire shape carries; the row id never leaves this package.
+// readFindings orders by the number in each ref, since lexical order would put
+// the tenth finding second; a ref with no digits sorts last instead of failing
+// the cast. dispatch_id is read back as the dispatch's seq through a LEFT JOIN.
 func readFindings(ctx context.Context, tx pgx.Tx, changeID int64) ([]records.Finding, error) {
 	m, err := readFindingsOf(ctx, tx, []int64{changeID})
 	return m[changeID], err

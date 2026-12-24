@@ -19,8 +19,6 @@ import (
 //
 //	(changed paths on stdin, one per line)
 //
-// Exit codes, as check-visual-trigger's:
-//
 //	0  at least one changed path matched a `paths` glob (one MATCH line each)
 //	1  the section resolved and `paths` is non-empty, but nothing matched
 //	2  cannot answer: no project root, no `graph_check` section or no settings file

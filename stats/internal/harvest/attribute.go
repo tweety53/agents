@@ -7,38 +7,15 @@ import (
 	"time"
 )
 
-// Window is one stage run's identity and attribution interval -- exactly
-// as much as attribution needs to know, and nothing about metrics
-// already recorded or the owning change's other fields. A message
-// belongs to a Window when its SessionID matches and its Timestamp falls
-// in the half-open interval [StartedAt, EndedAt) -- EndedAt nil means
-// "still open", per design.md's "Harvesting" section. A message no window
-// of its session contains belongs to the window that began last before it,
-// up to ChangeFinishedAt -- fallbackWindow's rule.
-//
-// The interval is deliberately half-open, not closed on both ends: a
-// message timestamped exactly at one window's EndedAt, which also equals
-// the next window's StartedAt (the ordinary case for two back-to-back
-// stages with no gap), must resolve to exactly one window, not both.
-// Closed-on-both-ends would let it match either, with the tie falling to
-// whatever order WindowsForSession happened to return -- an incidental
-// SQL ORDER BY, never a stated rule (task 9's post-commit review, finding
-// F4). Half-open assigns that boundary message to the window that is
-// *starting*, which matches the convention design.md's statistics API
-// already commits to for a different boundary (period edges): "a stage
-// run straddling a period boundary is attributed by its start instant".
-// Treating a window's own start instant as the one that claims a tie is
-// the same rule applied one level down, so the two conventions cannot
-// disagree with each other once the statistics API inherits this one.
+// Window is one stage run's identity and attribution interval, and nothing else.
+// A message belongs to it when its SessionID matches and its Timestamp falls in
+// the half-open [StartedAt, EndedAt), so a message on the seam of two
+// back-to-back windows goes to the one starting; EndedAt nil means still open.
+// A message no window contains is fallbackWindow's to place.
 type Window struct {
 	StageRunID int64
-	// Attempt breaks a tie when a message's timestamp falls inside more
-	// than one *open* window for the same session simultaneously -- see
-	// bestWindow's own doc comment for when that can happen (design.md,
-	// "A replayed begin mark can open a second attempt"). This is a
-	// different situation from the boundary case above: two genuinely
-	// concurrent open windows, not two adjacent closed ones, so the
-	// half-open interval does not resolve it by itself.
+	// Attempt breaks a tie between open windows of one session that start at
+	// the same instant.
 	Attempt   int
 	SessionID string
 	StartedAt time.Time
@@ -52,26 +29,10 @@ type Window struct {
 	Abandoned bool
 }
 
-// intervalContains reports whether ts falls inside the half-open
-// attribution interval [startedAt, endedAt), with a nil endedAt meaning the
-// interval is still open and so contains every instant at or after its
-// start.
-//
-// THIS IS THE ONLY STATEMENT OF THAT RULE, and it is shared by both window
-// grains on purpose rather than by coincidence. Window.contains and
-// DispatchWindow.contains were byte-for-byte identical, including the
-// open-interval case, and the two must agree: an open stage window and an
-// open dispatch window are the same claim about the same transcript, and a
-// correction applied to one grain but not the other would leave attribution
-// answering the same question two ways. Elsewhere in this file duplication
-// is defended (bestDispatchWindow says why it is not bestWindow), because
-// those two rules genuinely differ. This one does not differ at all.
-//
-// The end is exclusive so that a record timestamped exactly on the seam
-// between two back-to-back windows resolves to exactly one of them -- the
-// one that is starting. Window's own doc comment carries the full reasoning
-// and the convention it inherits from; DispatchWindow's says why the case
-// is if anything more routine at that grain.
+// intervalContains reports whether ts falls in the half-open [startedAt,
+// endedAt), a nil endedAt meaning still open. Both window grains share it
+// because they must agree. The end is exclusive so a record on the seam of two
+// back-to-back windows resolves to the one starting.
 func intervalContains(startedAt time.Time, endedAt *time.Time, ts time.Time) bool {
 	if ts.Before(startedAt) {
 		return false
@@ -83,69 +44,25 @@ func intervalContains(startedAt time.Time, endedAt *time.Time, ts time.Time) boo
 }
 
 // contains reports whether ts falls inside w's half-open attribution
-// interval [StartedAt, EndedAt) -- see Window's own doc comment for why
-// the end is exclusive, and intervalContains for the rule itself.
+// interval [StartedAt, EndedAt), as intervalContains defines it.
 func (w Window) contains(ts time.Time) bool {
 	return intervalContains(w.StartedAt, w.EndedAt, ts)
 }
 
-// WindowSource answers which stage windows exist for a session -- both
-// still-open ones (EndedAt nil) and ones that have since closed, because
-// a harvest batch can lag behind an end mark and a message's timestamp
-// can still fall inside a window that closed before this batch ran.
-//
-// This is a deliberate choice, not an oversight, for task 10's sweeper
-// too: a stage run the sweeper has already closed with outcome
-// "abandoned" is exactly as eligible a target for a late-arriving harvest
-// batch as one closed by a genuine `stage end`, because closing either
-// way sets the same EndedAt this interface's contains() check reads --
-// SweepAbandoned (internal/store) sets ended_at to the next stage of the
-// change's start, or the sweep's own instant when none began, so any message truly written inside [StartedAt, ended_at)
-// really was spent during that stage's window regardless of how the
-// window came to close. Excluding abandoned runs here would mean a
-// session that crashed after doing real, chargeable work loses that
-// spend from the record entirely -- worse than recording it against a
-// stage whose outcome says "abandoned", which is the honest fact anyway.
-// A message arriving after the sweep's own EndedAt goes, like any other
-// message that misses every window, to the window that began last before
-// it, up to the change's finish (fallbackWindow, decision
-// gap-spend-to-last-begun-stage) -- the same rule SweepAbandoned already
-// follows when it ends an abandoned run at the next stage's start.
-//
-// Defined here, at the consumer, per go-interface-design: internal/harvest
-// never imports internal/store, so this package -- and
-// TestHarvestNeedsNoDatabase in particular -- is testable with nothing
-// but a fake satisfying this one method, no PostgreSQL required. The
-// daemon wires a real implementation backed by store.Store.QueryStageRuns
-// (cmd/flowd/main.go).
+// WindowSource answers which stage windows exist for a session, open and closed:
+// a harvest batch can lag behind an end mark. A run the sweeper closed as
+// "abandoned" is as eligible as any other, or a crashed session's spend is lost.
+// Defined at the consumer: this package never imports internal/store, so it is
+// testable with no database.
 type WindowSource interface {
 	WindowsForSession(ctx context.Context, sessionID string) ([]Window, error)
 }
 
-// Bucket is one accumulation of token figures -- design.md's metrics bag
-// table, minus the keys that are not derived from usage (cost_usd,
-// duration_ms, and so on, which other writers own).
-//
-// CacheCreation keeps its original meaning and its name: the collapsed
-// total, unchanged from before task 23, that task 24's aggregations
-// already read. CacheCreation5m and CacheCreation1h are the same total
-// split by which rate actually applied (task 23) -- for any message whose
-// usage.cache_creation object was present (Usage.CacheSplitKnown), its
-// contribution lands in exactly one of the two, so
-// CacheCreation == CacheCreation5m + CacheCreation1h + CacheCreationUnknown
-// always holds, and CacheCreation == CacheCreation5m + CacheCreation1h
-// holds whenever CacheCreationUnknown is zero -- every message in this
-// bucket carried a known split. CacheCreationUnknown accumulates the
-// collapsed total from messages whose split was *not* known: real,
-// measured spend that store.Store.Price must still record but must never
-// price, because guessing which of the two rates applied is a 37.5%-to-60%
-// error in whichever direction is wrong (task 23's own plan-provenance
-// note). All three cache-creation fields omit themselves from the JSON
-// encoding when zero (jsonb_deep_add, 0001_schema.sql, sums
-// numeric leaves at any depth -- an absent key contributes nothing to that
-// sum, exactly like a zero would, so omitting it changes no total; it
-// only keeps a batch that saw no unknown-split usage from ever writing a
-// "cache_creation_unknown" key at all).
+// Bucket is one accumulation of token figures. CacheCreation is the collapsed
+// total and always equals CacheCreation5m + CacheCreation1h +
+// CacheCreationUnknown. CacheCreationUnknown holds messages whose split was not
+// known: store.Store.Price records it but never prices it. The three split fields
+// are omitted when zero, which jsonb_deep_add sums the same as zero.
 type Bucket struct {
 	Input                int64 `json:"input"`
 	Output               int64 `json:"output"`
@@ -171,22 +88,10 @@ func (b *Bucket) add(u Usage) {
 	b.CacheRead += u.CacheReadInputTokens
 }
 
-// TokenDelta is the usage found in *one batch* of newly read records,
-// split into main-thread and sidechain buckets -- design.md's
-// "tokens.main"/"tokens.sidechain" split, so a dispatching command's own
-// cost is distinguishable from what it dispatched.
-//
-// TokenDelta is always just one batch's contribution, never a running
-// total: Watcher hands it to store.Store.CommitHarvestBatch (via the
-// HarvestSink interface, watcher.go), which adds it onto whatever
-// Postgres already holds for that stage run's metrics -- in the same
-// transaction that advances the transcript's consumed byte offset. This
-// package itself never needs to know, remember, or recompute a
-// cumulative total: Postgres is the only place one exists, and the
-// offset advancing alongside it is what makes replaying a batch, or not
-// replaying it, always the correct choice (see watcher.go's own doc
-// comment on CommitHarvestBatch's atomicity -- task 9's post-commit
-// review, findings F1 and its follow-up).
+// TokenDelta is the usage found in one batch of newly read records, split into
+// main-thread and sidechain buckets. It is never a running total:
+// store.Store.CommitHarvestBatch adds it to what Postgres holds, in the same
+// transaction that advances the transcript's consumed byte offset.
 type TokenDelta struct {
 	Main      Bucket `json:"main"`
 	Sidechain Bucket `json:"sidechain"`
@@ -199,29 +104,8 @@ func (t *TokenDelta) bucket(sidechain bool) *Bucket {
 	return &t.Main
 }
 
-// upsertBucket looks up the current value for key in *m -- lazily
-// allocating the map first if *m is nil, exactly like a plain map
-// assignment to a nil map would panic without this check -- passes it to
-// combine, and stores combine's result back under key. combine receives
-// V's zero value when key was not yet present in the map.
-//
-// Used by Attribute's per-model and per-dispatch token accumulation
-// (below), where combine is a genuine accumulator (bucket().add() onto
-// whatever TokenDelta was already there for this stage run's batch so
-// far) -- nil-check, lazy make, get-or-zero, mutate, store back, done
-// once instead of twice, with each call site's own key and mutation left
-// entirely to it: this helper merges no two maps together and changes
-// what neither of them records.
-//
-// encodePatches (watcher.go) used to call this too (F24, this change's
-// own review panel), for its per-model and per-dispatch metrics-patch
-// construction -- but that combine never actually read the zero value it
-// was handed: it built a fresh ModelBucket or DispatchBucket from
-// scratch every time, since its destination map starts nil on every
-// call. That made the code read as accumulation it never performed, so
-// F35 (pass 7 of this change's own review panel) replaced those two call
-// sites with a plain nil-check-and-assign instead of this helper --
-// upsertBucket now serves only the two sites that genuinely accumulate.
+// upsertBucket replaces the value at key in *m with combine's result, allocating
+// the map if nil. combine receives V's zero value when key was absent.
 func upsertBucket[K comparable, V any](m *map[K]V, key K, combine func(V) V) {
 	if *m == nil {
 		*m = make(map[K]V)
@@ -229,69 +113,32 @@ func upsertBucket[K comparable, V any](m *map[K]V, key K, combine func(V) V) {
 	(*m)[key] = combine((*m)[key])
 }
 
-// Delta is what Attribute computes for one touched stage run: Total is
-// the whole-run token delta -- unchanged in meaning from what this type
-// used to be on its own, and still the sole source of the metrics bag's
-// top-level "tokens" key, which every existing aggregation reads. Models
-// is the same messages broken out a second way, by the model each
-// message's own transcript line carried, keyed by that model string and
-// feeding the metrics bag's "models.<model>.tokens" key (task 22).
-//
-// A record whose message carried no model contributes to Total but to
-// no entry in Models -- never to a fabricated "unknown" or "" key. Doing
-// otherwise would let unmeasured usage masquerade as a real model choice
-// the moment it reached a UI dropdown, which is the absence-is-never-zero
-// rule broken at its source (MetricsPatch's own doc comment says the
-// same thing from the encoding side).
-//
-// Models is always a subset of what Total accounts for: because both are
-// filled from the same records in the same pass (Attribute's loop below),
-// summing every entry in Models reproduces Total exactly for a run whose
-// every record carried a model, and falls short of it by exactly the
-// no-model records' contribution otherwise -- never more, never
-// mismatched.
+// Delta is what Attribute computes for one touched stage run. Total is the
+// whole-run token delta, the source of the metrics bag's top-level "tokens" key.
+// Models breaks the same records out by model ("models.<model>.tokens"). A record
+// with no model counts in Total only, never under an "unknown" or "" key, so
+// Models sums to at most Total.
 type Delta struct {
 	Total  TokenDelta
 	Models map[string]TokenDelta
-	// Dispatches is the same messages broken out a third way, by the
-	// agentId each subagent transcript line carries, keyed by
-	// that agentId and feeding the metrics bag's "dispatches.<agentId>"
-	// key (encodePatches, watcher.go, adds that dispatch's descriptors
-	// alongside these token figures -- Attribute itself sees only
-	// records, never a transcript path, so it has no descriptors to add).
-	//
-	// This is Models' own rule (this doc comment, above) applied to a
-	// second key: a record whose message carried no agentId -- every
-	// parent-session message -- contributes to Total and, when it carries
-	// a model, to Models, but to no entry here, never a fabricated ""
-	// key. Dispatches is always a subset of what Total accounts for,
-	// filled from the same records in the same pass as Total and Models.
+	// Dispatches is the same records broken out by agentId, feeding
+	// "dispatches.<agentId>"; encodePatches adds the descriptors. A record
+	// with no agentId has no entry here, never a "" key.
 	Dispatches map[string]TokenDelta
-	// Signals is the same batch's records folded into observability
-	// counters (task 5), split main/sidechain exactly as Total is --
-	// Signals.bucket(r.IsSidechain).add(r) runs for every record, signal
-	// or usage alike, so it is the whole-run observability figure the
-	// metrics bag's top-level "signals" key carries.
+	// Signals is the same batch's records, signal or usage alike, folded into
+	// observability counters split main/sidechain as Total is. It feeds the
+	// metrics bag's top-level "signals" key.
 	Signals SignalsDelta
-	// DispatchSignals is Dispatches' own rule (this doc comment, above)
-	// applied to Signals instead of TokenDelta: a record carrying an
-	// agentId contributes to this map, keyed by that agentId, feeding
-	// the metrics bag's "dispatches.<agentId>.signals" key -- always a
-	// subset of the sidechain figures Signals.Sidechain accounts for,
-	// since every agentId-carrying record is a sidechain record.
+	// DispatchSignals is the signals of each agentId-carrying record, keyed by
+	// agentId and feeding "dispatches.<agentId>.signals".
 	DispatchSignals map[string]Signals
 	// DispatchModels is each dispatch's exact model ID in this batch, by
 	// agentId -- its newest record's message.model, last-write-wins like
 	// Speed -- so a dispatch row reads "opus-5.5", not the recorded intent
 	// "opus" alone.
 	DispatchModels map[string]string
-	// Speed is the last non-empty Usage.Speed seen among this stage run's
-	// records in this batch -- last-write-wins, the same rule Effort
-	// already documents for MetricsPatch, and correct for the same
-	// reason: a stage run's speed setting does not change message to
-	// message in the ordinary case, so the latest observation is as good
-	// a record of it as any, and never worse than leaving it unset. Empty
-	// when no record in this batch carried a speed at all.
+	// Speed is the last non-empty Usage.Speed among this stage run's records in
+	// this batch, last-write-wins; empty when none carried one.
 	Speed string
 	// Effort is the last non-empty Record.Effort among this stage run's
 	// main-session records in this batch, last-write-wins like Speed.
@@ -300,81 +147,18 @@ type Delta struct {
 	Effort string
 }
 
-// ModelBucket is one model's contribution to a stage run's metrics bag,
-// nested under "models.<model>" -- currently just the token totals that
-// model's own messages carried, mirroring MetricsPatch's own "tokens"
-// key one level down (task 22, Delta's own doc comment explains why the
-// per-model split exists at all). store.Store.Price (internal/store,
-// pricing.go) later adds a "cost_usd" sibling to this same object; the
-// harvester itself never writes cost.
+// ModelBucket is one model's contribution to a stage run's metrics bag, under
+// "models.<model>". store.Store.Price adds a "cost_usd" sibling later; the
+// harvester never writes cost.
 type ModelBucket struct {
 	Tokens TokenDelta `json:"tokens"`
 }
 
-// DispatchBucket is one dispatch's contribution to a stage run's metrics
-// bag, nested under "dispatches.<agentId>" -- ModelBucket's own shape
-// (above) extended with that dispatch's own descriptors, read
-// from its transcript's sibling meta sidecar by ReadDispatchMeta
-// (transcript.go) and threaded through by encodePatches (watcher.go),
-// which alone knows which file a batch of records came from; Attribute
-// never sees a transcript path, only records, so it cannot fill these in
-// itself.
-//
-// AgentType, Description, Model and SpawnDepth all omit themselves from
-// the JSON encoding, rather than writing an empty string or an absent
-// depth, when no sidecar was found for this dispatch's transcript --
-// the same absence-is-never-a-value rule DispatchMeta's own doc comment
-// states, applied one level down at the metrics-bag encoding. All four
-// descriptors resolve last-write-wins under jsonb_deep_add
-// (0001_schema.sql) while Tokens' nested leaves sum -- exactly
-// what a dispatch whose token figures grow across batches, but whose
-// descriptors never change once its sidecar is written, needs. That
-// requires every descriptor to reach jsonb_deep_add as something other
-// than a JSON *number*: the function's own rule is "sum two numbers at
-// the same key, else b replaces a" (0001_schema.sql), so a
-// numeric leaf never resolves last-write-wins at all -- it accumulates.
-// AgentType, Description and Model are strings on the wire already, so
-// this holds for them for free; SpawnDepth needs its own encoding to get
-// there (below).
-//
-// SpawnDepth is a *string in Go, not a *int (F23, this change's own
-// review panel: a *int forced the dispatchBucketWire shadow struct plus
-// hand-written MarshalJSON/UnmarshalJSON this file used to carry, purely
-// to encode one field as a string, with no production reader anywhere in
-// this repository that ever needed it back as an int -- every call site
-// that sets it already holds a plain int locally, from ReadDispatchMeta's
-// DispatchMeta.SpawnDepth, and converts with strconv.Itoa at the point of
-// construction). A pointer, not a plain string, because a genuine
-// top-level dispatch's sidecar carries "spawnDepth":0, a real, measured
-// fact -- indistinguishable from "no sidecar was found" if this field's
-// zero value and its absent value collapsed together, which `omitempty`
-// on a plain string cannot prevent (Go's encoding/json omits an empty
-// string exactly as readily as an unset one). A pointer's own zero value
-// is nil, distinct from a pointer to "0", so `omitempty` on a *string
-// omits only genuine absence, never a present-and-zero depth. AgentType,
-// Description and Model do not share this hazard: none of them has a
-// legitimate empty-string value coming out of ReadDispatchMeta
-// (transcript.go) -- an agent type, a description and a model name are
-// never recorded as "" by a sidecar that exists, so an empty string
-// there really does mean "no sidecar", exactly as omitempty already
-// treats it.
-//
-// SpawnDepth is a JSON *string* ("0", "1", ...) rather than a JSON
-// number (F12, pass 2 of this change's own review panel) precisely so
-// encoding/json's ordinary struct handling suffices, with no custom
-// Marshal/Unmarshal needed: a dispatch harvested across N ordinary
-// cycles has encodePatches (watcher.go) re-send this same constant value
-// on every one of them (its own "if hasMeta" branch runs unconditionally,
-// every commit, not once), and a plain JSON number at that key would
-// make jsonb_deep_add sum it N times over instead of resolving
-// last-write-wins like every other descriptor -- silent, unbounded, and
-// specific to this one field. jsonb_deep_add itself is deliberately
-// unchanged -- summing numeric leaves is correct and load-bearing for
-// every token figure this same function merges. Decoding a corrupted
-// spawn_depth (an unquoted number where a string is expected) is still
-// rejected, not silently accepted: encoding/json itself refuses to
-// unmarshal a JSON number into a Go string field, so that guarantee
-// costs this type nothing extra to keep.
+// DispatchBucket is one dispatch's contribution under "dispatches.<agentId>".
+// Tokens sum under jsonb_deep_add; the descriptors come from the transcript's
+// meta sidecar and are omitted when there is none. A descriptor must never be a
+// JSON number: jsonb_deep_add would sum it on every re-send. So SpawnDepth is a
+// *string, nil meaning no sidecar and "0" a real top-level dispatch.
 type DispatchBucket struct {
 	Tokens      TokenDelta `json:"tokens"`
 	AgentType   string     `json:"agent_type,omitempty"`
@@ -384,38 +168,14 @@ type DispatchBucket struct {
 	// (Delta.DispatchModels): a string leaf, last-write-wins.
 	ModelVersion string  `json:"modelVersion,omitempty"`
 	SpawnDepth   *string `json:"spawn_depth,omitempty"`
-	// Signals is a dispatch's own observability counters (task 5),
-	// mirroring Tokens one field over -- Delta.DispatchSignals' own doc
-	// comment says where this comes from.
+	// Signals is a dispatch's own observability counters.
 	Signals *Signals `json:"signals,omitempty"`
 }
 
-// MetricsPatch is the JSON shape a harvest batch's results are added into
-// a stage run's metrics bag as, via store.Store.CommitHarvestBatch's
-// jsonb_deep_add. Tokens is the whole-run total (unchanged meaning from
-// before task 22: every existing aggregation over the metrics bag's
-// top-level "tokens" key keeps working); Models is the same batch's
-// records broken out by model, additive per model exactly like Tokens is
-// additive overall, so two batches touching the same run and the same
-// model sum rather than replace with no merge code and no migration
-// (0001_schema.sql sums numeric leaves at any depth). Dispatches
-// is the same batch's records broken out a third way, by agentId
-// -- additive per dispatch's Tokens exactly like Models is
-// additive per model, with that dispatch's descriptors resolved
-// last-write-wins alongside it (DispatchBucket's own doc comment).
-// Effort is last-write-wins, like every other non-numeric leaf under
-// jsonb_deep_add: the harvester simply records whichever value the most
-// recently processed message in this batch carried. There is no scalar
-// Model field any more -- a stage run's model is now entirely a property
-// of which keys Models carries, never a single last-write-wins string,
-// which is what made a mixed-model run (task 22's whole reason for
-// existing) impossible to represent correctly in the first place.
-//
-// Exported (unlike its predecessor, the unexported metricsPatch) because
-// Watcher, not Attributor, is now the thing that marshals it into the
-// json.RawMessage store.Store.CommitHarvestBatch's deltas parameter
-// expects -- Attribute itself returns Delta values, not encoded patches,
-// since it no longer talks to any sink at all.
+// MetricsPatch is the JSON shape a harvest batch is added into a stage run's
+// metrics bag as, by jsonb_deep_add: numeric leaves sum (tokens overall, per
+// model and per dispatch) and every other leaf, such as Effort, is
+// last-write-wins. A run's model is whichever keys Models carries.
 type MetricsPatch struct {
 	Tokens TokenDelta `json:"tokens"`
 	// ModelVersion is a dispatch's exact model ID, from its newest
@@ -424,18 +184,12 @@ type MetricsPatch struct {
 	ModelVersion string                    `json:"modelVersion,omitempty"`
 	Models       map[string]ModelBucket    `json:"models,omitempty"`
 	Dispatches   map[string]DispatchBucket `json:"dispatches,omitempty"`
-	// Signals is a stage run's or a dispatch's own observability counters
-	// (task 5), nested under "signals" alongside "tokens" -- Delta.Signals'
-	// own doc comment says where this comes from and how it splits.
+	// Signals is a stage run's or a dispatch's own observability counters,
+	// nested under "signals" alongside "tokens".
 	Signals *SignalsDelta `json:"signals,omitempty"`
 	Effort  string        `json:"effort,omitempty"`
-	// Speed carries Delta.Speed through to the stored metrics bag's
-	// top-level "speed" key -- read back by store.Store.Price (task 23)
-	// to decide whether a run's models are priced at their fast-mode
-	// input/output rate. Last-write-wins through jsonb_deep_add, like
-	// Effort: two strings at the same key fall to "b replaces a"
-	// (0001_schema.sql's own doc comment), which is correct here
-	// for the same reason it is correct for Effort.
+	// Speed is the top-level "speed" key, which store.Store.Price reads to
+	// price a run's models at fast-mode rates. Last-write-wins, like Effort.
 	Speed string `json:"speed,omitempty"`
 }
 
@@ -449,37 +203,16 @@ type Attributor struct {
 }
 
 // NewAttributor builds an Attributor over windows -- a narrow,
-// consumer-defined interface (see its own doc comment), so a caller can
-// pass a fake with no database at all.
+// consumer-defined interface, so a caller can pass a fake with no database at all.
 func NewAttributor(windows WindowSource) *Attributor {
 	return &Attributor{windows: windows}
 }
 
-// Attribute assigns every record in records to the window (per
-// bestWindow) matching its session and containing its timestamp -- or,
-// when none contains it, to the window that began last before it
-// (fallbackWindow) -- and returns one Delta per touched stage run -- the whole-run total plus
-// the same records broken out by model (Delta's own doc comment).
-//
-// Attribute is a pure computation over records and whatever
-// WindowsForSession answers: it carries no state across calls, and two
-// calls given the same records return the same deltas. Not
-// double-counting those deltas once they reach Postgres is entirely the
-// caller's responsibility -- Watcher.RunOnce commits them and this
-// batch's consumed offset together, in one transaction, so a delta this
-// method computes is either applied exactly once or not applied at all,
-// never twice. The same holds per model: two batches touching the same
-// run and the same model add rather than replace once committed
-// (jsonb_deep_add, 0001_schema.sql), so Attribute never needs to
-// see more than one batch's worth of records to compute a correct delta.
-//
-// A record no window contains is spend between two stage windows -- a
-// burst-marked run leaves most of its spend there -- and goes to
-// the stage that began last before it, never past its change's finish
-// (decision gap-spend-to-last-begun-stage). Records whose session matches
-// no window, that precede the session's first window (decision
-// pre-first-mark-unattributed: whatever the session did before the run), or
-// that fall after every candidate's change finished are not attributed.
+// Attribute assigns each record to the window of its session containing its
+// timestamp, else to the one fallbackWindow picks, and returns one Delta per
+// touched stage run. A record with neither is not attributed. It keeps no state
+// between calls: not double-counting is the caller's job, by committing deltas
+// and the consumed offset in one transaction.
 func (a *Attributor) Attribute(ctx context.Context, records []Record) (map[int64]Delta, error) {
 	deltas := make(map[int64]Delta)
 	if len(records) == 0 {
@@ -517,14 +250,9 @@ func (a *Attributor) Attribute(ctx context.Context, records []Record) (map[int64
 				d.Effort = r.Effort
 			}
 			if r.Model != "" {
-				// The bucket key is canonical lowercase, never the
-				// harness's own spelling: measured rollout files carry
-				// both "GLM-5.3-Flash" and "glm-5.3-flash" as modelId
-				// within one session, and verbatim keys would split one
-				// model's usage across two buckets -- leaving the share
-				// under the non-seeded spelling with no pricing row,
-				// which withholds the run's top-level cost entirely
-				// (design decision model-id-canonical-lowercase).
+				// The key is canonical lowercase: rollout files carry both
+				// "GLM-5.3-Flash" and "glm-5.3-flash" within one session, and a
+				// spelling with no pricing row withholds the run's total cost.
 				upsertBucket(&d.Models, strings.ToLower(r.Model), func(td TokenDelta) TokenDelta {
 					td.bucket(r.IsSidechain).add(r.Usage)
 					return td
@@ -566,65 +294,19 @@ func groupBySession(records []Record) (map[string][]Record, []string) {
 	return bySession, sessionOrder
 }
 
-// bestWindow returns the window among windows whose interval contains ts,
-// preferring the one with the latest StartedAt when more than one
-// matches; where two such windows start at the same instant, the higher
-// Attempt breaks the tie.
-//
-// More than one open window for the same session is not the ordinary
-// case, but it is a real one. design.md's "stale open stage run" incident
-// is what the latest-start rule itself exists for: an orphan left open by
-// a dropped end mark and the stage actually running can both sit at
-// attempt 1, so an attempt-only tie-break has nothing to say and used to
-// fall back to iteration order -- storeWindowSource.WindowsForSession's
-// unsorted query, oldest first, forever. Of two windows that both contain
-// a message, the one that started later is the one the session is
-// actually in: a stale open window must not outrank it.
-//
-// The same-instant Attempt tiebreak is *not* the ordinary re-run path,
-// despite once having been described as one. A re-sent begin mark can
-// carry the original attempt's own StartedAt unchanged -- but
-// store.insertStageRunAndSupersede then closes the earlier attempt with
-// ended_at set to that same instant, and Window.contains rejects an empty
-// [T, T) interval: a window whose StartedAt equals its EndedAt contains
-// no timestamp at all, not even T itself. By the time a harvest cycle
-// reads WindowsForSession, the ordinary re-run therefore presents exactly
-// one open window at that instant, never two, and bestWindow is never
-// asked to arbitrate between them.
-//
-// What the same-instant tiebreak actually defends against is windows the
-// store no longer produces on that ordinary path: a stage run recorded
-// before this change existed, one carrying no session_token (the
-// supersede matches on session_token alone, so a NULL token is never
-// closed by it), or the narrow instant before a concurrent supersede's
-// own transaction commits. Attempt is kept for those, not for the re-run
-// case its own history once named.
-//
-// A window that is neither later nor higher never replaces the current
-// best, so the result is deterministic under any input order -- the
-// first match standing until a strictly later start, or a same-instant
-// strictly higher attempt, displaces it.
-//
-// This is distinct from the exact-boundary case Window.contains' own doc
-// comment covers: two *adjacent, non-overlapping* windows never reach
-// this tie-break at all, because the half-open interval already resolves
-// which one a boundary message belongs to before bestWindow is asked to
-// choose between candidates.
-//
-// bestWindow decides first: a message some window contains goes there even
-// when a later-started window has already ended before it. Only a message
-// no window contains reaches fallbackWindow.
+// bestWindow returns the window containing ts with the latest StartedAt, the
+// higher Attempt breaking a same-instant tie, so the result does not depend on
+// input order. Latest start wins so that a stale open window left by a dropped
+// end mark does not outrank the stage actually running. It decides before
+// fallbackWindow, even over a later-started window that already ended.
 func bestWindow(windows []Window, ts time.Time) (Window, bool) {
 	return latestWindow(windows, func(w Window) bool { return w.contains(ts) })
 }
 
-// fallbackWindow returns, for a message no window contains, the window
-// that began last at or before ts, the higher Attempt on a tie -- the stage
-// the session was in, since nothing else had begun -- provided ts is before
-// that window's change finished (decision gap-spend-to-last-begun-stage). A
-// message before every window's start finds none: what a session did
-// before its first mark is not the run's (decision
-// pre-first-mark-unattributed).
+// fallbackWindow returns, for a message no window contains, the window that
+// began last at or before ts (higher Attempt on a tie), provided ts is before
+// that window's change finished. A message before every window's start finds
+// none: what a session did before its first mark is not the run's.
 func fallbackWindow(windows []Window, ts time.Time) (Window, bool) {
 	return latestWindow(windows, func(w Window) bool {
 		return !w.StartedAt.After(ts) && (w.ChangeFinishedAt == nil || ts.Before(*w.ChangeFinishedAt))
@@ -697,28 +379,11 @@ func (d DispatchDelta) patch() MetricsPatch {
 	return MetricsPatch{Tokens: d.Tokens, Signals: &SignalsDelta{Sidechain: d.Signals}, ModelVersion: d.ModelVersion, Effort: d.Effort}
 }
 
-// attributeAgentFileRecords sums one agent-file batch's sidechain records
-// onto the dispatch windows its file's agentId resolves to, returning one
-// DispatchDelta per touched window keyed by the dispatch row's id.
-//
-// Each dispatch's own usage is recorded at the source: an
-// agent transcript (subagents/agent-<id>.jsonl) IS one agent's usage, so
-// the only question left is which of that agent's own dispatch rows a
-// record belongs to -- a question that exists only because one resumed
-// agent shares its agentId across several rows, and one that no
-// cross-agent inference can ever answer wrong here. Windows must be
-// ordered by (started_at, id) -- AgentWindowSource's own contract. A
-// record joins the latest window whose StartedAt is at or before the
-// record's timestamp; before the first window's start it floors to the
-// first row, so a hand-typed start that postdates the agent's first real
-// output still credits the agent's own row rather than dropping the spend
-// (design.md, resumed-split-by-started-at). Non-sidechain records
-// contribute nothing: an agent
-// file's spend is sidechain spend, and the Sidechain bucket alone is what
-// a dispatch's metrics bag carries.
-//
-// With no windows there is nothing to credit and the result is empty --
-// an agent the dispatch protocol never recorded.
+// attributeAgentFileRecords sums an agent file's sidechain records onto that
+// agent's dispatch windows, keyed by dispatch row id; windows must be ordered by
+// (started_at, id). A record joins the latest window starting at or before it,
+// and one before every start goes to the first, so a late hand-typed start loses
+// no spend. Non-sidechain records and an empty window list contribute nothing.
 func attributeAgentFileRecords(windows []DispatchWindow, records []Record) map[int64]DispatchDelta {
 	deltas := make(map[int64]DispatchDelta)
 	if len(windows) == 0 || len(records) == 0 {

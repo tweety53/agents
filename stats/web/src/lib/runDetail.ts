@@ -185,7 +185,7 @@ export function hasUsage(r: StageRunDTO): boolean {
   return (readMainTokens(r.metrics) ?? 0) + (readSidechainTokens(r.metrics) ?? 0) > 0;
 }
 
-/** The Jira key a change name leads with (`kan-1048-…` → `KAN-1048`), if any. */
+/** The Jira key a change name leads with (`<key>-<n>-…`, upper-cased), if any. */
 export function jiraKey(change: string): string | null {
   const m = /^([a-z]+-\d+)/i.exec(change);
   return m ? m[1].toUpperCase() : null;

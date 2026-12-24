@@ -1,29 +1,8 @@
-// Spend by stage -- "Which stages take the most of the spend, and which are
-// growing?" (decision leaderboard-spend-and-growth), and below it which roles
-// spent it: two tables over one Period and Project chip.
-//
-// The view owns its filters: a KAN-1048 chip bar of Period (7d / 30d / 90d,
-// a rolling window ending when the chip is chosen), Project and Command
-// (leaderboard-chip-filters). Project chips come from the leaderboard
-// response's `projects` -- only projects with spend, by readable name and
-// spend (leaderboard-project-chips-with-spend). Period and Project reach both
-// requests; the Command chip filters the leaderboard rows client-side and
-// leaves the roles table alone, a dispatch carrying no stage key.
-//
-// Rows and projects under half a cent are dropped, as the prototype does.
-//
-// Two leaderboard requests -- the chosen window and the equal window before it
-// -- are joined on command/stage for each stage's growth
-// (leaderboard-previous-window-call). Their bounds are computed when a Period
-// chip is chosen, never per render: a per-render `new Date()` would refetch
-// forever.
-//
-// Spend over Biggest riser beside Top 3 (leaderboard-tile-layout); a plain
-// ranked `lb-table` of the top ten plus an "Other N stages" row, unsorted
-// (leaderboard-plain-ranked-table), with the prototype's columns
-// (leaderboard-columns); every stage named by stageLabel with its id beneath
-// (leaderboard-readable-names); Chip is shared with the state board
-// (leaderboard-shared-chip).
+// Spend by stage -- which stages take the most spend and which are growing, and which roles spent it.
+// Its own chips replace the shared bar; Period and Project reach both requests, Command filters the
+// leaderboard rows client-side only (a dispatch carries no stage key). Growth joins the window with
+// the equal one before it on command/stage; bounds are computed when a Period chip is chosen, never
+// per render, which would refetch forever. Rows and projects under half a cent are dropped.
 import { useState } from "react";
 import type { StageLeaderboardRow } from "../api";
 import { Chip, ChipGroup } from "../components/Chip";

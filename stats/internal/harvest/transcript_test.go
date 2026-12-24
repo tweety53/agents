@@ -31,28 +31,10 @@ func readFixture(t *testing.T, path string) []byte {
 	return data
 }
 
-// TestParseUsageFromLiveFixture parses main-thread.jsonl and checks the
-// resulting records against the exact values the fixture was built with,
-// so this test would fail if the parser silently mis-mapped a JSON field
-// to the wrong Go field -- exactly the class of bug a fixture built to
-// already match whatever shape the parser expects could never catch.
-//
-// The fixture's own content is synthetic -- an earlier version of this
-// fixture copied a real transcript excerpt verbatim, which turned out to
-// carry real cwd paths, a real git branch, and a subagent prompt quoting
-// an unrelated project's task brief (task 9's post-commit review, finding
-// F5). What matters, and what this fixture still preserves exactly as
-// discovered against a live ~/.claude/projects/ tree, is its *structure*:
-// every record type actually found there (assistant, user, attachment,
-// system, file-history-snapshot, file-history-delta, ai-title, mode,
-// permission-mode, last-prompt), the exact usage shape including
-// output_tokens_details.thinking_tokens, and the fact that a subagent's
-// messages live in a separate subagents/agent-*.jsonl file while sharing
-// the parent session's own sessionId (see
-// TestDiscoverTranscriptsFindsNestedSubagentFiles, watcher_test.go).
-// This test's own name keeps its
-// original wording ("LiveFixture") because it is one of the eight test
-// names tasks.md commits to by name; only the fixture's content changed.
+// TestParseUsageFromLiveFixture checks main-thread.jsonl's records against the
+// values the fixture was built with, so a mis-mapped JSON field fails. The
+// content is synthetic; its structure mirrors a live ~/.claude/projects/ tree,
+// including every record type found there.
 func TestParseUsageFromLiveFixture(t *testing.T) {
 	t.Parallel()
 	complete, tail := harvest.SplitCompleteLines(readFixture(t, mainThreadFixture))
@@ -89,8 +71,7 @@ func TestParseUsageFromLiveFixture(t *testing.T) {
 		InputTokens:              2,
 		CacheCreationInputTokens: 10597,
 		// The fixture's cache_creation object is present on every
-		// assistant record (built to match a real transcript's own shape
-		// -- this task's own verified plan-provenance note), and every
+		// assistant record (built to match a real transcript's shape), and every
 		// main-thread record here is entirely a 1-hour write.
 		CacheCreation1hTokens: 10597,
 		CacheSplitKnown:       true,
@@ -112,8 +93,7 @@ func TestParseUsageFromLiveFixture(t *testing.T) {
 	}
 }
 
-// TestNonAssistantAndUnknownTypesAreSkipped asserts the tolerance this
-// task's instructions require directly: every non-assistant type in the
+// TestNonAssistantAndUnknownTypesAreSkipped asserts that every non-assistant type in the
 // fixture (last-prompt, mode, permission-mode, attachment, system,
 // file-history-snapshot, user, ai-title, file-history-delta) is present
 // in the file yet contributes no Record and causes no error.
@@ -126,16 +106,14 @@ func TestNonAssistantAndUnknownTypesAreSkipped(t *testing.T) {
 	}
 
 	// An entirely-unrecognised type (never documented anywhere in this
-	// package) must not error either -- "do not assume the set is
-	// closed".
+	// package) must not error either: the set of types is open.
 	unknown := []byte(`{"type":"some-future-type-nobody-has-invented-yet","timestamp":"2026-01-01T00:00:00Z"}` + "\n")
 	if got := harvest.ParseAssistantRecords(unknown); len(got) != 0 {
 		t.Errorf("unknown type produced %d records, want 0", len(got))
 	}
 }
 
-// TestTruncatedFinalLineIsResumedNotFailed exercises the exact scenario
-// this task calls out: a transcript file that is being appended to while
+// TestTruncatedFinalLineIsResumedNotFailed exercises a transcript file that is being appended to while
 // it is read, so its last line can be incomplete. truncated.jsonl is
 // main-thread.jsonl with its final record's bytes cut in half and no
 // trailing newline -- a genuine partial write, not a corrupt file.
@@ -194,14 +172,9 @@ func TestTruncatedFinalLineIsResumedNotFailed(t *testing.T) {
 	}
 }
 
-// TestCacheCreationSplitAbsentIsRecordedAsUnknown covers the case task 23
-// exists to guard against directly: a transcript line carrying the
-// collapsed cache_creation_input_tokens total but no "cache_creation"
-// split object at all -- an older or differently-shaped line, not zero
-// cache-creation usage. The parser must not guess a split (both zero
-// would silently read as "no 1-hour write happened", which is a real,
-// distinct fact this line does not actually report); it must say the
-// split is unknown, per Usage.CacheSplitKnown's own doc comment.
+// TestCacheCreationSplitAbsentIsRecordedAsUnknown: a line with the collapsed
+// total and no "cache_creation" object must report the split as unknown, not as
+// two zeros.
 func TestCacheCreationSplitAbsentIsRecordedAsUnknown(t *testing.T) {
 	t.Parallel()
 	line := []byte(`{"type":"assistant","timestamp":"2026-01-01T00:00:00Z","sessionId":"s1","message":{"model":"claude-opus-5","usage":{"input_tokens":2,"cache_creation_input_tokens":900,"cache_read_input_tokens":10,"output_tokens":5}}}` + "\n")
@@ -221,10 +194,8 @@ func TestCacheCreationSplitAbsentIsRecordedAsUnknown(t *testing.T) {
 	}
 }
 
-// TestCacheCreationSplitAndFastSpeedAreParsed is the positive companion:
-// a line carrying both the cache_creation split and a "fast" speed
-// (task 23's third defect) must decode both, alongside the same
-// collapsed total.
+// TestCacheCreationSplitAndFastSpeedAreParsed: a line with both the split and a
+// "fast" speed decodes both, alongside the collapsed total.
 func TestCacheCreationSplitAndFastSpeedAreParsed(t *testing.T) {
 	t.Parallel()
 	line := []byte(`{"type":"assistant","timestamp":"2026-01-01T00:00:00Z","sessionId":"s1","message":{"model":"claude-opus-5","usage":{"input_tokens":2,"cache_creation_input_tokens":900,"cache_creation":{"ephemeral_5m_input_tokens":300,"ephemeral_1h_input_tokens":600},"cache_read_input_tokens":10,"output_tokens":5,"speed":"fast"}}}` + "\n")
@@ -264,12 +235,8 @@ func TestReadNewRecordsOffsetBeyondEOFIsReported(t *testing.T) {
 	}
 }
 
-// TestParseAssistantRecordsCarriesAgentID is KAN-201 task 3's positive
-// case: a subagent transcript line carries the dispatch's own "agentId"
-// field (confirmed against a real agent-<id>.jsonl file during planning,
-// tasks.md's "Facts this plan rests on"), and it must decode straight
-// into Record.AgentID -- the same one-line addition IsSidechain already
-// has.
+// TestParseAssistantRecordsCarriesAgentID: a subagent line's "agentId" decodes
+// into Record.AgentID.
 func TestParseAssistantRecordsCarriesAgentID(t *testing.T) {
 	t.Parallel()
 	line := []byte(`{"type":"assistant","timestamp":"2026-01-01T00:00:00Z","sessionId":"s1","agentId":"abc123","isSidechain":true,"message":{"model":"claude-opus-5","usage":{"input_tokens":1,"output_tokens":1}}}` + "\n")
@@ -282,11 +249,9 @@ func TestParseAssistantRecordsCarriesAgentID(t *testing.T) {
 	}
 }
 
-// TestParseAssistantRecordsDeduplicatesByMessageID pins that a
-// multi-block API response -- one JSONL line per content block, every
-// line carrying the same message.id and identical usage -- is counted
-// once, and that a line carrying no id at all is never collapsed into a
-// neighbour (design.md's harvest-dedupe-by-message-id).
+// TestParseAssistantRecordsDeduplicatesByMessageID pins that a multi-block API
+// response, one line per block with the same message.id and usage, is counted
+// once, and that a line with no id is never collapsed into a neighbour.
 func TestParseAssistantRecordsDeduplicatesByMessageID(t *testing.T) {
 	t.Parallel()
 	complete, _ := harvest.SplitCompleteLines(readFixture(t, multiBlockFixture))
@@ -305,11 +270,9 @@ func TestParseAssistantRecordsDeduplicatesByMessageID(t *testing.T) {
 	}
 }
 
-// TestParseAssistantRecordsTakesLargestOutputPerMessage pins that a
-// message whose early line carries a streaming-time output count keeps
-// the larger count a later line of the same id carries -- kan-988's
-// ledger rows stored 28 and 178 output tokens for reviewers that wrote
-// whole reports.
+// TestParseAssistantRecordsTakesLargestOutputPerMessage pins that a message
+// whose early line carries a streaming-time output count keeps the larger count
+// a later line of the same id carries.
 func TestParseAssistantRecordsTakesLargestOutputPerMessage(t *testing.T) {
 	t.Parallel()
 	line := func(output, thinking int) string {
@@ -344,10 +307,8 @@ func TestParseAssistantRecordsStreamStartKeepsRecordedOutput(t *testing.T) {
 	}
 }
 
-// TestParseAssistantRecordsAgentIDAbsent is the negative companion: a
-// parent-session line carries no "agentId" at all, and must decode to
-// AgentID == "" -- never a placeholder, per this change's own
-// absence-is-never-a-value rule.
+// TestParseAssistantRecordsAgentIDAbsent: a parent-session line has no
+// "agentId" and decodes to AgentID == "", never a placeholder.
 func TestParseAssistantRecordsAgentIDAbsent(t *testing.T) {
 	t.Parallel()
 	line := []byte(`{"type":"assistant","timestamp":"2026-01-01T00:00:00Z","sessionId":"s1","message":{"model":"claude-opus-5","usage":{"input_tokens":1,"output_tokens":1}}}` + "\n")
@@ -360,14 +321,9 @@ func TestParseAssistantRecordsAgentIDAbsent(t *testing.T) {
 	}
 }
 
-// TestReadDispatchMeta covers the positive case for the meta sidecar:
-// a subagent transcript at .../subagents/agent-x.jsonl with a
-// well-formed sibling agent-x.meta.json returns all four descriptors and
-// true. The fixture's keys match a real meta file's shape exactly
-// (tasks.md's verified plan-provenance note): agentType, description,
-// toolUseId, spawnDepth, model -- toolUseId is read by nobody here and
-// must be silently dropped, the same tolerance rawLine's own doc comment
-// commits to for the transcript format.
+// TestReadDispatchMeta: a subagent transcript with a well-formed sibling meta
+// sidecar returns all four descriptors and true; the extra toolUseId key is
+// ignored.
 func TestReadDispatchMeta(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -400,12 +356,8 @@ func TestReadDispatchMeta(t *testing.T) {
 	}
 }
 
-// TestReadDispatchMetaAbsent covers both ways a dispatch's tokens must
-// still be attributable with no descriptors: a subagent transcript with
-// no sidecar at all, and a transcript whose parent directory is not
-// named "subagents" even though a validly-named sidecar sits right next
-// to it -- proving the parent-directory guard governs, not merely
-// whichever file happens to exist on disk.
+// TestReadDispatchMetaAbsent: no sidecar, and a sidecar next to a transcript
+// outside "subagents", both report none; the directory check governs.
 func TestReadDispatchMetaAbsent(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -462,13 +414,9 @@ func TestReadDispatchMetaMalformed(t *testing.T) {
 	}
 }
 
-// TestParseAgentLaunchesExtractsAsyncLaunches is KAN-322's positive case:
-// an async agent launch's tool result is a user-type line whose
-// top-level "toolUseResult" object carries status "async_launched" and a
-// non-empty "agentId" (confirmed against a live parent transcript before
-// writing this fixture, not assumed). ParseAgentLaunches must recover the
-// agent id, the session it was recorded under, and the line's index
-// within complete.
+// TestParseAgentLaunchesExtractsAsyncLaunches recovers the agent id, session and
+// line index from a user line whose "toolUseResult" has status "async_launched"
+// and a non-empty "agentId".
 func TestParseAgentLaunchesExtractsAsyncLaunches(t *testing.T) {
 	t.Parallel()
 	complete := []byte(
@@ -491,12 +439,9 @@ func TestParseAgentLaunchesExtractsAsyncLaunches(t *testing.T) {
 	}
 }
 
-// TestParseAgentLaunchesIgnoresNonLaunchResults is the negative
-// companion: a tool result with no agentId, one with an empty agentId, a
-// tool result whose status is not async_launched (a resumed agent's
-// result, whose id belongs to its original dispatch and must never be
-// re-stamped onto whatever begin happens to precede it), an assistant
-// line, and a line that is not JSON at all must all contribute nothing.
+// TestParseAgentLaunchesIgnoresNonLaunchResults: no or empty agentId, a status
+// other than async_launched (a resumed agent's result), an assistant line and a
+// non-JSON line all contribute nothing.
 func TestParseAgentLaunchesIgnoresNonLaunchResults(t *testing.T) {
 	t.Parallel()
 	complete := []byte(

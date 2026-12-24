@@ -115,16 +115,9 @@ var headingPattern = regexp.MustCompile(`^#{2,3}($|\s)`)
 // follows -- a step is its indent and checkbox, not that label.
 var stepCheckboxPattern = regexp.MustCompile(`^  - \[ \] `)
 
-// tickTask flips task <taskID>'s own checkbox and every unticked step
-// checkbox in its body, in plan (a whole tasks.md file's bytes), and
-// returns the rewritten plan plus how many step checkboxes were
-// flipped. Every line outside the task's own body -- including every
-// other task -- is returned byte-identical.
-//
-// A task's body runs from its own task line to the next task line, the
-// next level-2/3 heading, or the end of the file. A task line, heading or
-// step checkbox inside a fenced example opens no task, closes no body and is
-// never ticked: it is documentation, not structure.
+// tickTask ticks task <taskID>'s checkbox and every unticked step in its body, returning the plan and the
+// step count; other lines are byte-identical. A body ends at the next task line, level-2/3 heading or EOF.
+// Nothing inside a fenced example counts.
 func tickTask(plan []byte, taskID string) ([]byte, int, error) {
 	if !taskIDPattern.MatchString(taskID) {
 		return nil, 0, fmt.Errorf("%w: %q", ErrTaskIDInvalid, taskID)

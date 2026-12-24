@@ -17,9 +17,8 @@ function dispatchLabel(d: SrDispatch, tasks: PlanTask[] | undefined): string {
 
 /**
  * The main pipeline's "Now:" line: "Done" once the change finished; else its
- * running dispatch, with its time and model; else its open stage, with its
- * time; else the main session between steps, naming the last stage or dispatch
- * to end and how long ago.
+ * running dispatch with time and model; else its open stage with its time; else
+ * the main session between steps, naming what last ended and how long ago.
  */
 export function mainNow(runs: StageRunDTO[], dispatches: SrDispatch[], tasks: PlanTask[] | undefined, finished: boolean, now: number): string {
   if (finished) return "Done";
@@ -46,7 +45,7 @@ export function mainProgress(runs: StageRunDTO[], finished = false): { phase: Ph
   }));
 }
 
-/** Main's summary line: plan done/total, code-review rounds and their fix rounds, each left out when there are none. */
+/** Main's summary line: plan done/total, code-review rounds and fix-round counts, each left out when there are none. */
 export function mainSummary(tasks: PlanTask[] | undefined, dispatches: SrDispatch[]): string {
   const rounds = (kind: string) => new Set(dispatches.filter((d) => d.kind === kind && d.round !== undefined).map((d) => d.round)).size;
   const review = rounds("panel");

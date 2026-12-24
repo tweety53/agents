@@ -1,8 +1,6 @@
 // AgentRoles draws every role's allowed pairs in force, grouped by the
-// pipeline stage the role runs in, one row per role, as
-// .superpowers/sdd/roles-prototype.html draws it. Each role's base and
-// opt-in pairs are edited here and saved to flowd, their one source
-// (kan-1103).
+// pipeline stage the role runs in, one row per role. Each role's base and
+// opt-in pairs are edited here and saved to flowd, their one source.
 import { Fragment, useEffect, useRef, useState } from "react";
 import { PAIR_SHAPE, fetchRoles, postRolesEdit, type RoleEntry } from "../api";
 

@@ -94,27 +94,10 @@ func (s e2eWindowSource) WindowsForSession(ctx context.Context, sessionID string
 
 var _ harvest.WindowSource = e2eWindowSource{}
 
-// --- the synthetic transcript, built from a mirrored wire shape rather than by hand ---
-//
-// internal/harvest/transcript.go's own rawLine/rawMessage/rawContentBlock/
-// rawBashInput/rawUsage are the real decode shape -- but they are
-// unexported (deliberately: that package only ever reads this format, per
-// its own package doc), and this file lives in package harvest_test, so
-// they cannot be marshalled directly. wireLine and its nested types below
-// mirror those unexported types field-for-field and tag-for-tag, so a
-// transcript line is still produced by marshalling a Go value rather than
-// hand-assembling a JSON string. Field names were checked against two
-// independent sources on 2026-08-14, not assumed: (1)
-// internal/harvest/transcript.go's own rawLine et al., and (2) a live
-// session transcript
-// (~/.claude/projects/-Users-tweety53-Projects-agents/82be9370-fe07-40fc-8f38-f50720db3bfd.jsonl,
-// read-only, content not copied) -- confirming "sessionId", "isSidechain",
-// message.usage's "cache_creation.ephemeral_5m_input_tokens" /
-// "ephemeral_1h_input_tokens", "output_tokens_details.thinking_tokens",
-// and the Bash tool_use block's "input.command" all appear exactly as
-// transcript.go decodes them. This is the one place in this test file
-// that builds transcript JSON at all; every other assertion is against
-// real Go values the store and the harvester themselves produced.
+// The synthetic transcript. wireLine and its nested types mirror transcript.go's
+// unexported wire types field for field and tag for tag, because this package
+// is harvest_test. The field names were checked against a live session
+// transcript on 2026-08-14.
 type wireLine struct {
 	Type        string       `json:"type"`
 	Timestamp   string       `json:"timestamp"`
@@ -244,11 +227,10 @@ func mainTokens(t *testing.T, st *store.Store, id int64) (input, output float64)
 	return bag.Tokens.Main.Input, bag.Tokens.Main.Output
 }
 
-// testBurstMarkedSessionCostsItsWholeSpan is decision
-// gap-spend-to-last-begun-stage end to end: a /flow-fast run marks its three
-// stages in bursts, each window under a second, while its spend falls between
-// them. One RunOnce over a real store records every line from the first mark
-// on against some run, and nothing for the line before it.
+// testBurstMarkedSessionCostsItsWholeSpan: a /flow-fast run marks its stages in
+// bursts, each window under a second, while its spend falls between them. One
+// RunOnce records every line from the first mark on against some run, and
+// nothing for the line before it.
 func testBurstMarkedSessionCostsItsWholeSpan(t *testing.T) {
 	t.Parallel()
 	st := newEndToEndStore(t)

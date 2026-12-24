@@ -62,23 +62,11 @@ func median(xs []float64) float64 {
 	return (s[n/2-1] + s[n/2]) / 2
 }
 
-// renderTranscriptsToOpen lists the run's dispatches worth opening, one line
-// each: key, role, request, outcome, cost, why, and the absolute transcript
-// path under root when the file exists (otherwise the line says so). A
-// dispatch is worth opening when it
-//   - ended failed, aborted, stopped, blocked or cancelled, or with no outcome;
-//   - shares its key and request with another row: a retry (another request's
-//     row never marks one; several rows of one role in one request are
-//     ordinary — tasks, panel slots — so role alone never marks one);
-//   - is a fix round: role fixer;
-//   - is a dispatch findings name (Finding.DispatchSeq): a reviewer that
-//     raised findings;
-//   - costs more than twice its role's median positive cost in this change,
-//     and is among the maxCostOutliers costliest such dispatches.
-//
-// Rows sort worst first (that list's order, then cost, then seq) and are
-// capped at maxTranscriptRows, the cut stated. ok is false when none is
-// worth opening.
+// renderTranscriptsToOpen lists dispatches worth opening, with cost, why and transcript
+// path: ended badly or without outcome, retried (same key and request), a fixer, named
+// by a finding, or a cost outlier (over twice its role's median positive cost, the
+// maxCostOutliers costliest). Worst first (that order, then cost, then seq), capped at
+// maxTranscriptRows with the cut stated; ok is false when there are none.
 func renderTranscriptsToOpen(run records.Run, root string) (string, bool) {
 	keyRuns := map[string]int{}
 	// runOf names what a dispatch's attempts share: its key and request.

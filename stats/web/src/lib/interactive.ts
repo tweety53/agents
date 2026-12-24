@@ -3,7 +3,7 @@ import type { ProgressState } from "./mainNow";
 
 type Row = Pick<StateBoardRow, "command" | "tasks" | "currentStage">;
 
-/** Whether the change is a /flow-interactive session, whose tasks are its requests (KAN-1061). */
+/** Whether the change is a /flow-interactive session, whose tasks are its requests. */
 export function isInteractive(row: Pick<StateBoardRow, "command">): boolean {
   return row.command === "/flow-interactive";
 }
@@ -23,7 +23,7 @@ export function interactiveWaiting(row: Row): boolean {
   return currentRequest(row) === undefined && row.currentStage === undefined;
 }
 
-/** A request's own stages, in the order a request runs them (design.md's One request). */
+/** A request's own stages, in the order a request runs them. */
 export const REQUEST_STAGES = ["flow.plan", "flow.implement", "flow.verify", "flow.review", "flow.land"];
 
 /** The request the run view follows: the one in progress, else the highest any stage run carries. */

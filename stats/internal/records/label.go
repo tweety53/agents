@@ -88,7 +88,7 @@ func numbered(words string, n *int) string {
 	return fmt.Sprintf("%s %d", words, *n)
 }
 
-// taskWords is "task 3", "tasks 1, 2" for `+`-joined ids, or empty for none.
+// taskWords is "task <id>", "tasks <id>, <id>" for `+`-joined ids, or empty for none.
 func taskWords(ids string) string {
 	switch {
 	case ids == "":

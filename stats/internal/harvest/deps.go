@@ -7,15 +7,8 @@ import (
 )
 
 // DispatchAgentStamper fills an empty agent_id on the dispatch row a launch
-// names -- the automatic capture of the id the harness reports at launch.
-// The store implementation fills only a row whose agent_id is empty and
-// reports whether it stamped, so a hand-typed id always wins and a
-// launch whose row is absent or already named changes nothing.
-//
-// Defined here, at the consumer, per go-interface-design, like every
-// other interface in this file: internal/harvest never imports
-// internal/store, and *store.Store satisfies this with no adapter once
-// the store's stamp methods exist.
+// names, reporting whether it stamped, so a hand-typed id always wins. Defined
+// at the consumer: internal/harvest never imports internal/store.
 type DispatchAgentStamper interface {
 	// StampLoopDispatchAgent fills an empty agent_id on the latest row
 	// recorded under a fix-loop key alone (AgentLaunch.LoopKey): a loop
@@ -40,17 +33,10 @@ type DispatchAgentStamper interface {
 	OpenAgentDispatchIDs(ctx context.Context, after string, limit int) ([]string, error)
 }
 
-// Deps is everything a Watcher needs beyond its root, its sink and its
-// Attributor. It is one required parameter rather than a set of
-// functional options: each of the interfaces it composes
-// is optional in a type signature but mandatory in practice --
-// production supplies exactly one real implementation of each, and all
-// of them come from the same *store.Store -- so an omitted option
-// compiled, tested green, and ran inert. Twice.
-//
-// Composing the interfaces rather than restating their methods is what makes
-// a missing dependency a compile error too: adding a method to any
-// constituent breaks every implementation that has not grown it.
+// Deps is everything a Watcher needs beyond its root, sink and Attributor. It
+// is one required parameter, not functional options, because an omitted option
+// compiles and runs inert. It composes the interfaces so a new method breaks
+// every implementation lacking it.
 type Deps interface {
 	Pricer
 	DispatchMetricsSink
@@ -61,27 +47,15 @@ type Deps interface {
 	MarkDispatchUnattributed(ctx context.Context, id int64, reason string) error
 }
 
-// AgentWindowSource answers which dispatch rows carry an agentId -- the
-// agent-file attribution pass's source (attributeAgentFileRecords). One
-// resumed agent shares its agentId across several dispatch rows, and the
-// split that separates their usage reads the rows back ordered by
-// (started_at, id); the store query carrying that contract is
-// store.Store.DispatchWindowsForAgent (internal/store/records.go).
-//
-// Returned directly as harvest.DispatchWindow, so *store.Store satisfies
-// this interface with no adapter, and internal/harvest keeps importing nothing
-// from internal/store.
+// AgentWindowSource answers which dispatch rows carry an agentId. A resumed
+// agent shares its agentId across several rows, so they come back ordered by
+// (started_at, id).
 type AgentWindowSource interface {
 	DispatchWindowsForAgent(ctx context.Context, agentID string) ([]DispatchWindow, error)
 }
 
-// NoDeps satisfies Deps with a no-op for every method: zero values,
-// nil errors, nothing recorded. It is exported for tests -- a test
-// that needs no dependency passes NoDeps{}, and a test that needs one
-// embeds NoDeps and overrides that single method.
-//
-// A daemon must never wire this. cmd/flowd/wiring_test.go's
-// TestDaemonWiresTheRealStore is what says so.
+// NoDeps satisfies Deps with no-ops, for tests: pass NoDeps{} or embed it
+// and override one method. A daemon must never wire it.
 type NoDeps struct{}
 
 // Price is a no-op: it prices nothing and never fails.

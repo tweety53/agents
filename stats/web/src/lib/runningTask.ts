@@ -1,6 +1,6 @@
 import type { StateBoardRow } from "../api";
 
-/** What a running dispatch -- main's inline one first, then a subagent's -- works on: its plan task as "Task 6: <title>"; else, only between stages (where no stage name says it), what the first dispatch does; null otherwise. */
+/** What a running dispatch -- main's inline one first, then a subagent's -- works on: its plan task as "Task <n>: <title>"; else, only between stages (where no stage name says it), what the first dispatch does; null otherwise. */
 export function runningTask(row: StateBoardRow): string | null {
   const ds = [...(row.subagents ?? [])].sort((a, b) => Number(!a.inline) - Number(!b.inline));
   for (const d of ds) {

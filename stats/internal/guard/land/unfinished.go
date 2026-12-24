@@ -12,32 +12,19 @@ import (
 	"github.com/tweety53/agents/stats/internal/tasksmd"
 )
 
-// Unfinished is the pre-land gate /flow's prepare runs per worktree: the
-// reasons change name is not ready to land from worktree, none when it is,
-// and an error when it cannot tell. Three invariants, nothing else:
+// Unfinished is the pre-land gate: why change name is not ready to land from
+// worktree (none when it is), or an error when it cannot tell, never clear.
 //
-//  1. The plan holds no unticked task: no `- [ ]` line at column 0 of the
-//     change's tasks.md. A task line sits at column 0; a step's checkbox is
-//     indented beneath it and gates nothing, and neither does a checklist
-//     quoted in a fenced or indented example. A box without a task number
-//     still counts. A plan that was
-//     never written is unfinished, never clear.
-//  2. The store holds no open Critical or Important finding for the change:
-//     closed is `fixed` or `withdrawn <reason>` — a bare `withdrawn` is the
-//     reasonless drop the finding contract forbids, so it stays open. A Minor
-//     never counts.
-//  3. The store holds, for each panel report under the worktree's
-//     .flow/changes/<name>/, at least as many findings for its round and slot as it declares
-//     (UnrecordedPanelFindings).
+//  1. No `- [ ]` line at column 0 of tasks.md, outside fences; a box without a
+//     number counts, and a plan never written is unfinished.
+//  2. No open Critical or Important finding: closed is `fixed` or
+//     `withdrawn <reason>`, so a bare `withdrawn` stays open.
+//  3. Each panel report's declared findings are recorded in the store.
 //
-// The plan is resolved by plans.PlanDir, so a second repository's worktree is
-// judged on the plan in the change's canonical worktree. The findings read
-// anchors at the plan's directory when the plan is not local: a change's
-// records live under the project of the repository holding its plan, and an
-// anchor at a second repository would read that project's empty list as clear.
-// The findings are env.Findings when set, else `flow record findings`; a file that exists but cannot be read, and a
-// findings answer that is not one array of objects with string statuses, are
-// errors too — the gate never fails toward clear.
+// The plan resolves by plans.PlanDir (a second repository uses the canonical
+// worktree's), and findings anchor at the plan's repository when it is not local,
+// else that project's empty list would read as clear. Findings come from
+// env.Findings, else `flow record findings`; unreadable or malformed is an error.
 func Unfinished(env core.Env, worktree, name, canonical string) ([]string, error) {
 	if !core.PlainChangeName(name) {
 		return nil, fmt.Errorf("change name '%s' is not a plain change name", name)

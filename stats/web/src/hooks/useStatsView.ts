@@ -1,10 +1,6 @@
-// useStatsView is the one fetch path every one of the eight views uses: it
-// calls fetchStatsView (api.ts) with exactly the period and project the
-// caller passed -- never a locally computed or cached period -- so the
-// period/project restriction task 13's own non-negotiable requirement
-// insists on always happens on the server, once, per request. Sharing this
-// hook rather than duplicating its effect in eight components is what
-// keeps that guarantee in one place (DRY).
+// useStatsView is the one fetch path every stats view uses: it calls
+// fetchStatsView with exactly the period and project the caller passed, never
+// a locally computed or cached period, so the server applies the restriction.
 import { useEffect, useState } from "react";
 import { fetchStatsView, type ProjectSpend, type StatsResponse, type StatsViewParams, type StatsViewSlug } from "../api";
 
@@ -38,15 +34,9 @@ export function useStatsView<Row, Project = ProjectSpend>(
     return () => {
       cancelled = true;
     };
-    // params.from/params.to are Date objects -- new identities every render
-    // even when the instant is unchanged -- so the effect keys off their
-    // millisecond values (fromMs/toMs) instead of the Date objects
-    // themselves; params.project, params.breakdown, params.change and
-    // params.model are primitives, stable across renders that don't change
-    // them. params.model is listed explicitly (task 19) so that changing
-    // the dashboard bar's model variable re-requests this view -- omitting
-    // it here would leave the view showing the previous model's rows until
-    // some other dependency happened to change too.
+    // params.from/params.to are new Date identities every render, so the effect
+    // keys off their millisecond values; the other params are primitives.
+    // Every param the request reads must be listed, or a change to it would not re-request the view.
   }, [view, fromMs, toMs, params.project, params.breakdown, params.change, params.model, params.kind, enabled]);
 
   return state;

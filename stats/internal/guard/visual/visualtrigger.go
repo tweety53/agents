@@ -10,75 +10,52 @@ import (
 )
 
 // flow-guard check-visual-trigger — decide whether a diff touched a project's
-// declared `visual_verification.ui_paths`, in a guard instead of prose.
+// declared `visual_verification.ui_paths`.
 //
 // Usage: flow-guard check-visual-trigger [--repo <name>] <project root>
 //        (changed paths on stdin, one per line)
 //
-// --repo <name> matches each changed path as `<name>/<path>`: a cross-repo
-// change's other worktree's diff, against the canonical project's `ui_paths`,
-// which name that repository's files by its main checkout's basename
-// (`gymie-frontend/**`).
+// --repo <name> matches each changed path as `<name>/<path>`: a cross-repo change's other
+// worktree's diff, against the canonical project's `ui_paths`, which name that repository's files by
+// its main checkout's basename (`gymie-frontend/**`).
 //
-// THREE EXIT CODES, AND "NOT CONFIGURED" IS NEVER "NO MATCH":
+// Prints one MATCH line per (path, glob) pair that matched and one verdict line on stdout.
+//
+// THREE EXIT CODES, AND "NOT CONFIGURED" IS NEVER "NO MATCH" — the caller reports them apart:
 //   0  at least one stdin path matched at least one `ui_paths` glob
-//   1  `ui_paths` is declared and non-empty, but no stdin path (including an
-//      empty stdin — no diff at all) matched
-//   2  cannot answer: the project root is not a directory, its settings
-//      (`.flow/project.yaml` in the working tree) are missing, outdated or
-//      invalid, they declare no `visual_verification`, or `ui_paths` is absent
-//      or empty.
-// "Not configured" (2) and "configured and unmatched" (1) are deliberately
-// different answers — the caller prints two different messages and skips
-// visual verification for two different reasons.
-// Every exit 2 ends its stderr with one cause token line, so a caller tells
-// the two exit-2 answers apart without reading the prose above it:
+//   1  `ui_paths` is declared and non-empty, but no stdin path (an empty stdin included) matched
+//   2  cannot answer: the project root is not a directory, its settings (`.flow/project.yaml` in
+//      the working tree) are missing, outdated or invalid, they declare no `visual_verification`,
+//      or `ui_paths` is absent or empty.
+// Every exit 2 ends its stderr with one cause token line:
 //   VISUAL-TRIGGER-NOT-CONFIGURED: <root> — no visual verification section
 //      `.flow/project.yaml` is missing, or declares no `visual_verification`
 //   VISUAL-TRIGGER-CANNOT-ANSWER: <root> — <short cause>
 //      every other exit 2 (a usage error prints `(no root)` as <root>)
 //
-// GLOB SEMANTICS, pinned because they already caused disagreement once:
-//   - `**` matches any run of characters INCLUDING `/`, so it spans
-//     multiple directory levels, not one segment.
-//   - a bare `*` matches any run of characters EXCEPT `/` — one path
-//     segment. (Every glob this repository declares today uses `**`; a
-//     bare `*` is supported for completeness, not because a declaration
-//     uses one.)
-//   - `?` matches exactly one byte except `/`, and `*`/`**` count bytes too: the
-//     port matches byte-wise whatever the caller's locale (c-locale-table-semantics).
-//   - a leading `./` is stripped from BOTH the declared glob and the
-//     candidate path before matching — a habit either side might write.
-//   - a leading `/` on a DECLARED glob is stripped too: the paths
-//     of the settings are inherently repository-root-relative, so `/stats/web/**` and
-//     `stats/web/**` mean the same thing.
-//   - an ABSOLUTE candidate path is never stripped and so never matches a
-//     relative glob. `git diff --name-only` never emits one; a caller that
-//     hands this guard one gets a defined refusal, not a silent grant.
+// GLOB SEMANTICS:
+//   - `**` matches any run of characters INCLUDING `/`; a bare `*` any run EXCEPT `/`.
+//   - `?` matches exactly one byte except `/`; matching is byte-wise whatever the locale.
+//   - a leading `./` is stripped from BOTH the declared glob and the candidate path.
+//   - a leading `/` on a DECLARED glob is stripped: its paths are repository-root-relative.
+//   - an ABSOLUTE candidate path is never stripped and so never matches a relative glob.
 //   - a SPACE inside a glob is part of it.
 //
-// THE INPUT IS ATTACKER-INFLUENCED: `.flow/project.yaml` is tracked and
-// editable in any pull request. This guard never executes anything it reads —
-// the globs are matched as patterns, never interpolated into a shell command —
-// and every text quoted from the file to an exit-2 message or a MATCH line is
-// sanitized first, so it cannot forge a verdict on the operator's terminal.
+// THE INPUT IS ATTACKER-INFLUENCED: `.flow/project.yaml` is editable in any pull request. Nothing
+// read from it is executed or interpolated into a shell command, and every text quoted from it in
+// an exit-2 message or a MATCH line is sanitized first, so it cannot forge a verdict.
 
-// checkVisualTrigger is `flow-guard check-visual-trigger`: the comment above is the contract -- the changed paths on stdin, one MATCH
-// line per (path, glob) pair that matched and one verdict line on stdout,
-// exit 0 matched, 1 configured and unmatched, 2 cannot answer. visualTrigger
-// is the same question with the changed paths already read, for an
-// in-process caller.
+// checkVisualTrigger is `flow-guard check-visual-trigger`. visualTrigger is the same question with
+// the changed paths already read, for an in-process caller.
 func init() {
 	core.Registry["check-visual-trigger"] = checkVisualTrigger
 }
 
 const vtPrefix = "check-visual-trigger: "
 
-// The two exit-2 cause tokens (VH-25). NOT-CONFIGURED is the project
-// declaring no section at all -- `Visual: not configured` to a caller;
-// CANNOT-ANSWER is every other refusal. Each exit 2 ends its stderr with one
-// token line after the refusal it already printed, so a caller branches on
-// the token and never on the prose.
+// The two exit-2 cause tokens. NOT-CONFIGURED is the project declaring no section at all;
+// CANNOT-ANSWER is every other refusal. Each exit 2 ends its stderr with one token line, so a
+// caller branches on the token and never on the prose.
 const (
 	vtNotConfigured = "VISUAL-TRIGGER-NOT-CONFIGURED"
 	vtCannotAnswer  = "VISUAL-TRIGGER-CANNOT-ANSWER"
@@ -108,12 +85,9 @@ func checkVisualTrigger(args []string, env core.Env, stdout, stderr io.Writer) i
 		fmt.Fprintf(stderr, "%susage: flow-guard check-visual-trigger [--repo <name>] <project root> (changed paths on stdin)\n", vtPrefix)
 		return vtRefuse(env, stderr, vtCannotAnswer, "(no root)", "usage")
 	}
-	// `while IFS= read -r changed || [ -n "$changed" ]`: a final line with
-	// no newline is still read, a CR is kept, and bash's read drops a NUL
-	// byte. A nil Env.Stdin is empty input. The bash reached its read loop
-	// only after every refusal, so stdin is read only when visualTrigger
-	// asks for the paths. A stdin that cannot be read is refused, never read
-	// as "no changed paths".
+	// A final line with no newline is still read, a CR is kept and a NUL byte dropped. A nil
+	// Env.Stdin is empty input. stdin is read only when visualTrigger asks for the paths, after
+	// every refusal. A stdin that cannot be read is refused, never read as "no changed paths".
 	changed := func() ([]string, error) {
 		var in []byte
 		if env.Stdin != nil {
@@ -137,7 +111,7 @@ func checkVisualTrigger(args []string, env core.Env, stdout, stderr io.Writer) i
 
 // visualTrigger is the guard's whole answer for one project root and the
 // diff's changed paths. root is printed as given; a relative one is resolved
-// against env.Dir, as the bash resolved it against its working directory.
+// against env.Dir.
 // changed is called once, after every refusal about the root and its
 // config, for the diff's paths; its read error is the last refusal.
 func visualTrigger(env core.Env, root string, changed func() ([]string, error), stdout, stderr io.Writer) int {

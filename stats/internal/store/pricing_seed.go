@@ -6,12 +6,9 @@ import (
 	"time"
 )
 
-// pricingSeedEffectiveFrom is set well before this store's own recorded
-// history began: the store started empty in August 2026 (tasks.md's own
-// "Baseline" section), so one row per model, effective from this instant,
-// already covers every stage run this store will ever have to price
-// retroactively. The pricing table is keyed (model, effective_from), so a
-// future rate change is a later row -- an insert, never a migration.
+// pricingSeedEffectiveFrom predates the store's recorded history (August 2026),
+// so one row per model covers every stage run. A rate change is a later
+// (model, effective_from) row, never a migration.
 var pricingSeedEffectiveFrom = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
 // fastRate is a small constructor for the *float64 fields FastInputPerMTok,
@@ -20,35 +17,21 @@ var pricingSeedEffectiveFrom = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 // exists for this component".
 func fastRate(v float64) *float64 { return &v }
 
-// SeedPricingRates is the published rate table this change's own
-// plan-provenance tags cite. The Claude rows were read from
-// https://platform.claude.com/docs/en/about-claude/pricing on 2026-08-14,
-// with the claude-fable-5-1 row read from the same page on 2026-09-02, and
-// the claude-opus-5-5, claude-fable-5 and claude-haiku-4-5-20251001 rows
-// read from it on 2026-09-23 -- the dated Haiku id is the one the harness
-// serves, at the Haiku 4.5 row's own rates -- the claude-sonnet-5-5 row
-// read from it on 2026-10-29, the claude-haiku-5-5 row from its model page on 2026-11-21, the claude-fable-5-2 row read from it on 2026-11-09, and the
-// claude-opus-5-6 and claude-sonnet-5-6 rows read from it (and the models
-// overview: 1M context at standard price, no long-context tier) on
-// 2026-12-22. The
-// GLM-5.3-Flash row (kan-479, keyed to the canonical lowercase form of
-// the model id -- design decision model-id-canonical-lowercase) was read from
-// https://docs.z.ai/guides/overview/pricing on 2026-09-09: the launch-
-// discounted prices this machine's Z.ai coding plan actually charges
-// (input $0.15, cached-input read $0.03, output $0.50 at list, all at a
-// 50% launch discount at read time), with cache-write storage
-// limited-time free. Prices are USD per million tokens (per_mtok).
-//
-// These figures are not re-derived, adjusted, or supplemented from
-// memory -- and a model or rate this table does not name (claude-sonnet-5,
-// claude-haiku-4-5 and claude-fable-5-1 have no fast-mode rate at all,
-// per the source table's own "—" cells; glm-5.3-flash has no fast rate
-// either, and its 1-hour cache rate equals its 5-minute one, which is what
-// lets the pricer price its unknown-split cache writes exactly --
-// chargeableTokens.cost's flat-rate rule) is priced as unavailable by
-// Store.Price rather than at an invented rate: see PricingRate's own doc
-// comment, and chargeableTokens.cost, for how a nil rate here is treated
-// at pricing time.
+// SeedPricingRates is the published rate table, USD per million tokens. Claude
+// rows were read from https://platform.claude.com/docs/en/about-claude/pricing on
+// 2026-08-14; claude-fable-5-1 on 2026-09-02; claude-opus-5-5, claude-fable-5 and
+// claude-haiku-4-5-20251001 (the id the harness serves, at Haiku 4.5's rates) on
+// 2026-09-23; claude-sonnet-5-5 on 2026-10-29; claude-fable-5-2 on 2026-11-09;
+// claude-haiku-5-5 from its model page on 2026-11-21; claude-opus-5-6 and
+// claude-sonnet-5-6 (and the models overview: 1M context at standard price, no
+// long-context tier) on 2026-12-22. GLM-5.3-Flash (lowercase canonical id) was
+// read from https://docs.z.ai/guides/overview/pricing on 2026-09-09: the
+// launch-discounted prices this machine's Z.ai coding plan charges (input $0.15,
+// cached read $0.03, output $0.50 at list, all at 50% off), cache-write storage
+// limited-time free. Do not adjust or supplement from memory: an unnamed model or
+// rate is unpriced. claude-sonnet-5, claude-haiku-4-5, claude-fable-5-1 and
+// glm-5.3-flash have no fast rate; GLM's equal 5m/1h write rates let unknown-split
+// cache writes price exactly.
 func SeedPricingRates() []PricingRate {
 	return []PricingRate{
 		{

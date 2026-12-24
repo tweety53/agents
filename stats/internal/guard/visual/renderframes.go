@@ -21,9 +21,8 @@ import (
 	"github.com/tweety53/agents/stats/internal/guard/gitops"
 )
 
-// renderFrames (run by `prepare-workspace --create`) — render the design repository's tagged frames a
-// plan or a sidecar cites into the project's `mockups` root, so every frame
-// guard resolves them like any committed frame (kan-1096, Q13, Q15, Q21).
+// renderFrames (run by `prepare-workspace --create`) renders the design repository's tagged frames a
+// plan or a sidecar cites into the project's `mockups` root.
 //
 // Arguments: <project root> <file>...
 //
@@ -32,99 +31,57 @@ import (
 //
 // A FRAME REFERENCE is `<tag>/<frame id>`, written two ways:
 //   - in any file, a citation `<mockups root>/<tag>/<frame id>.png`, not
-//     preceded by a letter, digit, `_`, `.`, `/` or `-` — the form a plan
-//     cites a frame by;
+//     preceded by a letter, digit, `_`, `.`, `/` or `-`;
 //   - in a `.mockups` sidecar, a pair line's frame field `<tag>/<frame id>`.
 // A <frame id> `dk-<id>` names the second (dark) phone of frame <id>.
 //
-// Each reference not yet rendered — its PNG absent or blank (below the top
-// eighth, under 0.5% of pixels off the centre colour: a lazy pane caught
-// before it painted) — is rendered into
-// `<mockups root>/<tag>/` — the mockups root resolved like every path setting
-// (an absolute `mockups` as-is, a relative one under <project root>), the
-// exact path citations and consumers use, even when the root is a design
-// repo checkout outside the project. The guard creates only that one
-// sub-directory, with a `.gitignore` of `*`, so nothing it writes is ever
-// committed or shown by `git status` of the checkout holding the root, and no
-// tracked file is modified. A <tag>
-// equal to a committed sub-directory of the mockups root is refused (exit
-// 2): its frames would be the committed ones, not the tag's.
+// Each reference whose PNG is absent or blank is rendered into `<mockups root>/<tag>/` (a relative
+// `mockups` is under <project root>). The guard creates only that sub-directory, with a
+// `.gitignore` of `*`, and modifies no tracked file. A <tag> equal to a committed sub-directory of
+// the mockups root is refused.
 //
-// Per tag: the tag must resolve in the `design_repo` clone; a missing tag is
-// fetched from the declared remote once (`git fetch <remote>
-// refs/tags/<tag>:refs/tags/<tag>`). The tree is exported with `git archive`
-// into a temp directory, so the clone, its work tree and any server on it
-// are never touched. The frame is found by its id alone, two ways:
-//   - a tree with `flows/frame-map.json` and `index.html` keeps flow frames
-//     as data: an id whose `frames[<id>].flow` names a `flows/<slug>.json`
-//     that draws it renders through
-//     the viewer, `index.html?flow=<slug>#<id>`, its panes the frame's
+// Per tag: the tag must resolve in the `design_repo` clone; a missing tag is fetched from the
+// declared remote once. The tree is exported with `git archive`, so the clone and its work tree are
+// never touched. A frame is found by its id alone:
+//   - with `flows/frame-map.json` and `index.html`, an id whose `frames[<id>].flow` names a flow
+//     file that draws it renders through `index.html?flow=<slug>#<id>`, panes
 //     `[data-mig-pane="0"]` (light) and `"1"` (dark);
-//   - any other id (the map lacks it, its slug is invalid, its flow file
-//     does not draw it, or the tree has no viewer), and every id in a tree
-//     without the map, is
-//     exactly one `id="<id>" data-frame` across the tree's top-level
-//     `*.html` pages (the Design System pages stay `.dc.html`; `_gen/` and
-//     other sub-directories hold generator sources that repeat ids). A
-//     review page (`<name> Changes.dc.html`) redraws canonical frames: an
-//     id found in exactly one other page renders from that page, never
-//     refused.
-// The renderer runs `node` with the program below on the
-// `regression_checkout`'s own `@playwright/test`: one page at DPR 2, requests to
-// http://design.local/ fulfilled by URL path, query and hash ignored, from
-// the exported tree (no server process), the frame scrolled into view,
-// reported as intersecting — no other [data-frame] ever is, so the page's
-// lazy-fill queue holds this frame's panes alone, whatever was scrolled
-// past — and its lazy panes filled — the data-mig-filled flag set and every
-// [data-mig-pane] holding an element, since the page sets the flag when it
-// queues the panes and fills them later (KAN-1087). Each of the frame's
-// phones — outermost elements 390 css px wide with 28 px corners, in
-// document order — is screenshotted at an integer-aligned 390×844 box from its
-// top (a taller phone's lower part is not in the shot) with
-// animations disabled, which runs every finite animation (a sheet sliding
-// in) to its end, so the shot is the settled state:
-// the first as `<id>.png`, the second as `dk-<id>.png`; a one-phone
-// (light-only) frame gets no `dk-`. While rendering, every frame lays out in
-// full (content-visibility off, a precaution no test proves today: Chromium
-// settles such layout before the measure), every fixed or sticky
-// element outside the frames (a viewer's toolbar) is made transparent, and
-// two animation frames pass before each measure, so a scroll the page
-// queued (a viewer scrolling to its hash target) lands first. A render that comes out
-// blank, whose phone's box after the capture differs from the clip, or
-// whose clip shows anything on top of the phone, is deleted and reported as
-// a finding, never left as the frame. The cover check asks the page which
-// element is hit at each point, so it cannot see an overlay with
-// pointer-events: none, and reads a phone whose own root has
-// pointer-events: none as covered. A shot is written under a temporary name
-// and renamed into place only once checked; only the phones still pending
-// are shot, so a present sibling is never overwritten.
+//   - any other id is exactly one `id="<id>" data-frame` across the tree's top-level `*.html`
+//     pages; an id also on a review page (`<name> Changes.dc.html`) renders from the other page.
+// The renderer runs `node` on the `regression_checkout`'s `@playwright/test`, serving
+// http://design.local/ from the exported tree with no server process. Only the wanted frame is
+// reported as intersecting, so the page's lazy-fill queue holds its panes alone; the shot waits for
+// every pane to be filled, not only for the data-mig-filled flag.
 //
-// Prints one `RENDER-FINDING: <tag>/<id> — <why>` line per reference that
-// cannot be rendered, then ONE verdict line:
+// Phones are the outermost elements 390 css px wide with 28 px corners, in document order, shot at
+// 390×844 from the top with finite animations run to their end: the first is `<id>.png`, the second
+// `dk-<id>.png`. A blank, moved or covered render is deleted and reported. The cover check cannot
+// see an overlay with pointer-events: none, and reads a phone rooted so as covered. A shot is
+// renamed into place only once checked, and a present sibling is never overwritten.
+//
+// Prints one `RENDER-FINDING: <tag>/<id> — <why>` line per reference that cannot be rendered, then
+// ONE verdict line:
 //   FRAMES-RENDERED: <n> rendered, <m> already present
 //   FRAMES-MISSING:  <k> reference(s) not rendered
 //
-// Exit 0 every reference rendered or present; 1 a reference whose id is not
-// at its tag (absent or not unique), whose phone is not found, or that
-// renders blank, moved or covered; 2 cannot
-// answer: a usage error, an unreadable <file>, refused project settings, no
-// `design_repo`, `mockups` or `regression_checkout`, the clone missing, a tag unfetchable or
-// unexportable, a tag's `flows/frame-map.json` unreadable, a tag naming a committed sub-directory, `node` or
+// Exit 0 every reference rendered or present; 1 a reference whose id is not at its tag (absent or
+// not unique), whose phone is not found, or that renders blank, moved or covered; 2 cannot answer:
+// a usage error, an unreadable <file>, refused project settings, no `design_repo`, `mockups` or
+// `regression_checkout`, the clone missing, a tag unfetchable or unexportable, a tag's
+// `flows/frame-map.json` unreadable, a tag naming a committed sub-directory, `node` or
 // `@playwright/test` unresolvable, or the renderer failing.
 //
-// Nothing read from the files is run through a shell: the tag and id pass
-// a strict pattern, and git and node take them as arguments.
+// Nothing read from the files is run through a shell: the tag and id pass a strict pattern, and git
+// and node take them as arguments.
 
 func init() {
 	gitops.AfterCreate = renderChangeFrames
 }
 
-// renderChangeFrames is the render step of `prepare-workspace --create`: when
-// the project declares `design_repo` and `mockups`, it renders the frames the
-// worktree's change plan and tasks cite, the change named by its branch. No
-// `design_repo`, `mockups` or `regression_checkout`, no change name, or no plan or tasks
-// file (/flow-interactive has none), is a no-op. Output goes to stderr so
-// stdout stays the exported KEY=value lines.
+// renderChangeFrames is the render step of `prepare-workspace --create`: it renders the frames the
+// plan and tasks of the change named by the worktree's branch cite. No `design_repo`, `mockups` or
+// `regression_checkout`, no change name, or no plan or tasks file is a no-op. Output goes to stderr
+// so stdout stays the exported KEY=value lines.
 var rfExecutorSuffix = regexp.MustCompile(`-[rt][0-9]+$`)
 
 func renderChangeFrames(env core.Env, worktree string, stderr io.Writer) int {
@@ -671,12 +628,10 @@ const jobs = JSON.parse(spec);
 })().catch(e => { console.error(String(e && e.stack || e)); process.exit(1); });
 `
 
-// rfBlank reports whether the PNG at path is a blank phone: below its top
-// eighth (the status line), fewer than 0.5% of pixels differ from the
-// colour at its centre by more than 4/255 a channel — a render caught before
-// the frame's panes painted. The margin is that small because a light loading
-// skeleton draws #F5F5F7 and #EEEEF1 on white, at most 17/255 apart (kan-1165).
-// An unreadable or undecodable file counts as blank, so it is re-rendered.
+// rfBlank reports whether the PNG at path is a blank phone: below its top eighth (the status line),
+// fewer than 0.5% of pixels differ from the centre colour by more than 4/255 a channel. The margin
+// is that small because a light loading skeleton's colours are at most 17/255 apart. An unreadable
+// or undecodable file counts as blank, so it is re-rendered.
 func rfBlank(path string) bool {
 	f, err := os.Open(path)
 	if err != nil {

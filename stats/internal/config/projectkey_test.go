@@ -8,8 +8,8 @@ import (
 )
 
 // TestStateRootReadsTheGivenEnvironment pins that the state root is the
-// caller's FLOW_STATE_DIR, read through the getenv it is handed (decision
-// getenv-explicit-param), and DefaultStateRoot when that is empty.
+// caller's FLOW_STATE_DIR, read through the getenv it is handed, and
+// DefaultStateRoot when that is empty.
 func TestStateRootReadsTheGivenEnvironment(t *testing.T) {
 	t.Parallel()
 	if got := StateRoot(func(k string) string {

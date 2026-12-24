@@ -9,55 +9,39 @@ import (
 	"github.com/tweety53/agents/stats/internal/guard/core"
 )
 
-// The contract below moved here from the header of the deleted
-// scripts/refresh-main-checkout.sh shim (KAN-1058).
-//
-// flow-guard refresh-main-checkout — fast-forward a main checkout onto origin/<base>
-// once a change has landed there, and only when nothing in it can be lost.
-//
-// WHY. /flow's last step brings the operator's main checkout forward so it
-// shows the landed change. Nothing in the pipeline moves the local <base>
-// ref any more — every change lands from its own apply worktree, as a push
-// of its branch or a forge merge — so there is no stale index to repair,
-// only a checkout behind its remote; the old reset path for a ref moved
-// under the checkout is gone with the landing worktree that moved it.
+// flow-guard refresh-main-checkout — fast-forward a main checkout onto
+// origin/<base> once a change has landed there, and only when nothing in it can
+// be lost.
 //
 // Usage:
-//   flow-guard refresh-main-checkout <main-checkout> <base>
 //
-// In order: the bounded, credential-free fetch flow-guard resolve-base-branch runs
-// (`-c core.askpass=true fetch --quiet origin`, its failure ignored — a
-// stale origin/<base> only means a smaller step); then every refusal below,
-// checked before anything moves; then `git merge --ff-only origin/<base>`;
-// then, after a fast-forward, the `post_land` commands.
+//	flow-guard refresh-main-checkout <main-checkout> <base>
 //
-// POST-LAND. The `post_land` commands of the main checkout's committed
-// .flow/project.yaml run as one `bash -e` script in the main checkout, with
-// FLOW_POST_LAND_FROM and
-// FLOW_POST_LAND_TO set to the old and new commit. No section: nothing runs.
+// In order: a bounded, credential-free `fetch --quiet origin`, its failure
+// ignored (a stale origin/<base> only means a smaller step); every refusal below,
+// checked before anything moves; `git merge --ff-only origin/<base>`; then the
+// `post_land` commands of the committed .flow/project.yaml, as one `bash -e`
+// script in the main checkout with FLOW_POST_LAND_FROM and FLOW_POST_LAND_TO set
+// to the old and new commit (no section: nothing runs).
 //
 // Exit codes:
-//   0  REFRESH-DONE: <path> fast-forwarded <old> -> <new>
-//      REFRESH-CURRENT: <path> already at <tip> (nothing to do)
-//   1  REFRESH-REFUSED: <path> <reason> — nothing touched. Reasons: is
-//      detached; is on <branch>, not <base>; has tracked changes (any
-//      modified, staged or unmerged entry); has no origin/<base>; has <base>
-//      commits origin/<base> lacks (local <base> is not an ancestor of
-//      origin/<base>)
-//   2  usage; or cannot answer — a git read or the merge fails outright
-//      (an unborn HEAD), git's own message on stderr; or, after
-//      REFRESH-DONE, the settings cannot be read, or
-//      POST-LAND-FAILED: <path> — exit <n> (the command's output on stderr)
+//
+//	0  REFRESH-DONE: <path> fast-forwarded <old> -> <new>
+//	   REFRESH-CURRENT: <path> already at <tip> (nothing to do)
+//	1  REFRESH-REFUSED: <path> <reason> — nothing touched. Reasons: is
+//	   detached; is on <branch>, not <base>; has tracked changes (any
+//	   modified, staged or unmerged entry); has no origin/<base>; has <base>
+//	   commits origin/<base> lacks
+//	2  usage; or cannot answer — a git read or the merge fails outright
+//	   (an unborn HEAD), git's own message on stderr; or, after
+//	   REFRESH-DONE, the settings cannot be read, or
+//	   POST-LAND-FAILED: <path> — exit <n> (the command's output on stderr)
 //
 // Untracked files are never touched; a fast-forward that would overwrite
 // one fails in git itself, exit 2.
 
 // RefreshMainCheckout is run 2's main-checkout refresh, called in process by
-// integrate-change cleanup (no Registry key names it): the comment above is
-// the contract -- 0 REFRESH-DONE or REFRESH-CURRENT, 1
-// REFRESH-REFUSED with nothing touched, 2 usage or cannot answer, every
-// verdict on stdout. A git read that fails outright -- an unborn HEAD -- is
-// exit 2 with git's own message on stderr.
+// integrate-change cleanup (no Registry key names it).
 func RefreshMainCheckout(args []string, env core.Env, stdout, stderr io.Writer) int {
 	if len(args) != 2 || !core.IsDir(core.CleanAbs(env, args[0])) {
 		fmt.Fprintln(stderr, "usage: refresh-main-checkout <main-checkout> <base>")
@@ -78,9 +62,8 @@ func RefreshMainCheckout(args []string, env core.Env, stdout, stderr io.Writer) 
 		return 1
 	}
 
-	// The bounded, credential-free fetch resolve-base-branch.sh runs: no
-	// credential prompt, chatter swallowed, and a failed fetch is not this
-	// guard's failure -- a stale origin/<base> only means a smaller step.
+	// No credential prompt, chatter swallowed, and a failed fetch is not this
+	// guard's failure.
 	git("-C", repo, "-c", "core.askpass=true", "fetch", "--quiet", "origin")
 
 	cur, _ := core.Trimmed(git("-C", repo, "symbolic-ref", "-q", "--short", "HEAD"))

@@ -1,11 +1,9 @@
 package api
 
 // runs.go serves GET /api/v1/runs/{project}/{change}: everything the run page
-// polls, in one response. Each source is read once -- a fixed number of store
-// reads whatever the change holds -- and the cost attribution and step list
-// are computed from those rows. Only the change, its stage runs, cost totals
-// and run record fail the request; any other read failing leaves its section
-// empty, logged and named in degraded.
+// polls, in one response, from a fixed number of store reads. Only the change,
+// its stage runs, cost totals and run record fail the request; any other read
+// failing leaves its section empty, logged and named in degraded.
 
 import (
 	"context"

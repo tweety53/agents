@@ -245,8 +245,8 @@ func runRequest(addr, dir string, env testEnv, args ...string) (int, string, str
 }
 
 // TestRecordRequestBeginEnd pins `flow record request begin|end`'s wire
-// and usage (KAN-1061): what each half posts, every usage error, and the
-// loud failure a dead store gives.
+// and usage: what each half posts, every usage error, and the loud failure a
+// dead store gives.
 func TestRecordRequestBeginEnd(t *testing.T) {
 	t.Parallel()
 	env := newTestEnv(t)
@@ -319,7 +319,7 @@ func TestRecordRequestBeginEnd(t *testing.T) {
 	}
 }
 
-// TestRequestLandNeedsVerifyWithScreenshotOnUI pins design.md's Request-end guard: a
+// TestRequestLandNeedsVerifyWithScreenshotOnUI pins the Request-end guard: a
 // landed end is refused before any write unless its commit is on
 // origin/<base> and, when its range touches `ui paths`, the request's latest
 // flow.verify run ended completed with a screenshot.
@@ -565,9 +565,8 @@ func TestRecordRequestEndLandedNeedsVerify(t *testing.T) {
 }
 
 // TestRecordRequestEndRefusesChainedUICheck pins the evidence half of the
-// Request-end guard (kan-1081 self-review, F1): a completed UI check counts
-// only with a -screenshot naming a file modified inside its run — an 11 s
-// run carrying none, the sleep-padded mark, is refused.
+// Request-end guard: a completed UI check counts only with a -screenshot
+// naming a file modified inside its run.
 func TestRecordRequestEndRefusesChainedUICheck(t *testing.T) {
 	t.Parallel()
 	env := newTestEnv(t)
@@ -613,9 +612,8 @@ func TestRecordRequestEndRefusesChainedUICheck(t *testing.T) {
 }
 
 // TestRecordRequestEndNeedsLintGreen pins the lint half of the Request-end
-// guard (kan-1081 self-review, F1): a landed end needs -commit to be the sha
-// a green lint list stamped in flow-lint-green, unless the project declares
-// no lint list.
+// guard: a landed end needs -commit to be the sha a green lint list stamped in
+// flow-lint-green, unless the project declares no lint list.
 func TestRecordRequestEndNeedsLintGreen(t *testing.T) {
 	t.Parallel()
 	env := newTestEnv(t)
@@ -682,9 +680,9 @@ func TestRecordRequestEndNeedsLintGreen(t *testing.T) {
 }
 
 // TestRecordRequestEndRefusesScratchDir pins the Request-end guard's
-// .flow/changes/ check (kan-1080 self-review, F3): a landed end is refused
-// while the session checkout does not ignore .flow/changes/, or while -commit
-// tracks a path under it, before the store is written.
+// .flow/changes/ check: a landed end is refused while the session checkout
+// does not ignore .flow/changes/, or while -commit tracks a path under it,
+// before the store is written.
 func TestRecordRequestEndRefusesScratchDir(t *testing.T) {
 	t.Parallel()
 	env := newTestEnv(t)

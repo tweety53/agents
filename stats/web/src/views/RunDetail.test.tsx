@@ -1,13 +1,8 @@
 // @vitest-environment jsdom
-// RunDetail opens one change on its own dashboard of stage runs
-// (the stats-views requirement "One change opens on its own
-// dashboard"). These tests cover the route's own non-negotiable rules:
-// every stage run is shown attributed to its command, an unmeasured
-// metric on an otherwise-measured run reads as unavailable rather than
-// zero, an open run (no endedAt) reads as still running rather than
-// zero-length, the header totals and each panel's cost lines are the
-// server's own (GET /api/v1/runs), and that one read is polled while the
-// tab is shown (every 30 s once the change is finished).
+// RunDetail's rules: every stage run is attributed to its command, an unmeasured metric reads as
+// unavailable rather than zero, and an open run (no endedAt) reads as still running.
+// The header totals and panel cost lines are the server's own (GET /api/v1/runs), and that
+// one read is polled while the tab is shown (every 30 s once the change is finished).
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type PanelCost, type PlanTask, type RecordDispatch, type RunDetailResponse, type StageRunDTO, type StateBoardRow } from "../api";

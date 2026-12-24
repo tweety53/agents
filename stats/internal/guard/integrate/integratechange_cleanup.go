@@ -38,8 +38,8 @@ func icWithID(command, id string) string {
 }
 
 // selfReviewCompleted asks flowd whether the change holds a completed
-// flow.self-review stage run -- the self-review pass's land marker, in
-// place of a committed report (KAN-1073). ok false when flowd cannot answer.
+// flow.self-review stage run -- the self-review pass's land marker.
+// ok false when flowd cannot answer.
 func (c *ic) selfReviewCompleted() (done, ok bool) {
 	switch _, rc := c.flow(nil, "stage", "completed", "-C", c.main, "-stage", "flow.self-review", c.name); rc {
 	case 0:
@@ -187,7 +187,7 @@ func (c *ic) cleanup() error {
 	for _, m := range c.mains {
 		base, _ := c.gitQuiet("-C", m, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
 		base = strings.TrimPrefix(base, "origin/")
-		// A main checkout on a --base change's base is refreshed onto it (KAN-911).
+		// A main checkout on a --base change's base is refreshed onto it.
 		cur, _ := c.gitQuiet("-C", m, "branch", "--show-current")
 		hit := false
 		for i, rb := range rbase {

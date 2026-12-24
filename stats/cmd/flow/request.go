@@ -1,8 +1,7 @@
 package main
 
-// request.go — `flow record request begin|end` (KAN-1061): one
-// /flow-interactive request's record, and the guard a landed or handed-off end runs
-// before anything is written (design.md's Request-end guard).
+// request.go — `flow record request begin|end`: one /flow-interactive request's record, and the guard a
+// landed or handed-off end runs before anything is written.
 
 import (
 	"bytes"
@@ -230,27 +229,11 @@ func sessionWorktree(deps cmdDeps, dir, change string) string {
 	return ""
 }
 
-// gateRequestEnd is design.md's Request-end guard, run in-process before
-// the write, after the change's project lookup: the
-// change's checkout (the linked worktree on branch <change>-r<n> for
-// a same-repo request, else the session's worktree), commit an ancestor of
-// origin/<base> and base an ancestor of commit, the scratch directory
-// gitignored in the session's worktree and tracked at commit by no path, commit the sha the
-// checkout's flow-lint-green holds when it declares a `lint` list (a
-// green lint list stamped it — kan-1081 self-review, F1), the request's
-// latest /flow-interactive flow.verify run ended completed, and -- when
-// check-visual-trigger matches base..commit's files -- that same run
-// carrying a metrics.screenshot that
-// names a file modified between the run's begin and end; no duration is
-// evidence. A request landed in another repository (crossRepo: -C's
-// project is not the change's), which holds no session, is checked in
-// -C's checkout itself, without the ignore check: the session's scratch
-// lives in the session's repository, not that one. The checkout's panel reports must each be matched
-// by as many findings in the store for their round and slot as they declare.
-// A handed-off request differs in two checks: commit is the tip of
-// origin/<change>-r<n> and not on origin/<base>, and no screenshot is needed.
-// 0 passes; 1
-// refuses with one line naming the failed check.
+// gateRequestEnd is the request-end guard, run before the write; 0 passes, 1 refuses naming the failed check.
+// In the change's checkout: commit an ancestor of origin/<base>, base of commit, the scratch directory ignored and
+// untracked, commit equal to flow-lint-green with a `lint` list, flow.verify completed, its screenshot when the visual
+// trigger matches, panel reports matched by findings. crossRepo checks -C's checkout without the ignore check;
+// handed-off: commit is the tip of origin/<change>-r<n>, not on origin/<base>, and needs no screenshot.
 func gateRequestEnd(ctx context.Context, deps cmdDeps, f recordIdentityFlags, projectKey string, crossRepo bool, n int, outcome, commit, base string, stderr io.Writer, getenv func(string) string) int {
 	refuse := func(format string, a ...any) int {
 		fmt.Fprintf(stderr, "flow: record request end refused: "+format+"\n", a...)
@@ -294,9 +277,8 @@ func gateRequestEnd(ctx context.Context, deps cmdDeps, f recordIdentityFlags, pr
 	if _, err := deps.git(wt, "merge-base", "--is-ancestor", base, commit); err != nil {
 		return refuse("-base %s is not an ancestor of -commit %s", base, commit)
 	}
-	// The session's edit scripts live under .flow/changes/<change>/ in
-	// that worktree: a project that does not ignore the directory lands them
-	// on its default branch with the first request (kan-1080 self-review, F3).
+	// The session's edit scripts live under .flow/changes/<change>/ in that worktree: a project that does
+	// not ignore the directory lands them on its default branch with the first request.
 	if session != "" {
 		checkDir := ".flow/changes/"
 		if _, err := deps.git(session, "check-ignore", "-q", "--no-index", checkDir); err != nil {

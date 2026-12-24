@@ -14,12 +14,14 @@ Go and Vitest tests in this repo follow these rules. A change that needs to brea
 8. **Store queries extend their family.** A new or changed store query adds a case to its family's test in `stats/internal/store/store_integration_test.go`, never a new test.
 9. **Fixtures are at most 50 KB.**
 10. **A unit test runs in under 0.5 s.**
+11. **No numbered references in Go comments.** A comment under `stats/`, tests included, holds no `KAN-<number>` (any case), no `F<number>` (upper case) and no `task`, `pass` or `round` (singular or plural, any case) followed by a space or hyphen and a number. Write a format with placeholders (`F<n>`, `task-<id>`): a number points at a past change the reader cannot see.
 
 ## Enforcement
 
 | Rule | Enforced by |
 | --- | --- |
 | 2, 4, 6, 9 | `TestHygienePolicy` rows |
+| 11 | `TestNoNumberedReferencesInComments` |
 | Git-config pins | review only |
 | Guard registry key set | review only |
 | `cmd/flow` builds without make | review only |

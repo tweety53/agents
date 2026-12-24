@@ -24,30 +24,18 @@ import (
 // flowd's guard-runs ingestion drops the refusal rather than recording it.
 var ErrProjectNotFound = errors.New("store: project not found")
 
-// ErrInvalidGuardRun is returned by RecordGuardRuns for a run outside what
-// 0001_schema.sql accepts -- an empty guard or worktree, an outcome
-// outside records.GuardRunOutcomes, a negative duration, or an empty
-// reason id (0001_schema.sql) -- checked here
-// so the caller gets a 400 naming the field rather than a constraint
-// violation.
+// ErrInvalidGuardRun is returned by RecordGuardRuns for a run 0001_schema.sql
+// would reject, checked here so the caller gets a 400 naming the field.
 var ErrInvalidGuardRun = errors.New("store: invalid guard run")
 
-// recordGuardRun records one flow-guard invocation against projectKey.
-// Every call inserts a new row. A key the store does
-// not hold falls back to the project of the newest change whose worktrees map
-// names the run's worktree, a directory under it: a
-// guard run from a peer repository's worktree keys to that repository, which
-// is no project, and every capture and lint or test run of gymie-playwright was
-// dropped. Any other unknown project is
-// ErrProjectNotFound: the INSERT ... SELECT inserts nothing, rather than
-// tripping the foreign key, so the refusal is a sentinel and not a 500.
+// recordGuardRun inserts one flow-guard invocation row. A key the store does not
+// hold falls back to the newest change whose worktrees map names the run's
+// worktree or a parent of it (peer repositories key to no project). Any other
+// unknown project is ErrProjectNotFound, a sentinel rather than an FK failure.
 
-// RecordGuardRuns records runs[i] against projectKeys[i], as RecordGuardRun
-// does each, in one transaction: a run RecordGuardRun refuses with
-// ErrProjectNotFound or ErrInvalidGuardRun is skipped, and any other failure
-// records none of them, so the caller can retry the whole batch without a
-// duplicate row. flowd's guard-runs ingestion (cmd/flowd/ingest.go) is its
-// caller.
+// RecordGuardRuns records runs[i] against projectKeys[i] in one transaction: a
+// run refused with ErrProjectNotFound or ErrInvalidGuardRun is skipped, and any
+// other failure records none, so the caller can retry without duplicates.
 func (s *Store) RecordGuardRuns(ctx context.Context, projectKeys []string, runs []records.GuardRun) error {
 	if len(runs) == 0 {
 		return nil
@@ -76,7 +64,7 @@ func recordGuardRun(ctx context.Context, q pgx.Tx, projectKey string, in records
 	if slices.Contains(in.Reasons, "") {
 		return records.GuardRun{}, fmt.Errorf("%w: reasons must not hold an empty id", ErrInvalidGuardRun)
 	}
-	// An absent or empty list is stored NULL, never '{}' (decision reason-nullable).
+	// An absent or empty list is stored NULL, never '{}'.
 	var reasons []string
 	if len(in.Reasons) > 0 {
 		reasons = in.Reasons

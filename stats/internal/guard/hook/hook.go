@@ -12,20 +12,16 @@ import (
 )
 
 // flow-guard hook <name> — run the Claude Code hook <name> on the event payload on stdin. Each
-// hook is registered on ~/.claude/hooks/flow-guard-hook, the binary `setup.sh global` builds from
-// stats/cmd/flow-guard-hook (install_hook_binary), as
-// `"$HOME/.claude/hooks/flow-guard-hook" hook <name> || true`. Two hooks exist:
-// block-unsafe-commands (blockunsafe.go) and dispatch-tracker (dispatchtracker.go); a hook's
-// contract is the leading comment of its file. Every hook writes its JSON with hookJSON and exits
-// 0: a hook fault, a panic included, lets the event through.
+// hook is registered as `"$HOME/.claude/hooks/flow-guard-hook" hook <name> || true`, the binary
+// `setup.sh global` builds. A hook writes its JSON with hookJSON and exits 0: a hook fault, a panic
+// included, lets the event through.
 //
-// An unknown hook name -- a registration an older install left in settings.json for a hook since
-// deleted -- exits 0 with no output: it lets the event through, never blocks it. A missing name is
-// a usage error, exit 2.
+// An unknown hook name (a stale registration in settings.json) exits 0 with no output, never
+// blocking the event. A missing name is a usage error, exit 2.
 //
 // An Antigravity payload (camelCase, conversationId/toolCall/hookEventName) is read as the Claude
 // Code payload it stands for, and the hook's PreToolUse answer written back in Antigravity's
-// `{"decision": …}` shape (antigravity*).
+// `{"decision": …}` shape.
 func init() { core.Registry["hook"] = hook }
 
 // hooks maps a hook's name to its body: the decoded payload (nil when stdin is no JSON object).

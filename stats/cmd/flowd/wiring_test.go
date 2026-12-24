@@ -13,23 +13,9 @@ import (
 	"github.com/tweety53/agents/stats/internal/store"
 )
 
-// TestDaemonWiresTheRealStore replaces TestNewTranscriptWatcherWiresBinderAndPricer
-// (deleted in KAN-173 task 2, which removed the Has* accessors it asserted
-// on). It closes the gap task 2's compile-time guarantee cannot cover:
-// harvest.NewWatcher now panics if deps is nil, but nothing stops
-// newTranscriptWatcher from passing a non-nil, wrong deps -- and
-// harvest.NoDeps{} is the wrong value that most resembles a right one, since
-// a daemon wired with it compiles, runs, harvests every transcript, and
-// prices nothing, binds nothing and charges no dispatch, silently and green.
-//
-// Observed: temporarily editing newTranscriptWatcher to
-// `return harvest.NewWatcher(root, st, attributor, harvest.NoDeps{}, logger)`
-// made this test fail with:
-//
-//	wiring_test.go:209: the daemon wired harvest.NoDeps: nothing is priced, no session token is bound, no dispatch is charged
-//
-// Reverting that edit (back to passing st as deps) made it pass. Both runs
-// used `go test ./cmd/flowd/ -race -count=1 -run TestDaemonWiresTheRealStore -v`.
+// TestDaemonWiresTheRealStore covers what NewWatcher's nil panic cannot: a non-nil, wrong deps.
+// A daemon wired with harvest.NoDeps{} compiles, runs and harvests every transcript, and silently
+// prices nothing, binds nothing and charges no dispatch.
 func TestDaemonWiresTheRealStore(t *testing.T) {
 	var st *store.Store // never dereferenced: newTranscriptWatcher only stores it behind Deps and HarvestSink.
 	w := newTranscriptWatcher(t.TempDir(), st, harvest.NewAttributor(nil), nil)
@@ -68,9 +54,8 @@ func TestCommitBaseFromRemote(t *testing.T) {
 	}
 }
 
-// TestIsDevWorkspaceDBOnlyForTheFlowDatabase pins KAN-913: a workspace
-// daemon's own flow_<id> database never ingests the shared runs files,
-// while the dev workspace's flow database still does.
+// TestIsDevWorkspaceDBOnlyForTheFlowDatabase pins that a workspace daemon's own flow_<id> database
+// never ingests the shared runs files, while the dev workspace's flow database does.
 func TestIsDevWorkspaceDBOnlyForTheFlowDatabase(t *testing.T) {
 	cases := map[string]bool{
 		config.DefaultDSN: true,
@@ -86,9 +71,8 @@ func TestIsDevWorkspaceDBOnlyForTheFlowDatabase(t *testing.T) {
 	}
 }
 
-// TestSeedsWorkspaceProjectOnlyIntoAWorkspaceDatabase pins KAN-914: a
-// workspace daemon's own flow_<id> database seeds its project row at
-// startup, while the dev workspace's flow database and a UI-test
+// TestSeedsWorkspaceProjectOnlyIntoAWorkspaceDatabase pins that a workspace daemon's flow_<id>
+// database seeds its project row at startup, while the dev flow database and a UI-test
 // flow_<id>_uitest database never do.
 func TestSeedsWorkspaceProjectOnlyIntoAWorkspaceDatabase(t *testing.T) {
 	cases := map[string]bool{

@@ -73,8 +73,7 @@ func TestPairJudgeCandidates(t *testing.T) {
 	}
 }
 
-// TestPairJudgeJudgesTheDesigner: a designer dispatch is judged among its role's base pairs, never refused (a small
-// adjustment round got the role's first pair every time while the role stood outside the judged set).
+// TestPairJudgeJudgesTheDesigner: a designer dispatch is judged among its role's base pairs, never refused.
 func TestPairJudgeJudgesTheDesigner(t *testing.T) {
 	t.Parallel()
 	stub := newPJStub(t, pjJSON("PAIR: opus/flow-low\nREASON: a small adjustment", ""))
@@ -293,9 +292,9 @@ func TestPairJudgeRefuses(t *testing.T) {
 	}
 }
 
-// TestPairJudgeRecordsItsSpend pins kan-1119's self-review F12: a judged
-// line's reason ends with the call's time and, when the answer carries it,
-// its cost; an answer that is not JSON falls back naming that.
+// TestPairJudgeRecordsItsSpend: a judged line's reason ends with the call's
+// time and, when the answer carries it, its cost; an answer that is not JSON
+// falls back naming that.
 func TestPairJudgeRecordsItsSpend(t *testing.T) {
 	t.Parallel()
 	policy := pjPolicy(`"implementer":{"base":["opus/flow-low","sonnet/flow-low"],"optin":[],"marked":[]}`)

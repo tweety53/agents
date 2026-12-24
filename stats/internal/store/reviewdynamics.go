@@ -81,45 +81,27 @@ const modelVersionSQL = `COALESCE(d.metrics->>'modelVersion',
 // (impl-vv-metrics).
 var implBadOutcomes = []string{"blocked", "aborted", "failed", "stopped", "cancelled"}
 
-// ReviewDynamics trends review-panel, implementer and visual-verify
-// outcomes over period, bucketed by UTC day when the period is 14 days or
-// shorter and by ISO week otherwise (bucket-from-range). project, when
-// set, restricts every series to that project.
+// ReviewDynamics trends review-panel, implementer and visual-verify outcomes over
+// period, by UTC day for 14 days or less, else ISO week; project restricts all
+// series. Per-change metrics bucket a change by its cohort dispatch's started_at
+// and count all its findings, whatever the kind:
+//   - findings-per-change: findings ÷ changes, cohort = first reviewer dispatch.
+//   - fix-rounds (mean, max): highest findings.round, 0 with no finding.
+//   - changes: changes reviewed.
+//   - impl-findings-per-task[-version] (<model or version · effort>): cohort
+//     findings ÷ implementer dispatches, pooled; cohort = first implementer
+//     dispatch, series = the most frequent one, ties by name.
+//   - vv-rounds (mean, max): distinct visual-verify rounds after the first,
+//     cohort = first visual-verify dispatch; vv-first-pass: share with none.
 //
-// Per-change metrics put a change in the bucket of its cohort dispatch's
-// started_at and count every finding of the change (cohort-by-change);
-// severities are the stored critical, important and minor:
-//
-//   - findings-per-change (critical, important, minor): findings ÷ changes,
-//     cohort = first reviewer dispatch.
-//   - fix-rounds (mean, max): a change's highest findings.round, 0 with no
-//     finding.
-//   - changes (changes): changes reviewed.
-//   - impl-findings-per-task (<model · effort>): the cohort's findings ÷
-//     its implementer dispatches, pooled; cohort = first implementer
-//     dispatch, series = the change's most frequent implementer
-//     family · effort, ties by name (impl-vv-metrics);
-//     impl-findings-per-task-version keys the same by version · effort.
-//   - vv-rounds (mean, max): a change's distinct visual-verify rounds after
-//     the first; cohort = first visual-verify dispatch.
-//   - vv-first-pass (first-pass): share of those changes with 0 rounds.
-//
-// Per-dispatch metrics (and so the heatmaps) cover only the dispatches of
-// kind (KindInitial, KindRerun, or "" for both); the per-change metrics
-// span the change whatever the kind.
-//
-// Per-dispatch metrics bucket each reviewer dispatch by its own started_at
-// and count the findings joined to it by dispatch and slot, unnesting a
-// bundle's slot as Reviewers does; a slot-less row drops out:
-//
-//   - per-dispatch-slot (<slot>): findings ÷ dispatches carrying the slot.
-//   - per-dispatch-model (<family>), per-dispatch-model-version
-//     (<version>), per-dispatch-effort (<effort>): findings ÷ dispatch
-//     rows, never unnested slots. Family is model_family of the served
-//     model, version modelVersionSQL (model-version-split), effort the
-//     served effort -- servedModelSQL, servedEffortSQL.
-//   - impl-blocked-share (blocked): implementer dispatches started in the
-//     bucket with an implBadOutcomes outcome ÷ all of them.
+// Per-dispatch metrics and heatmaps cover reviewer dispatches of kind ("" for
+// both), bucketed by their own start, findings joined by dispatch and slot:
+//   - per-dispatch-slot: findings ÷ dispatches carrying the slot (bundles
+//     unnested, slot-less rows dropped).
+//   - per-dispatch-model, -model-version, -effort: findings ÷ dispatch rows, never
+//     unnested, keyed by served model family, version and effort.
+//   - impl-blocked-share: implementer dispatches with an implBadOutcomes outcome ÷
+//     all of them.
 //
 // The summary applies the same formulas to the whole period.
 func (s *Store) ReviewDynamics(ctx context.Context, period Period, project *string, kind string) (ReviewDynamics, error) {

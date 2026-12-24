@@ -1739,8 +1739,8 @@ func TestSweep(t *testing.T) {
 		}
 		return got.EndedAt != nil
 	}
-	// project seeds a change "kan-1" under its own project key, so each
-	// subtest sweeps only its own stage runs.
+	// project seeds one change under its own project key, so each subtest sweeps only
+	// its own stage runs.
 	project := func(name string) string {
 		key := "proj-sweep-" + name
 		seedChange(t, st, key, "kan-1")

@@ -20,9 +20,8 @@ import (
 )
 
 // flow-guard pair-judge <role> <digest-file> — pick one dispatch's {model, effort} from its role's
-// base pairs in flowd (`flow policy get`, core.PolicyTable), in row order, an unparseable pair
-// dropped; marked and opt-in pairs are never judge candidates, but an operator `Pair:` line can
-// select an opt-in pair (source operator).
+// base pairs in flowd (`flow policy get`), in row order, an unparseable pair dropped; marked and
+// opt-in pairs are never judge candidates.
 //
 // Prints one line, `<model> <effort> <judge|fallback|single|operator> <reason>`.
 //
@@ -33,14 +32,11 @@ import (
 //     the role's opt-in pairs (never a base pair), no model call. Any other Pair line is ignored, the
 //     normal pick runs and its reason says so.
 //
-// The judge is headless `claude -p` (pjClaudeArgv; FLOW_PAIR_JUDGE_CMD replaces the binary) on the
-// pair-judge role's first base pair, with no tools, CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 (the
-// cwd project's auto-memory index loads despite --setting-sources ""), a 60 s deadline
-// (Env.PairJudgeTimeout in tests), its system prompt pjPrompt filled with the role, its Does line
-// from modelpolicy.Roles and the candidates, and the digest on stdin: the prompt file,
-// <changeRoot>/pair-judge/<key>.md, followed by <changeRoot>'s tasks.md and plan.md when it holds a
-// tasks.md (planContext; a /flow-interactive session has none), cut at 200 KB. Every reason the
-// command ran for ends with its spend, ` (judge <s>s[, $<cost>])`.
+// The judge is headless `claude -p` (FLOW_PAIR_JUDGE_CMD replaces the binary) on the pair-judge
+// role's first base pair, no tools, CLAUDE_CODE_DISABLE_AUTO_MEMORY=1, a 60 s deadline. Its stdin is
+// the digest, the prompt file <changeRoot>/pair-judge/<key>.md, followed by <changeRoot>'s tasks.md
+// and plan.md when it holds a tasks.md, cut at 200 KB. Every reason the command ran for ends with
+// its spend, ` (judge <s>s[, $<cost>])`.
 //
 // FLOW_HEADLESS_API_KEY_FILE, else ~/.config/flow/headless-api-key when it exists, names a file whose
 // key the judge child alone gets as ANTHROPIC_API_KEY ("off" disables it); it is never sent to an
@@ -276,15 +272,11 @@ func pjClaudeArgv(model, effort, tools, system, schema string) []string {
 	return argv
 }
 
-// pjRun runs the judge -- headless `claude -p` (or FLOW_PAIR_JUDGE_CMD) on
-// judgeRole's first base pair, under the deadline, with system as its system
-// prompt and digest on stdin -- for pair-judge (role pair-judge) and
-// the other judges alike. tools is the --tools list ("" none) and limit the deadline, which
-// Env.PairJudgeTimeout overrides when set. schema, when non-empty, is the JSON schema the
-// answer must match. result is the answer JSON's `result` text, or with a schema its
-// `structured_output`, whose absence is a cause; spend the ` (judge <s>s[, $<cost>])`
-// suffix; cause, when non-empty, why there is no usable answer, already
-// carrying spend whenever the command ran.
+// pjRun runs the headless judge on judgeRole's first base pair, system its system prompt and digest
+// its stdin. tools is the --tools list ("" none); limit the deadline, Env.PairJudgeTimeout
+// overriding. result is the answer's `result`, or with a schema its `structured_output` (absent is a
+// cause). spend is ` (judge <s>s[, $<cost>])`; a non-empty cause already carries it when the command
+// ran.
 func pjRun(env core.Env, rows map[string][]core.PolicyRow, judgeRole, system string, digest []byte, tools, schema string, limit time.Duration) (result, spend, cause string) {
 	var judge pjCandidate
 	if rs := rows[judgeRole]; len(rs) > 0 && len(rs[0].Pairs) > 0 {

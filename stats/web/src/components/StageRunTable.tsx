@@ -1,17 +1,6 @@
-// StageRunTable is the opened run's table of stage runs, laid out as the
-// approved prototype (spectre/changes/kan-1048-rework-live-board-and-run-view/design.md):
-// no filter controls, stage runs grouped by session under a `Session N ·
-// <phase>` row carrying the session's span, duration and cost
-// (session-phase-groups), each row's model shown with its version and effort
-// (model-version-effort), and a row's dispatches opening beneath it. It is a
-// plain table of its own, to draw group rows under one header (grouped-tables-own-markup).
-// A /flow-interactive session's table instead leads with a Request column
-// and lists its runs newest first, ungrouped (the `requests` prop, KAN-1061).
-//
-// Every reader from metrics.ts is routed through Unavailable, so an
-// unmeasured metric on an otherwise-measured run reads as unavailable, not
-// zero. Duration is computed from startedAt/endedAt directly; an open run
-// runs to now and reads as running, never as zero-length.
+// StageRunTable is the opened run's table of stage runs: no filter controls, runs grouped by session, a row's dispatches opening beneath it.
+// A /flow-interactive session (the `requests` prop) instead leads with a Request column and lists runs newest first, ungrouped.
+// Metric readers go through Unavailable: an unmeasured metric reads unavailable, not zero. An open run lasts to now and reads running, never zero-length.
 import { Fragment, useState, type ReactNode } from "react";
 import { outcomeClass } from "./StageTimeline";
 import type { DispatchRow, RecordDispatch, StageRunDTO } from "../api";
@@ -47,7 +36,7 @@ function Unavailable({ value, format }: { value: number | null | undefined; form
   );
 }
 
-// --- sessions and phases (design.md's session-phase-groups) ---
+// --- sessions and phases ---
 
 /** A stage's phase, from the run view's one stage-to-phase mapping (lib/phase.ts). */
 function phaseOf(stage: string): string {
@@ -96,7 +85,7 @@ function SessionRow({ session, now }: { session: Session; now: number }) {
   );
 }
 
-// --- model, version and effort (design.md's model-version-effort) ---
+// --- model, version and effort ---
 
 /** Distinct models compactly, families sharing a version joined: ["claude-opus-5-5", "claude-sonnet-5-5"] reads "opus+sonnet 5.5". */
 export function compactModels(models: string[]): string {
@@ -113,7 +102,7 @@ function modelEffortText(models: string[], effort: string | null): string {
   return effort === null ? label : `${label} · ${effort}`;
 }
 
-// --- per-dispatch cost (KAN-201) ---
+// --- per-dispatch cost ---
 
 type DispatchLine = DispatchRow & { effort: string | null; inputTokens: number | null };
 
@@ -127,11 +116,8 @@ function tokenTotal(bag: unknown): number | undefined {
 
 /**
  * One stage run's dispatch rows from its metrics bag's `dispatches.<agentId>`
- * key (internal/harvest.DispatchBucket), sorted by cost descending with an
- * absent cost last -- never treated as zero. Per-dispatch cost is that key's
- * own `cost_usd`, which store.Store.Price writes through the same pricing
- * path as every other cost figure; a dispatch with none reads unavailable,
- * never a fabricated or derived cost.
+ * key, costliest first, absent cost last. Cost is that key's own `cost_usd`;
+ * a dispatch with none reads unavailable, never a zero or derived cost.
  */
 export function readDispatchRows(bag: unknown): DispatchLine[] {
   const obj = asObject(bag);
@@ -178,12 +164,12 @@ function dispatchName(d: DispatchRow, rec: RecordDispatch | undefined): string {
 
 const capitalize = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 
-/** A dispatch's plain words with its stage's own prefix dropped ("Self-review: fix round 2" reads "Fix round 2" in a Self-review run). */
+/** A dispatch's plain words with its stage's own prefix dropped ("Self-review: fix pass" reads "Fix pass" in a Self-review run). */
 function actionName(run: StageRunDTO, d: DispatchRow, rec: RecordDispatch | undefined): string {
   return capitalize(dispatchName(d, rec).replace(`${stageLabel(run.stage)}: `, ""));
 }
 
-/** Each action's "<prefix>: " left out where the one before it carries the same: "Code review round 2: primary", "Code review round 2: test sanity" read "Code review round 2: primary", "test sanity". */
+/** Each action's "<prefix>: " left out where the one before it carries the same: "Code review: primary", "Code review: test sanity" read "Code review: primary", "test sanity". */
 export function foldPrefixes(names: string[]): string[] {
   const prefix = (n: string) => /^(.+?): /.exec(n)?.[1];
   return names.map((n, i) => {
@@ -221,13 +207,9 @@ function dispatchOutcome(rec: RecordDispatch | undefined): string | undefined {
 const outcomeLook = (o: string) => (o === "running" ? "open" : o === "failed" || o === "aborted" ? "failed" : "completed");
 
 /**
- * One stage run: named by what its own dispatches did, each with its model and
- * effort ("Fix round 2 (opus 5.5 · low) → Review round 2 (sonnet 5.5 · low)"),
- * led by its stage unless its session runs that stage alone; its outcome the
- * last dispatch's; its cost the run's whole, split agents + main session on
- * hover. Two or more own dispatches open beneath it in time order, attached
- * to it as one tinted group, sliding in and out in CSS (closing keeps them
- * mounted until their closing animation ends); one dispatch is the row itself.
+ * One stage run: named by its own dispatches, each with model and effort, led by its stage unless its session runs that stage alone.
+ * Outcome is the last dispatch's; cost the run's whole, split agents + main session on hover.
+ * Two or more own dispatches open beneath it in time order; closing keeps them mounted until their closing animation ends.
  */
 function StageRunRow({ run, now, records, showStage, requests }: { run: StageRunDTO; now: number; records: Map<string, RecordDispatch>; showStage: boolean; requests: boolean }) {
   const [open, setOpen] = useState(false);
@@ -362,7 +344,7 @@ export interface StageRunTableProps {
   stageRuns: StageRunDTO[];
   /** The change's recorded dispatches, which give a dispatch row its key, outcome and timing. */
   records?: RecordDispatch[];
-  /** A /flow-interactive session's table (KAN-1061): a leading Request column reading R<n>, rows newest first with no session group rows. */
+  /** A /flow-interactive session's table: a leading Request column reading R<n>, rows newest first with no session group rows. */
   requests?: boolean;
 }
 

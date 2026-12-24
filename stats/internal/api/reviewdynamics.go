@@ -7,14 +7,14 @@ import (
 )
 
 // reviewDynamicsDTO is the review-dynamics view's rows: one object, not an
-// array (KAN-1046).
+// array.
 type reviewDynamicsDTO struct {
 	Bucket       string             `json:"bucket"`
 	Series       []dynamicsPointDTO `json:"series"`
 	Heat         []heatCellDTO      `json:"heat"`
 	PreviousHeat []heatCellDTO      `json:"previousHeat"`
 	// HeatVersion and PreviousHeatVersion key the heatmap by model version
-	// instead of family (model-version-split).
+	// instead of family.
 	HeatVersion         []heatCellDTO      `json:"heatVersion"`
 	PreviousHeatVersion []heatCellDTO      `json:"previousHeatVersion"`
 	Summary             dynamicsSummaryDTO `json:"summary"`

@@ -1,9 +1,6 @@
-// Package records holds the wire shape of a change's derived run record --
-// every subagent dispatch and every review-panel finding -- shared by the
-// store, the API, the client and (from this change's renderer) the Markdown
-// rendering. It holds data and rendering, nothing else, and imports only
-// the standard library so that every layer above can depend on it without
-// dragging a database or an HTTP client with it.
+// Package records holds the wire shape of a change's derived run record, shared by
+// the store, the API, the client and the Markdown rendering. It imports only the
+// standard library, so every layer can depend on it without a database or HTTP client.
 package records
 
 import (
@@ -14,65 +11,11 @@ import (
 	"time"
 )
 
-// Dispatch is one recorded subagent dispatch: the SDD ledger's row, the
-// task -> commit -> model record and the per-dispatch cost bag, which are
-// three views of the same row rather than three records.
-//
-// ID is the row's own identifier, allocated by the store and returned on
-// the recorded row. It is what MergeDispatchMetrics is keyed by, so the
-// harvester's attribution pass can name the row it is merging into without
-// a query of its own; a caller that has not recorded the dispatch yet
-// leaves it zero.
-//
-// Seq is the dispatch's append order within its change, allocated by the
-// store rather than supplied by the caller; a value sent on the way in is
-// ignored and the allocated one comes back. Seq, not ID, is the identifier
-// a rendered record and a finding's own DispatchSeq refer to: it is stable
-// per change and readable, where the row id is the store's private
-// bookkeeping.
-//
-// Key is the dispatcher's own label for this dispatch, unique within the
-// run its SessionToken names. It is what makes recording a dispatch
-// idempotent and what DispatchEnd closes the row by, and both properties
-// need the same thing of it: a value a *re-run* reproduces exactly. The
-// caller writes it as a literal, so a write re-run after a lost response
-// arrives carrying the identical key and returns the row the first write
-// inserted rather than inserting a second row for one logical dispatch.
-// Seq cannot serve this purpose -- the store allocates it, so a caller
-// whose response was lost has never seen one.
-//
-// An empty Key is "not labelled": DispatchEnd cannot close such a row, which
-// is why `flow record dispatch begin` requires the flag.
-//
-// AgentID is the harness's own identifier for the subagent this dispatch
-// dispatched, where the harness exposes one. It is what separates two
-// dispatches whose attribution intervals overlap -- a review panel's
-// slots, dispatched at once against one session -- since the interval
-// alone cannot say which of them a record inside the overlap belongs to.
-//
-// It is optional, and its absence is ordinary rather than degraded:
-// a harness that exposes no such identifier records every dispatch
-// without one, and
-// attribution falls back to the interval rule, which remains correct for
-// dispatches that do not overlap. An absent value is "" and means "not
-// reported"; it never matches another absent value.
-//
-// Model is recorded intent, written by the dispatcher -- the literal
-// `unknown (agent-defined)` where a slot resolves its own model from an
-// agent definition the dispatcher cannot read, never a plausible-looking
-// slug. Metrics is derived instead: the harvester attributes it from the
-// harness transcript afterwards, so no agent is ever asked to report its
-// own token consumption.
-//
-// Effort is recorded intent too, but unlike Model it can never be
-// handshaken back from the dispatched role -- a model cannot report its
-// own effort -- so it carries only what the dispatcher itself set:
-// `low`, `medium`, `high`, or `default` where none was set.
-//
-// SessionID is the harness session the begin ran in, from
-// CLAUDE_CODE_SESSION_ID. It binds the row to its
-// session where no stage run carries SessionToken -- a fix run that marks
-// no stage (KAN-967). It is written at begin and never read back.
+// Dispatch is one recorded subagent dispatch. ID, the store's row id, keys
+// MergeDispatchMetrics; Seq, store-allocated per change, is what findings refer to.
+// Key, unique within its SessionToken run, makes recording idempotent; empty cannot be ended.
+// AgentID tells apart overlapping dispatches ("" matches none). Model and Effort are recorded
+// intent, Metrics harvester-derived; SessionID binds a row no stage run's SessionToken does.
 type Dispatch struct {
 	ID         int64  `json:"id"`
 	AgentID    string `json:"agentId,omitempty"`
@@ -95,7 +38,7 @@ type Dispatch struct {
 	Effort    string `json:"effort,omitempty"`
 	CommitSHA string `json:"commitSha,omitempty"`
 	// Request is the /flow-interactive request an operator-asked dispatch
-	// ran for (-request); nil on every other row (kan-1081 self-review, F5).
+	// ran for (-request); nil on every other row.
 	Request      *int            `json:"request,omitempty"`
 	Outcome      string          `json:"outcome,omitempty"`
 	Cause        string          `json:"cause,omitempty"`
@@ -109,7 +52,7 @@ type Dispatch struct {
 	Retimed *Retime `json:"retimed,omitempty"`
 }
 
-// Retime is a retimed dispatch row's audit (decision retime-jsonb-drop-old):
+// Retime is a retimed dispatch row's audit:
 // Reason and At are the latest retime's; StartedAt and EndedAt the instants
 // the first retime replaced, kept across later retimes.
 type Retime struct {
@@ -119,48 +62,11 @@ type Retime struct {
 	EndedAt   *time.Time `json:"endedAt"`
 }
 
-// DispatchEnd is the closing half of a dispatch's record: the three facts
-// that are knowable only once the dispatch has finished, plus the identity
-// of the row they close.
-//
-// A dispatch is recorded in two calls, not one. The row has to exist while
-// the dispatch is still running, because the harvester commits its
-// transcript offset every few seconds and never re-reads past it: usage
-// harvested before the row existed has no window to be attributed to, and
-// is dropped or credited to an unrelated earlier dispatch. So `begin`
-// writes what is known at the start and `end` writes what is known at the
-// close -- see the `dispatch-begin-and-end` decision in this change's
-// design.md.
-//
-// The row is named by SessionToken and Key rather than by Seq, for the
-// reason Dispatch.Key gives: a `begin` whose response was lost never
-// returned a seq to the caller, and an end that could not name its row
-// would leave the window open forever.
-//
-// EndedAt names when the dispatch ended. A zero value is stamped by
-// ApplyDispatchEnd at the moment the row is closed -- the caller-typed
-// instant was an agent's approximation of the clock (KAN-324) -- and a
-// supplied value is kept exactly as it arrived.
-// It is never NULL on a stored row: an open window (a NULL ended_at) goes
-// on claiming later usage, so a dispatch that never closes keeps stealing
-// its successors' tokens.
-//
-// AgentID may be recorded here instead of at Dispatch.AgentID's own opening
-// call: on Claude Code the harness reports a subagent's identifier only
-// once the dispatch has actually launched, so `begin` cannot always carry
-// it. It is optional for the same reason it is optional on Dispatch, and an
-// EMPTY AgentID means "not given here", never "clear the one begin
-// recorded" -- ApplyDispatchEnd's implementations set the column only when
-// this is non-empty, so an end that omits it leaves whatever begin already
-// captured untouched. A NON-EMPTY AgentID that names a different identifier
-// than begin recorded overwrites it: end's value wins on conflict.
-//
-// Cause is why an outcome of `blocked` happened, one of the closed set
-// `environment`, `test-failure`, `missing-fixture` the CLI validates. It is
-// meaningful only beside a blocked outcome, and it follows the outcome's
-// own last-write-wins semantics -- an end that records another outcome with
-// no cause clears it -- so a row never keeps claiming a block its outcome
-// no longer reports (KAN-510).
+// DispatchEnd closes a dispatch: the row is begun while it runs so harvested usage
+// has a window, and is named by SessionToken and Key since a lost begin response
+// returns no seq. A zero EndedAt is stamped on close; an open window claims later usage.
+// A non-empty AgentID overwrites begin's; an empty one leaves it. Cause (`environment`,
+// `test-failure`, `missing-fixture`) goes with `blocked`; an end without one clears it.
 type DispatchEnd struct {
 	SessionToken string `json:"sessionToken"`
 	Key          string `json:"key"`
@@ -175,30 +81,15 @@ type DispatchEnd struct {
 	AgentID   string    `json:"agentId,omitempty"`
 	// ReEnd lets EndDispatch overwrite a closed row's ended_at. Only
 	// api.ApplyDispatchEndAt sets it, on its transcript restamp; no HTTP
-	// body can (kan-1044 self-review, F1-a).
+	// body can.
 	ReEnd bool `json:"-"`
 }
 
-// Finding is one review-panel finding. Ref is unique per change, not per
-// round: a fix round updates the row's Status in place, so a change's
-// findings never accumulate a second row for the same reference.
-//
-// DispatchSeq names the dispatch that raised the finding, by that
-// dispatch's Seq within the same change -- the identifier a caller has,
-// where the store's own row id is not. It is nil for a finding no single
-// dispatch raised, which is a legitimate case rather than a missing value.
-//
-// Category is the structured deferral category (`doc-only`, `pre-existing`,
-// `cosmetic`, `coverage-gap`, `out-of-scope`, `other`) that rides beside a
-// `deferred <reason>` status, kept for the historical rows and migration
-// 0025 that carry it -- nothing is deferred now (KAN-862). It is empty for every other status and
-// for deferrals recorded without naming one -- absence, never a guessed
-// word.
-//
-// TaskID is the task id from the tasks.md heading whose commit the
-// finding's location falls in, as Dispatch.TaskID means it -- what keeps
-// panel yield attributable per task. It is empty for a finding spanning
-// tasks or falling in none.
+// Finding is one review-panel finding. Ref is unique per change, so a fix
+// updates Status in place. DispatchSeq is the raising dispatch's Seq, nil when none.
+// Category is a deferral category on historical `deferred <reason>` rows, else empty.
+// TaskID is the tasks.md task whose commit holds the location, empty when the
+// finding spans tasks or falls in none.
 type Finding struct {
 	Ref         string `json:"ref"`
 	DispatchSeq *int   `json:"dispatchSeq,omitempty"`
@@ -231,8 +122,8 @@ var (
 	IssueKey      = regexp.MustCompile(`^[A-Z][A-Z0-9]*-[0-9]+$`)
 )
 
-// SelfReviewFinding is one self-review finding and its outcome
-// (KAN-875). Disposition is the closed set fixed/filed/declined/noted/suggested; Ref is the
+// SelfReviewFinding is one self-review finding and its outcome.
+// Disposition is the closed set fixed/filed/declined/noted/suggested; Ref is the
 // landed sha for fixed, the issue key for filed and empty for declined and
 // noted. A noted row is read only: the store refuses to record one.
 type SelfReviewFinding struct {
@@ -274,17 +165,9 @@ func SplitFiles(list string) []string {
 	return out
 }
 
-// Pass is one pass-log entry the panel's parent records as it happens --
-// the roster and reduction verdicts, the diff-size figures, the re-run
-// decisions, the fix pass's agents-ran/why/diff-path facts. Before
-// KAN-331 these lived only in a hand-written
-// panel file and died with the worktree; they
-// are rows now, and the rendered panel record is the pass log.
-//
-// Round mirrors Finding.Round: 0 for the initial panel's entries, 1..n
-// for a fix round's. Note is the line verbatim -- the parent's own words,
-// carried through the renderer's line flattening like every other
-// externally-authored text.
+// Pass is one pass-log entry the panel's parent records as it happens. Round is as
+// Finding.Round: 0 for the initial panel, 1..n after fixes. Note is the parent's
+// line verbatim.
 type Pass struct {
 	ID    int64  `json:"id"`
 	Round int    `json:"round"`
@@ -327,18 +210,10 @@ func CostReason(d Dispatch) string {
 	return reasonNotMeasured
 }
 
-// GuardRun is one invocation of a flow-guard guard, as the binary itself
-// records it (0001_schema.sql): which guard, in which worktree, its raw
-// exit code, the binary's classification of that code, and how long it
-// took. It is written for every guard the binary dispatches, whether or not
-// the guard records a verdict of its own, so "which guards ever fire" has an
-// answer that does not depend on each guard remembering to record one.
-//
-// Outcome is one of GuardRunOutcomes. RecordedAt is the caller's own
-// timestamp, as Verdict.RecordedAt is. Reasons is the guard_runs.reasons
-// column (0001_schema.sql): the distinct reason ids the run
-// recorded, in first-seen order; nil (stored NULL) on a clear run and on a
-// post from a binary that predates the column.
+// GuardRun is one invocation of a flow-guard guard, recorded by the binary for every
+// guard it dispatches. Outcome is one of GuardRunOutcomes. RecordedAt is the
+// caller's timestamp. Reasons are the distinct reason ids in first-seen order, nil
+// on a clear run and on posts from older binaries.
 type GuardRun struct {
 	ID         int64     `json:"id"`
 	Guard      string    `json:"guard"`
@@ -370,13 +245,10 @@ type HeadlessCall struct {
 // set 0001_schema.sql's CHECK constraint enforces.
 var GuardRunOutcomes = []string{"clear", "fired", "cannot-answer"}
 
-// GuardHelpers names the flow-guard commands that are helpers, not guards.
-// Their non-zero exits are recorded in guard_runs as fires, but they refuse
-// nothing, so the flow-health guard-health view leaves them out at read
-// time. TestGuardHelpersAreRegistryKeys pins every entry to guard.Registry.
-// The set lives here because the store and flow-guard both import records,
-// where importing guard into flowd would pull every guard's init into the
-// daemon (decision guard-helpers-in-records).
+// GuardHelpers names the flow-guard commands that are helpers, not guards: their
+// non-zero exits refuse nothing, so guard-health leaves them out at read time.
+// TestGuardHelpersAreRegistryKeys pins each to guard.Registry. It lives here because
+// importing guard into flowd would pull every guard's init into the daemon.
 var GuardHelpers = []string{
 	"hook",
 	"integrate-change",
@@ -393,7 +265,7 @@ var GuardHelpers = []string{
 }
 
 // RequestBegin is the opening half of one /flow-interactive request's
-// record (KAN-1061): `flow record request begin`. It is an upsert by the
+// record: `flow record request begin`. It is an upsert by the
 // change and N -- an empty Title or BrainstormReason leaves the stored
 // value, and the stored receipt is kept from the first write. ReceivedAt
 // is the instant the CLI stamped; nil is stamped by the store.

@@ -8,7 +8,7 @@ import (
 )
 
 // StageCompleted reports whether project/change holds a run of stage that
-// ended completed (KAN-1073). An unreachable or untrustworthy store is
+// ended completed. An unreachable or untrustworthy store is
 // ErrUnavailable.
 func (c *Client) StageCompleted(ctx context.Context, project, change, stage string) (bool, error) {
 	u := c.baseURL + "/api/v1/stages/" + url.PathEscape(project) + "/" + url.PathEscape(change) + "/" + url.PathEscape(stage) + "/completed"

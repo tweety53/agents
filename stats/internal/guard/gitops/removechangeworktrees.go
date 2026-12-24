@@ -16,61 +16,48 @@ import (
 //
 // Usage: flow-guard remove-change-worktrees <repo> <name>
 //
-// The worktrees are the ones `git -C <repo> worktree list --porcelain` lists on
-// refs/heads/flow/<name>, plus every throwaway copy of one, detached or on
-// its own flow-copy/ branch (`<worktree>-mutation-<round>`), and every task worktree on a
-// `<name>-t<id>` branch. Every `<name>-t<id>` branch is deleted (-D) once the worktrees are gone. A listed worktree whose directory is gone is
-// already removed: success, its registration pruned.
+// The worktrees are those `git worktree list --porcelain` lists on
+// refs/heads/flow/<name>, plus every throwaway copy (`<worktree>-mutation-<round>`,
+// detached or on its flow-copy/ branch) and every `<name>-t<id>` task worktree.
+// A listed worktree whose directory is gone is success, its registration pruned.
 //
-// First the save gate: an apply worktree holding a file `flow change save`
-// keeps — tasks.md, plan.md or self-review-context.md under
-// .flow/changes/<name>/, each gitignored and so the only copy — is refused, exit 1, with
-// "flow change save <name> has not run" when flowd holds no saved copy of that
-// file for that worktree's project (`flow change file`); flowd unreachable is
-// exit 2.
+// First the save gate: a worktree holding tasks.md, plan.md or
+// self-review-context.md under .flow/changes/<name>/ (gitignored, so the only
+// copy) with no copy saved in flowd is refused, exit 1, "flow change save <name>
+// has not run"; flowd unreachable is exit 2.
 //
-// In order, never removing anything before every check has passed:
-//   checks 1-3 on each apply worktree — no uncommitted tracked change; no
-//     untracked, unignored file; no commit that exists only here (the base
-//     resolved fresh for THIS worktree, in-process as flow-guard resolve-base-branch
-//     --no-fetch does: integrate-change cleanup has just fetched). Ignored files go with `--force`, never asked about: everything
-//     the run needs was committed earlier in it.
-//   every process whose working directory lies inside one of them is stopped
+// Then, nothing removed before every check has passed:
+//   - checks 1-3 on each apply worktree: no uncommitted tracked change; no
+//     untracked, unignored file; no commit that exists only here. Ignored files
+//     are removed with it (`--force`), never asked about;
+//   - every process whose working directory lies inside one is stopped
 //     (`STOPPED: <pid> <worktree> — <command>` lines);
-//   `worktree remove --force` for each copy, then `branch -D
-//     flow-copy/<its last path element>` when that branch exists, then each
-//     apply worktree;
-//   `worktree prune`; `branch -d flow/<name>` (never -D) when it exists,
-//     its upstream first set to origin/<base> (the base check 3's
-//     resolve-base-branch printed; with every worktree already gone, the
-//     base recorded as branch.flow/<name>.flowBase, else origin/HEAD's)
-//     so -d judges against where the change landed, not a pruned
-//     origin/flow/<name> or the not-yet-refreshed main checkout; a
-//     refused -d puts the branch's previous upstream back, or unsets it
-//     when it had none;
-//   and `push origin --delete flow/<name>`, not gated on the local steps —
-//   a "remote ref does not exist" refusal is already gone, and prunes the
-//   stale tracking ref with `fetch --prune`.
+//   - copies, their flow-copy/ branches and apply worktrees are removed, then
+//     `worktree prune`, `branch -D` of every `<name>-t<id>` branch, and
+//     `branch -d flow/<name>` (never -D), judged against origin/<base>; a
+//     refused -d restores the branch's previous upstream;
+//   - `push origin --delete flow/<name>`, not gated on the local steps; "remote
+//     ref does not exist" is already gone, and prunes the stale tracking ref.
 //
 // Prints to stdout, one line each:
-//   REFUSED: <worktree> — check <n>: <reason>   a check failed (gate)
-//   REMOVED: <worktree> | <worktree> — already gone | flow/<name>
-//   REFUSED: <worktree> — git worktree remove: <git's message>
-//   REFUSED: flow/<name> — git branch -d: <git's message>
-//   REMOTE-DELETED: origin/flow/<name>
-//   REMOTE-GONE: origin/flow/<name>
-//   REMOTE-REFUSED: origin/flow/<name> — <git's message>
+//
+//	REFUSED: <worktree> — check <n>: <reason>   a check failed (gate)
+//	REMOVED: <worktree> | <worktree> — already gone | <branch>
+//	REFUSED: <worktree> — git worktree remove: <git's message>
+//	REFUSED: <branch> — git branch -d|-D: <git's message>
+//	REMOTE-DELETED: origin/flow/<name>
+//	REMOTE-GONE: origin/flow/<name>
+//	REMOTE-REFUSED: origin/flow/<name> — <git's message>
 //
 // Exit 0 every check passed and every removal succeeded (whatever the REMOTE-*
-// line says — it is reported); 1 the save gate or a check failed — nothing
-// removed — or a removal failed — its entry stays in the change record's
-// `worktrees`; 2 cannot answer, with NOTHING on stdout: a usage error, a name
-// that is not a plain change name, a <repo> that is not a git repository, its
-// worktree list unreadable, or flowd unreachable at the save gate.
+// line says); 1 the save gate or a check failed — nothing removed — or a removal
+// failed — its entry stays in the change record's `worktrees`; 2 cannot answer,
+// NOTHING on stdout: usage, a name that is not a plain change name, <repo> not a
+// git repository, its worktree list unreadable, or flowd unreachable at the save
+// gate.
 
 // RemoveChangeWorktrees is the post-landing worktree cleanup, called in process
-// by integrate-change cleanup (no Registry key names it): the comment above is
-// the contract.
+// by integrate-change cleanup (no Registry key names it).
 func RemoveChangeWorktrees(args []string, env core.Env, stdout, stderr io.Writer) int {
 	refuse := func(id, format string, a ...any) int {
 		core.Reason(env, id)
@@ -107,11 +94,9 @@ func RemoveChangeWorktrees(args []string, env core.Env, stdout, stderr io.Writer
 		}
 	}
 
-	// The save gate (KAN-1073): the change directory is gitignored,
-	// so a worktree holding the plan or the self-review bundle holds its only
-	// copy until `flow change save` keeps it in flowd
-	// (cmd/flow/change.go's changeSavedFiles). Refused before anything else
-	// when flowd holds none of a file the worktree holds.
+	// The save gate: the change directory is gitignored, so a worktree holds the
+	// only copy of its plan and self-review bundle until `flow change save` keeps
+	// them in flowd. Refused before anything else.
 	for _, wt := range wts {
 		for _, f := range []string{"tasks.md", "plan.md", "self-review-context.md"} {
 			if !core.IsFile(core.ChangeRoot(wt, name) + "/" + f) {
@@ -195,14 +180,10 @@ func RemoveChangeWorktrees(args []string, env core.Env, stdout, stderr io.Writer
 	}
 	branch := core.ChangeBranch(name)
 	if git("-C", repo, "show-ref", "--verify", "--quiet", "refs/heads/"+branch).Code == 0 {
-		// -d judges against the branch's upstream, else the main checkout's
-		// HEAD — which run 2 refreshes only after cleanup, and which a forge
-		// merge never moved. Pointing the upstream at origin/<base> first
-		// makes -d judge against where the change landed, even after the
-		// forge deleted origin/flow/<name> and a prune removed its ref.
-		// With every worktree already gone there is no checkout of the branch
-		// for resolve-base-branch to read: the base recorded on the branch,
-		// else origin/HEAD's, stands in.
+		// -d judges against the branch's upstream, else the main checkout's HEAD,
+		// which is refreshed only after cleanup; point the upstream at origin/<base>
+		// so it judges where the change landed. With every worktree gone, use the
+		// base recorded on the branch, else origin/HEAD's.
 		if upstream == "" {
 			upstream, _ = core.Trimmed(git("-C", repo, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"))
 			if base := RecordedBase(func(a ...string) (string, bool) { return core.Trimmed(git(a...)) }, repo, branch); base != "" {

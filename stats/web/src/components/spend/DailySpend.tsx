@@ -1,17 +1,8 @@
-// Spend over time at Grain Day -- "which day cost how much": the phases per
-// 24-hour day, the days starting at the client's local midnight. The Range
-// control picks 7 or 14 days, stepped earlier and later by its own length,
-// never past now. Below the days, each weekday's mean
-// from one daily-costs fetch over the whole recorded span, so it does not move
-// with Range. Each bar carries the quota % that day used and the day's dollars
-// per 1 % of quota, derived from the hourly weekly-quota snapshots
-// `flow quota snapshot` stores: the sum of each snapshot's step against a
-// running peak, the highest reading since the last reset. A reading above the
-// peak steps by the part above it; one below half the peak is a new quota week
-// and steps by itself; any other lower reading is a stale session's jitter and
-// steps by 0, leaving the peak. A day with no snapshot, or whose day before has
-// none, shows no note. A Project chip narrows the days and the weekday means;
-// quota is the account's, so its figures keep the account's dollars.
+// Spend over time at Grain Day: phases per 24-hour day from the client's local midnight; weekday means over the whole recorded span, so Range does not move them.
+// A bar's quota % sums each `flow quota snapshot` step against a running peak (highest reading since the last reset): above the peak steps by the excess.
+// Below half the peak is a new quota week and steps by itself; any other lower reading is a stale session's jitter and adds nothing, keeping the peak.
+// A day with no snapshot, or whose day before has none, shows no note.
+// Project chips narrow the days and means; quota is the account's, so its figures keep the account's dollars.
 import { useEffect, useState, type ReactNode } from "react";
 import { getQuotaSnapshots, type QuotaSnapshot, type WeeklyCostPoint } from "../../api";
 import { formatUsd } from "../../format";

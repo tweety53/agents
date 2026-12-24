@@ -2,10 +2,9 @@ package store
 
 import "testing"
 
-// TestPoolConfigHonoursPoolMaxConns pins decision test-pool-size
-// (KAN-1124): a DSN's pool_max_conns sizes the pool, in either DSN form;
-// absent, the pool keeps _maxConns; MinConns never exceeds MaxConns; and
-// jit stays off whatever the DSN says about the pool.
+// TestPoolConfigHonoursPoolMaxConns pins that a DSN's pool_max_conns sizes the
+// pool in either DSN form; absent, the pool keeps _maxConns; MinConns never
+// exceeds MaxConns; and jit stays off.
 func TestPoolConfigHonoursPoolMaxConns(t *testing.T) {
 	t.Parallel()
 	const url = "postgres://u:p@localhost:5433/x?sslmode=disable"

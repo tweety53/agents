@@ -1,19 +1,7 @@
 package stages
 
-// SyntheticChangeUpdatedBy is the store's sentinel value for a change row
-// that a stage mark's begin handler bootstraps only to give an
-// otherwise-unknown mark somewhere to attach -- never a value a real
-// `state set` writes, so a record carrying it is immediately recognisable
-// as "nobody ever ran /flow for this".
-//
-// It lives in package stages, not because both sides happen to import
-// stages already, but because it exists only in service of a stage mark:
-// the daemon's bootstrap path (internal/api/stages.go) writes it exactly
-// when a mark's begin handler has no real change row to attach to, and the
-// CLI (cmd/flow/state.go) reads it back to decide whether `state get`
-// should report `"synthetic": true`. That is a producer/consumer pair
-// agreeing on one sentinel, which is what this package's constants section
-// (see the package doc in names.go) is for -- keeping it here means the
-// daemon's writer and the CLI's reader can never drift onto two copies of
-// the same literal.
+// SyntheticChangeUpdatedBy marks a change row a stage mark's begin handler
+// bootstrapped (internal/api/stages.go) only so the mark has somewhere to attach;
+// no real `state set` writes it. The CLI (cmd/flow/state.go) reads it back to
+// report `"synthetic": true` from `state get`.
 const SyntheticChangeUpdatedBy = "flow stage begin (synthetic)"

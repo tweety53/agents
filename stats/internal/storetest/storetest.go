@@ -1,22 +1,10 @@
 // Package storetest gives tests a throwaway, migrated database on the
 // flow-postgres compose stack. It is imported by _test.go files only.
 //
-// A migrated database is a copy of one template database the package
-// process migrates once, never a fresh database migrated per test. Migrating
-// per test was the contention the suite flaked on: every test of every
-// package under `go test ./...` ran all of internal/store's migrations --
-// one transaction and one commit flush each -- against the one shared
-// server, and under that load a 3-second setup deadline ran out mid
-// migration ("run migrations: ... timeout: context deadline exceeded").
-// CREATE DATABASE ... TEMPLATE copies the migrated files instead, so a test
-// pays one database copy and the server sees one migration run per
-// package process.
-//
-// Setup work -- creating, migrating, copying, opening and dropping
-// databases -- carries no wall-clock bound: how long it takes depends on
-// server load the test does not control, so any fixed deadline races it.
-// Only the reachability probe is bounded, by reachTimeout; a hang in the
-// work falls to `go test -timeout`, which reports it with a goroutine dump.
+// A database is a copy of one template migrated once per package process, since
+// migrating per test overloaded the shared server. Setup work has no wall-clock
+// bound, as load decides its length; only the reachability probe is bounded
+// (reachTimeout), and `go test -timeout` catches hangs.
 package storetest
 
 import (
@@ -75,22 +63,13 @@ var (
 	unreachable  error
 )
 
-// Main runs the package's tests, then drops the template, if a test built
-// one, every test database this process created whose cleanup drop failed,
-// and what earlier processes left when they were killed, panicked or hit
-// `go test -timeout` before reaching this point. A failed drop is only
-// logged; the result is always the tests' own.
-//
-// Databases are matched by the PID in their name, which is unique only within
-// one PID namespace. With FLOW_STATS_ADMIN_DSN set, the server may be shared
-// with other namespaces, so only this process's own databases are dropped.
-// That guards one direction only, as it reads this process's environment: a
-// run with it unset still sweeps every PID missing here, including the live
-// databases of a container or VM run reaching the same server through it.
-// Two runs in separate namespaces holding one PID could also collide.
-//
-// Every package calling NewStore, NewMigratedDatabase or NewDatabase calls
-// it from TestMain: `os.Exit(storetest.Main(m))`.
+// Main runs the tests, then drops the template, this process's leftover test
+// databases and those of dead processes; a failed drop is only logged.
+// Databases are matched by PID, unique only within one PID namespace: with
+// FLOW_STATS_ADMIN_DSN set only this process's own are dropped, but a run with it
+// unset can still sweep live databases of a container or VM on the same server.
+// Every package using NewStore, NewMigratedDatabase or NewDatabase calls it from
+// TestMain: `os.Exit(storetest.Main(m))`.
 func Main(m *testing.M) int {
 	code := m.Run()
 	sweep := os.Getenv("FLOW_STATS_ADMIN_DSN") == ""
@@ -196,12 +175,9 @@ func NewStore(t testing.TB) *store.Store {
 	return st
 }
 
-// withTestPoolSize asks store.Open for a 2-connection pool through the
-// DSN's pool_max_conns, in either DSN form (KAN-1124, decision
-// test-pool-size): 3-4 packages x 4 parallel tests x (2 + 1 admin) is about
-// 48 connections, under the server's 100. Only NewStore applies it: DSN,
-// NewDatabase and NewMigratedDatabase hand their DSNs to pgx.Connect too,
-// which would send pool_max_conns to the server as a runtime parameter.
+// withTestPoolSize asks store.Open for a 2-connection pool, keeping parallel
+// packages under the server's 100 connections. Only NewStore applies it: the other
+// DSNs reach pgx.Connect, which would send pool_max_conns to the server.
 func withTestPoolSize(dsn string) string {
 	const param = "pool_max_conns=2"
 	switch {
@@ -327,21 +303,9 @@ var errEmptyDSN = errors.New("storetest: base DSN is empty")
 // forDatabase's refusal below).
 var dbnameKeyword = regexp.MustCompile(`(^|\s)dbname=([^\s]*)`)
 
-// forDatabase returns base with its database changed to dbName.
-//
-// It accepts both connection-string forms libpq accepts:
-//
-//   - a URL, `postgres://user:pass@host:port/dbname?params`, where the database
-//     is the path and everything else -- credentials, host, port, query -- is
-//     preserved exactly, including a query value that itself contains a slash;
-//   - a keyword string, `host=... dbname=... sslmode=...`, where only the
-//     `dbname` keyword's value is replaced.
-//
-// It returns an error rather than a best-effort string when it cannot do that
-// safely: an empty base, a base it cannot parse, or a keyword string carrying a
-// single-quoted or escaped `dbname` value, which this package deliberately does
-// not try to rewrite. Returning a wrong DSN is worse than refusing, because the
-// caller connects to it and reports whatever that connection says.
+// forDatabase returns base with its database changed to dbName, for URL or
+// keyword DSNs, preserving everything else. It errors on an empty or unparseable
+// base or a quoted or escaped keyword `dbname`: a wrong DSN is worse than none.
 func forDatabase(base, dbName string) (string, error) {
 	if strings.TrimSpace(base) == "" {
 		return "", errEmptyDSN
@@ -370,15 +334,8 @@ func forDatabase(base, dbName string) (string, error) {
 	return u.String(), nil
 }
 
-// rewriteKeywordDBName replaces the value of the first `dbname` keyword that is
-// not itself inside a quoted value.
-//
-// Quote position is what distinguishes the two cases the panel found. A quote
-// belonging to some OTHER keyword (`options='-c search_path=a/b'`) must not stop
-// the rewrite; a `dbname=` appearing INSIDE such a quoted value
-// (`application_name='x dbname=y' dbname=real`) must not be mistaken for the
-// real one. Both are decided by whether an odd number of quotes precedes the
-// match, so both fall out of one rule rather than two special cases.
+// rewriteKeywordDBName replaces the first `dbname` value not inside a quoted
+// value, told by whether an odd number of quotes precedes the match.
 func rewriteKeywordDBName(base, dbName string) (string, error) {
 	for _, m := range dbnameKeyword.FindAllStringSubmatchIndex(base, -1) {
 		start, valStart, valEnd := m[0], m[4], m[5]

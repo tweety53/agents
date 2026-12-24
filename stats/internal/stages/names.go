@@ -1,23 +1,7 @@
-// Package stages holds the documented stage vocabulary for every flow
-// pipeline command -- the keys a `flow stage begin`/`stage end` mark is
-// allowed to carry -- plus the small set of constants the daemon and the
-// CLI must agree on to interpret a stage mark's effects, such as
-// SyntheticChangeUpdatedBy (synthetic.go). Those constants are not stage
-// vocabulary themselves, but they exist only because a stage mark does,
-// and one package for both keeps the daemon's writer and the CLI's reader
-// from ever drifting onto two copies of the same literal.
-//
-// The vocabulary is authored here.
-//
-// A stage has two identifiers that deliberately do different jobs:
-//
-//   - Key is what a mark carries, what the store groups by, and what never
-//     changes. It is declared here, never derived from Name -- a key
-//     slugified from the name would change every time the name is
-//     reworded, which defeats the entire reason a key exists.
-//   - Name is prose for a human reading a dashboard or a mark's rejection
-//     message. It may be reworded freely without splitting a stage's
-//     recorded history, because nothing is ever keyed on it.
+// Package stages holds the documented stage vocabulary of the flow pipeline commands,
+// authored here, plus the constants the daemon and CLI share to interpret stage marks.
+// A stage's Key is what marks carry and the store groups by: declared, never derived
+// from Name, and never changed. Name is prose for humans and may be reworded freely.
 package stages
 
 import (
@@ -55,11 +39,8 @@ var Table = []Stage{
 	{Key: "flow.cleanup", Name: "Cleanup (run 2) ▸", Commands: []Command{Flow, FlowInteractive}},
 }
 
-// byKey indexes Table by Key. byCommand indexes Table by every command that
-// runs each stage, preserving Table's row order within each command's
-// slice. Both are built once, from the literal Table above, and panic on a
-// duplicate key: a duplicate is not a state this package can recover from
-// meaningfully, since it would silently merge two different stages in
+// byKey indexes Table by Key, byCommand by each command running a stage, in Table
+// order. Both panic on a duplicate key, which would silently merge two stages in
 // every statistic.
 var (
 	byKey     map[string]Stage

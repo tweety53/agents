@@ -22,8 +22,8 @@ type policyWire struct {
 }
 
 // PolicyTable reads every role's pairs through `flow policy get` -- flowd's
-// store, or the CLI's last-good cache when flowd is down (decision
-// policy-cache) -- as one row per role, its base pairs. No answer at all is an error naming flowd and the cache.
+// store, or the CLI's last-good cache when flowd is down -- as one row per
+// role, its base pairs. No answer at all is an error naming flowd and the cache.
 func PolicyTable(env Env) (map[string][]PolicyRow, error) {
 	out, errb, rc := Flow(env, false, "policy", "get")
 	var wire map[string]policyWire

@@ -24,12 +24,8 @@ type RecordWriter interface {
 	UpsertFinding(ctx context.Context, projectKey, change string, in records.Finding) (records.Finding, bool, error)
 	SetFindingStatus(ctx context.Context, projectKey, change, ref, status string) error
 
-	// RecordDecision and ListDecisions carry one run's dynamic decision --
-	// the whole `## Decision` block a plan return appends -- the same way
-	// the four methods above carry a dispatch or a finding: RecordDecision
-	// sits here beside the dispatch and finding writes, and ListDecisions
-	// stays beside it rather than splitting the pair across two interfaces
-	// for no caller's benefit.
+	// RecordDecision and ListDecisions carry one run's dynamic decision, the
+	// whole `## Decision` block a plan return appends.
 	RecordDecision(ctx context.Context, projectKey, change string, in records.Decision) (records.Decision, bool, error)
 	ListDecisions(ctx context.Context, projectKey, change string) ([]records.Decision, error)
 
@@ -37,46 +33,34 @@ type RecordWriter interface {
 }
 
 // RecordStore is the store dependency the run-record endpoints need,
-// defined here at the consumer per go-interface-design -- exactly the
-// methods recordHandler calls, so a test needs no database. It is
-// RecordWriter plus the one read the routes add.
-//
-// store.MergeDispatchMetrics is deliberately absent: it is the harvester's
-// way into a dispatch row, not a route, and an interface naming a method
-// no handler in this package calls would be an interface its own fake has
-// to stub out for nothing.
+// defined at the consumer: RecordWriter plus the reads and writes the routes
+// add. store.MergeDispatchMetrics is deliberately absent: it is the
+// harvester's way into a dispatch row, not a route.
 type RecordStore interface {
 	RecordWriter
 	RunRecord(ctx context.Context, projectKey, change string) (records.Run, error)
 
-	// StageCompleted is the stage-completed read the self-review bundle
-	// handler calls, on RecordStore because the handler is wired with the same store value
-	// as the record routes: it tells the assembler whether a flow.review stage run
-	// completed for the change, the fact behind the bundle's
-	// records-loss note (KAN-621).
+	// StageCompleted tells the self-review bundle assembler whether a flow.review
+	// stage run completed for the change, the fact behind the bundle's
+	// records-loss note.
 	StageCompleted(ctx context.Context, projectKey, change, stage string) (bool, error)
 
-	// RecordSelfReviewFinding and ListSelfReviewFindings are KAN-875's
-	// self-review outcome rows, on RecordStore for the reason the hazard
-	// methods state above.
+	// RecordSelfReviewFinding and ListSelfReviewFindings are the self-review
+	// outcome rows.
 	RecordSelfReviewFinding(ctx context.Context, projectKey string, in records.SelfReviewFinding) (records.SelfReviewFinding, error)
 	ListSelfReviewFindings(ctx context.Context, projectKey, change string) ([]records.SelfReviewFinding, error)
 	GetSelfReviewFinding(ctx context.Context, projectKey string, id int64) (records.SelfReviewFinding, error)
 	ReviewSelfReviewFinding(ctx context.Context, projectKey string, id int64, status, reason string) error
 
-	// BeginRequest, EndRequest and ListRequests are KAN-1061's
-	// /flow-interactive request rows, written through
-	// ApplyRequestBegin/ApplyRequestEnd against this interface.
+	// BeginRequest, EndRequest and ListRequests are the /flow-interactive request
+	// rows, written through ApplyRequestBegin/ApplyRequestEnd.
 	BeginRequest(ctx context.Context, projectKey, change string, in records.RequestBegin) (records.Request, error)
 	EndRequest(ctx context.Context, projectKey, change string, in records.RequestEnd) (records.Request, error)
 	ListRequests(ctx context.Context, projectKey, change string) ([]records.Request, error)
 
-	// ProjectRoots is the registered-checkouts read the projects
-	// handler calls -- on RecordStore because it is wired with the same store value as the
-	// record routes:
-	// the handler is wired with the same store value as the record routes,
-	// and the projects table is the store's one answer to where this
-	// machine's repositories live.
+	// ProjectRoots is the registered-checkouts read of the projects handler: the
+	// projects table is the store's one answer to where this machine's
+	// repositories live.
 	ProjectRoots(ctx context.Context) ([]store.ProjectRoot, error)
 }
 
@@ -84,25 +68,16 @@ type RecordStore interface {
 // real store satisfies the interface this package actually depends on.
 var _ RecordStore = (*store.Store)(nil)
 
-// ErrInvalidRecord is what the ApplyRecord* functions return when a record
-// is missing a field the row cannot be read without. It is a caller
-// mistake, not a store failure: the delta spec's "the daemon refuses the
-// request" scenario, which the route answers 400 for, since a body refused
-// on these grounds is refused identically forever.
-//
-// It deliberately does not cover the checks cmd/flow makes for itself --
-// a session token carrying a shell substitution. Those are the spec's
-// *first* kind of caller mistake, judged before any network call. It does
-// cover a dispatch role absent from the roles table (role_pairs) and a key
-// its role does not allow, which ApplyDispatchRecord refuses.
+// ErrInvalidRecord is what the ApplyRecord* functions return for a caller
+// mistake, not a store failure; the route answers 400, since such a body is
+// refused identically forever. It covers missing required fields, and a
+// dispatch role absent from the roles table (role_pairs) or a key its role
+// does not allow. cmd/flow makes its own checks before any network call.
 var ErrInvalidRecord = errors.New("api: invalid record")
 
-// ApplyDispatchRecord records one dispatch against rw, refusing a record
-// whose required fields are empty before the store is touched at all.
-//
-// The checks are not a stylistic preference: 0001_schema.sql makes these
-// columns NOT NULL, and an empty string satisfies NOT NULL, so a write that
-// skipped them would insert a row with an empty role and report success.
+// ApplyDispatchRecord records one dispatch against rw, refusing empty required
+// fields before the store is touched: the columns are NOT NULL, which an empty
+// string satisfies, so the insert would report success.
 func ApplyDispatchRecord(ctx context.Context, rw RecordWriter, projectKey, change string, in records.Dispatch) (records.Dispatch, error) {
 	if in.Role == "" || in.Model == "" {
 		return records.Dispatch{}, fmt.Errorf("%w: role and model are both required: a dispatch row records what ran and on what", ErrInvalidRecord)
@@ -123,27 +98,17 @@ func ApplyDispatchRecord(ctx context.Context, rw RecordWriter, projectKey, chang
 		in.TaskID = key.TaskID
 	}
 	if in.StartedAt.IsZero() {
-		// The caller-typed instant was an agent's approximation of the
-		// clock (KAN-324), so a zero startedAt is stamped here, at the
-		// moment the row is written, rather than refused: this daemon's
-		// clock is the one the transcript attribution shares. A SUPPLIED
-		// instant is kept exactly as it arrived.
+		// A zero startedAt is stamped by this daemon's clock, the one transcript
+		// attribution shares; a supplied instant is kept exactly as it arrived.
 		in.StartedAt = time.Now()
 	}
 	return rw.RecordDispatch(ctx, projectKey, change, in)
 }
 
-// ApplyDispatchEnd closes one dispatch against rw, refusing a record that
-// cannot name the row it closes before the store is touched at all.
-//
-// The session token and the key are both required because together they
-// ARE the row's name: the caller has no seq to close by, since a `begin`
-// whose response was lost never returned one. A zero end instant is NOT
-// refused: it is stamped here, at the moment the row is closed, the same
-// daemon-side rule ApplyDispatchRecord applies to startedAt (KAN-324) --
-// leaving ended_at NULL is exactly the open window this half of the pair
-// was added to close, so a body without one is stamped rather than let
-// through to do nothing. A SUPPLIED instant is kept exactly as it arrived.
+// ApplyDispatchEnd closes one dispatch against rw. The session token and key
+// are both required: together they name the row (a begin whose response was
+// lost returned no seq). A zero end instant is stamped by the daemon, since a
+// NULL ended_at leaves the window open; a supplied one is kept as it arrived.
 func ApplyDispatchEnd(ctx context.Context, rw RecordWriter, projectKey, change string, in records.DispatchEnd) (records.Dispatch, error) {
 	if in.SessionToken == "" || in.Key == "" {
 		return records.Dispatch{}, fmt.Errorf("%w: sessionToken and key are both required: together they name the dispatch being closed", ErrInvalidRecord)
@@ -184,12 +149,9 @@ func ApplyFindingRecord(ctx context.Context, rw RecordWriter, projectKey, change
 	return rw.UpsertFinding(ctx, projectKey, change, in)
 }
 
-// ApplyDecisionRecord records one run's dynamic decision against rw,
-// refusing a record whose session token or decision body is empty before
-// the store is touched. It reports whether the write inserted a row,
-// exactly as ApplyFindingRecord does -- what the route turns into 201
-// versus 200. See ApplyDispatchRecord for why the checks live here rather
-// than in the handler.
+// ApplyDecisionRecord records one run's dynamic decision against rw, refusing
+// an empty session token or decision body before the store is touched. It
+// reports whether the write inserted a row (201 versus 200).
 func ApplyDecisionRecord(ctx context.Context, rw RecordWriter, projectKey, change string, in records.Decision) (records.Decision, bool, error) {
 	if in.SessionToken == "" || len(in.Decision) == 0 {
 		return records.Decision{}, false, fmt.Errorf("%w: sessionToken and decision are both required", ErrInvalidRecord)
@@ -198,10 +160,7 @@ func ApplyDecisionRecord(ctx context.Context, rw RecordWriter, projectKey, chang
 }
 
 // ApplyPassRecord records one panel pass-log entry against rw, refusing an
-// empty note before the store is touched. Round carries no check: 0 is the
-// initial panel and a meaningful value, the same shape Finding.Round
-// already takes. See ApplyDispatchRecord for why the checks live here
-// rather than in the handler.
+// empty note. Round carries no check: 0 is the initial panel.
 func ApplyPassRecord(ctx context.Context, rw RecordWriter, projectKey, change string, in records.Pass) (records.Pass, error) {
 	if in.Note == "" {
 		return records.Pass{}, fmt.Errorf("%w: note is required: a pass entry with no line records nothing", ErrInvalidRecord)
@@ -211,13 +170,9 @@ func ApplyPassRecord(ctx context.Context, rw RecordWriter, projectKey, change st
 
 // ApplyFindingStatus rewrites one finding's status against rw.
 //
-// ref is deliberately not checked for emptiness, where status is: an empty
-// ref is already answered correctly one layer down, by an UPDATE that
-// matches zero rows and reports store.ErrFindingNotFound -- a 404 on the
-// route. A check here would move that
-// answer without improving it. An empty *status* has no such backstop: the
-// column is NOT NULL, which an empty string satisfies, so it would be
-// written.
+// An empty ref is not checked here: it matches no row and reports
+// store.ErrFindingNotFound (404). An empty status is refused, since the NOT
+// NULL column would accept it.
 func ApplyFindingStatus(ctx context.Context, rw RecordWriter, projectKey, change, ref, status string) error {
 	if status == "" {
 		return fmt.Errorf("%w: status is required", ErrInvalidRecord)
@@ -225,18 +180,10 @@ func ApplyFindingStatus(ctx context.Context, rw RecordWriter, projectKey, change
 	return rw.SetFindingStatus(ctx, projectKey, change, ref, status)
 }
 
-// recordHandler serves the four run-record endpoints. Each is thin: decode
-// the wire shape, refuse a body that cannot identify what it describes,
-// and hand the typed record to the store.
+// recordHandler serves the run-record endpoints.
 //
-// The wire shapes are internal/records' own types rather than a second set
-// of request structs beside them. A dispatch and a finding cross four
-// components -- the CLI, this daemon, the store and the renderer -- as one
-// shape, and a per-layer copy of that shape would be four places to add a
-// field to instead of one. That is the opposite trade to stageBeginRequest,
-// which exists because a stage mark's wire form (an RFC 3339 string, a
-// client-supplied session token) genuinely differs from the typed mark the
-// store is handed.
+// The wire shapes are internal/records' own types: the CLI, this daemon, the
+// store and the renderer share one shape.
 type recordHandler struct {
 	store  RecordStore
 	logger *slog.Logger
@@ -251,25 +198,11 @@ type findingStatusRequest struct {
 	Status string `json:"status"`
 }
 
-// recordDispatch serves POST /api/v1/records/{project}/{change}/dispatches:
-// the OPENING half of a dispatch's record, written when the dispatch starts
-// rather than when it ends. See records.DispatchEnd for why the pair
-// exists at all -- in short, the harvester never re-reads past a committed
-// offset, so a row that appears only at close is invisible to every harvest
-// tick the dispatch ran through.
-//
-// It answers 201 whether the write inserted a row or matched one already
-// recorded under the same session token and key. Unlike a finding, whose
-// 201/200 split tells a fix round from the panel that first raised it,
-// nothing here needs to distinguish the two: the second write is a replay
-// of the first, describing the same dispatch, and reporting it as an
-// update would invite a caller to treat a duplicate delivery as a second
-// dispatch.
-//
-// The allocated seq and the row's own id come back on the response body,
-// because neither is knowable to the caller: the store allocates both, and
-// a caller that could not read them back would have to guess where in the
-// change's record its own dispatch landed.
+// recordDispatch serves POST /api/v1/records/{project}/{change}/dispatches,
+// the opening half of a dispatch's record, written at start: the harvester
+// never re-reads past a committed offset. It answers 201 whether the write
+// inserted a row or matched one under the same session token and key (a
+// replay), and returns the store-allocated seq and id.
 func (h *recordHandler) recordDispatch(w http.ResponseWriter, r *http.Request) {
 	project, change := r.PathValue("project"), r.PathValue("change")
 
@@ -282,11 +215,8 @@ func (h *recordHandler) recordDispatch(w http.ResponseWriter, r *http.Request) {
 	out, err := ApplyDispatchRecord(r.Context(), h.store, project, change, in)
 	if err != nil {
 		if errors.Is(err, ErrInvalidRecord) {
-			// A caller mistake, not a store failure: mapStoreError's
-			// generic default (500 "internal error") would both swallow
-			// the reason and tell internal/client the daemon is broken,
-			// which reports the store unreachable for a body that can
-			// never be accepted.
+			// A caller mistake: mapStoreError's 500 would swallow the reason and make
+			// internal/client report the store unreachable.
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
@@ -297,15 +227,10 @@ func (h *recordHandler) recordDispatch(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, out)
 }
 
-// endDispatch serves POST
-// /api/v1/records/{project}/{change}/dispatches/end: the CLOSING half,
-// naming its row by the session token and key its begin carried.
-//
-// It answers 200, not 201: the row already exists and this call changes
-// three of its columns. A key naming no row is a 404 through
-// mapStoreError's store.ErrDispatchNotFound case, which matters beyond
-// politeness -- internal/client reads a 500 as "the store is unavailable",
-// and a key naming no row is the caller's mistake, not an outage.
+// endDispatch serves POST /api/v1/records/{project}/{change}/dispatches/end,
+// naming its row by session token and key. It answers 200, not 201; a key
+// naming no row is a 404, since internal/client reads a 500 as "the store is
+// unavailable".
 func (h *recordHandler) endDispatch(w http.ResponseWriter, r *http.Request) {
 	project, change := r.PathValue("project"), r.PathValue("change")
 
@@ -328,14 +253,11 @@ func (h *recordHandler) endDispatch(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// agentEndOf answers the end instant a just-closed row takes from its own
-// agent's transcript: the instant that transcript last wrote, when the end
-// carried no -ended-at, the row carries a launched agent's id, and that
-// instant falls inside the row's window. A panel round closes its slots in
-// one call once every report exists, so the daemon's clock would give each
-// the round's last finish (kan-1019); the agent's own last record is its
-// finish (kan-1026's self-review: the parent derived it from report-file
-// mtimes in Bash).
+// agentEndOf answers the end instant a just-closed row takes from its agent's
+// last transcript write: only when the end carried no -ended-at, the row has
+// an agent id and that instant falls inside the row's window. A panel round
+// closes its slots in one call, so the daemon's clock would give each the
+// last finish.
 func agentEndOf(out records.Dispatch, err error, stamped bool, agentEnd func(agentID string) (time.Time, bool)) (time.Time, bool) {
 	if err != nil || !stamped || agentEnd == nil || out.AgentID == "" || out.EndedAt == nil {
 		return time.Time{}, false
@@ -379,14 +301,9 @@ func (h *recordHandler) recordFinding(w http.ResponseWriter, r *http.Request) {
 }
 
 // setFindingStatus serves PATCH
-// /api/v1/records/{project}/{change}/findings/{ref}: the one column a fix
-// round rewrites, and nothing else. It answers 204, since the caller
-// already holds everything the finding now says.
-//
-// A ref the change holds no finding under is a 404 rather than a 500 --
-// mapStoreError maps store.ErrFindingNotFound. That mapping is load
-// bearing beyond politeness: internal/client reads a 500 as the store
-// being unavailable, which would report a mistyped ref as an outage.
+// /api/v1/records/{project}/{change}/findings/{ref}: rewrites the status only
+// and answers 204. A ref the change holds no finding under is a 404, not a
+// 500, which internal/client would report as an outage.
 func (h *recordHandler) setFindingStatus(w http.ResponseWriter, r *http.Request) {
 	project, change, ref := r.PathValue("project"), r.PathValue("change"), r.PathValue("ref")
 
@@ -408,13 +325,9 @@ func (h *recordHandler) setFindingStatus(w http.ResponseWriter, r *http.Request)
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// recordDecision serves POST /api/v1/records/{project}/{change}/decisions:
-// one run's dynamic decision, the whole `## Decision` block a plan return
-// appends. It answers 201 when the write inserted and 200 when it
-// replaced a decision already recorded under the same session token --
-// the same split RecordFinding's route makes, since a resumed run
-// restating its own choice under the token it already holds is a replay,
-// never a second decision.
+// recordDecision serves POST /api/v1/records/{project}/{change}/decisions.
+// It answers 201 when the write inserted and 200 when it replaced a decision
+// recorded under the same session token (a resumed run's replay).
 func (h *recordHandler) recordDecision(w http.ResponseWriter, r *http.Request) {
 	project, change := r.PathValue("project"), r.PathValue("change")
 
@@ -457,9 +370,8 @@ func (h *recordHandler) listDecisions(w http.ResponseWriter, r *http.Request) {
 }
 
 // recordPass serves POST /api/v1/records/{project}/{change}/passes: one
-// pass-log entry of the review panel's record (KAN-331). Every insert is a
-// new row -- a pass entry is recorded once as the fact arises, and the
-// 201/200 split the upsert routes make has no meaning here.
+// pass-log entry of the review panel's record. Every insert is a new row, so
+// it answers 201 only.
 func (h *recordHandler) recordPass(w http.ResponseWriter, r *http.Request) {
 	project, change := r.PathValue("project"), r.PathValue("change")
 

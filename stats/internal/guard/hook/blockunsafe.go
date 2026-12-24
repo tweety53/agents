@@ -12,28 +12,24 @@ import (
 	"github.com/tweety53/agents/stats/internal/guard/core"
 )
 
-// flow-guard hook block-unsafe-commands — PreToolUse: a plain check that keeps agents out of a
-// repository's main checkout while it sits on its default branch, and off the stash and worktree
-// calls that reach across worktrees. It denies:
+// flow-guard hook block-unsafe-commands — PreToolUse: keeps agents out of a repository's main
+// checkout while it sits on its default branch, and off the stash and worktree calls that reach
+// across worktrees. It denies:
 //
 //   - Edit / Write / MultiEdit / NotebookEdit on a path inside such a checkout;
 //   - a Bash `git commit|add|reset|checkout|restore|stash|merge|rebase|rm|mv|clean|cherry-pick|
 //     revert|am|apply|switch` run there — in the call's cwd, after a `cd <dir>`, or with
 //     `git -C <dir>` — matched as a whole word, so `merge-base` passes;
 //   - from a subagent (a payload with an agent_id), a `git switch`, or a `git checkout` with no `--`
-//     pathspec, run in a linked worktree whose branch is flow/* — HEAD of a change worktree is
-//     shared with the coordinator and every other dispatch on it;
+//     pathspec, run in a linked worktree whose branch is flow/* — its HEAD is shared;
 //   - a bare `git stash pop|apply|drop|branch`, one naming no `stash@{N}`;
 //   - a `git worktree add` whose target is relative or holds `~`, a variable or a substitution, or
-//     lies inside a main checkout on any branch;
-//
-// Only agent tool calls reach this hook; the operator's terminal never does.
+//     lies inside a main checkout on any branch.
 //
 // "Main checkout" is the worktree whose git dir IS the common dir; "default branch" is what
-// `origin/HEAD` points at, else main, master or develop. A Bash command is read as shell words,
-// backslash-newline continuations joined and heredoc bodies skipped; nothing else is modelled. ponytail: a word check, not a shell model — it
-// misses `sh -c`, eval and subshells and may block a quoted look-alike; widen it when a miss shows
-// up in a repo's reflog.
+// `origin/HEAD` points at, else main, master or develop.
+// ponytail: a word check, not a shell model — it misses `sh -c`, eval and subshells and may block a
+// quoted look-alike; widen it when a miss shows up in a repo's reflog.
 //
 // Fails open: any unexpected input, git failure or internal fault exits 0 and lets the call through.
 func init() { hooks["block-unsafe-commands"] = blockUnsafeCommands }

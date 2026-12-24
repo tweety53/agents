@@ -1,11 +1,9 @@
 package store
 
-// requests.go — the requests table (0001_schema.sql): one row per request
-// a /flow-interactive session works. A begin is an upsert by
-// (change, n) and an end updates the begun row, so a re-run lands on the row
-// the first attempt wrote; neither changes a row already ended
-// (ErrRequestEnded), save a begin filling an ended row's empty title; a
-// request's state is never stored, only derived by requestState.
+// requests.go — the requests table (0001_schema.sql), one row per request of a
+// /flow-interactive session. Begin upserts by (change, n), end updates that row,
+// so re-runs land on it; an ended row never changes (ErrRequestEnded) save a
+// begin filling an empty title. State is derived by requestState, never stored.
 
 import (
 	"context"
@@ -17,19 +15,15 @@ import (
 	"github.com/tweety53/agents/stats/internal/records"
 )
 
-// ErrInvalidRequest is a caller mistake: a non-positive n, an outcome
-// outside landed/handed-off/answered/dropped, shas that do not match the
-// outcome (landed and handed-off carry both, answered and dropped neither), a
-// PR url that is not http(s) or not handed-off's, a first begin with no
-// title, or an end of a request never begun (kan-1081 self-review, F6). Refused here, before
-// the store is touched, so the route answers 400 rather than 500.
+// ErrInvalidRequest is a caller mistake: non-positive n, unknown outcome, shas not
+// matching it (landed and handed-off carry both, answered and dropped neither), a
+// PR url not http(s) or not handed-off's, a first begin with no title, or an end
+// never begun. Refused before the store, so the route answers 400.
 var ErrInvalidRequest = errors.New("store: invalid request record")
 
-// ErrRequestEnded is a begin or end that would change a request already
-// ended: a different title or brainstorm reason, or a different outcome,
-// commit, base or PR url (kan-1070 self-review, F2: a second session numbering from
-// 1 overwrote ended requests 1-5). A write identical to what is stored is
-// accepted unchanged, so a re-run still succeeds.
+// ErrRequestEnded refuses changing an ended request (title, brainstorm reason,
+// outcome, commit, base or PR url), as a second session numbering from one would.
+// An identical write is accepted, so re-runs succeed.
 var ErrRequestEnded = errors.New("store: request already ended")
 
 // requestStarted is whether any stage run carries the request --
@@ -58,9 +52,8 @@ func scanRequest(row pgx.Row) (records.Request, error) {
 	return r, nil
 }
 
-// requestState is the one derivation of a request's state (design.md's
-// Store, CLI and API): an ended request is its outcome; one any stage run
-// carries is in progress; any other is queued.
+// requestState is the one derivation of a request's state: an ended request is
+// its outcome; one any stage run carries is in progress; any other is queued.
 func requestState(outcome string, started bool) string {
 	switch {
 	case outcome != "":
@@ -91,18 +84,12 @@ func lockedRequest(ctx context.Context, tx pgx.Tx, projectKey, change string, n 
 	return r, true, nil
 }
 
-// BeginRequest records a request's receipt, or amends one already
-// recorded: an empty Title or BrainstormReason leaves the stored value, and
-// received_at is kept from the first write. It also bumps the change's
-// updated_at to the begin's instant, so a long session stays inside the
-// board's period. A nil ReceivedAt is stamped now(). An unknown
-// (projectKey, change) pair is ErrChangeNotFound. On an ended request a
-// non-empty title or reason that differs from the stored one is
-// ErrRequestEnded -- save an ended request whose stored title is empty,
-// which takes the begin's title (the repair of rows a never-begun end made);
-// any other begin returns the stored row unchanged. A begin that would insert
-// a row with no title is ErrInvalidRequest: a request's first begin needs a
-// title (kan-1081 self-review, F6).
+// BeginRequest records or amends a request: an empty Title or BrainstormReason
+// keeps the stored value, received_at keeps the first write, and the change's
+// updated_at moves to the begin so long sessions stay in the board's period.
+// Unknown change: ErrChangeNotFound. First begin without a title:
+// ErrInvalidRequest. On an ended request a differing title or reason is
+// ErrRequestEnded, save that an empty stored title is filled; else unchanged.
 func (s *Store) BeginRequest(ctx context.Context, projectKey, change string, in records.RequestBegin) (records.Request, error) {
 	if in.N <= 0 {
 		return records.Request{}, fmt.Errorf("%w: n must be positive, got %d", ErrInvalidRequest, in.N)
@@ -172,13 +159,11 @@ func (s *Store) BeginRequest(ctx context.Context, projectKey, change string, in 
 	return out, nil
 }
 
-// EndRequest records a request's end: its outcome and, for landed and
-// handed-off, the range's commit and base, with handed-off's optional PR url.
-// An end for a request never begun is ErrInvalidRequest and writes nothing (kan-1081 self-review, F6: such ends
-// made untitled rows). A nil EndedAt is stamped now().
-// An unknown (projectKey, change) pair is ErrChangeNotFound. On an ended
-// request a different outcome, commit, base or PR url is ErrRequestEnded; the
-// identical end returns the stored row unchanged.
+// EndRequest records the outcome and, for landed and handed-off, commit and base
+// (handed-off also an optional PR url). A request never begun is
+// ErrInvalidRequest and writes nothing. Unknown change: ErrChangeNotFound. A
+// differing end of an ended request is ErrRequestEnded; an identical one is a
+// no-op.
 func (s *Store) EndRequest(ctx context.Context, projectKey, change string, in records.RequestEnd) (records.Request, error) {
 	if err := validateRequestEnd(in); err != nil {
 		return records.Request{}, err

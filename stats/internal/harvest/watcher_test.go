@@ -554,10 +554,8 @@ func (s *fakeDispatchMetricsSink) MergeDispatchMetrics(_ context.Context, dispat
 
 var _ harvest.DispatchMetricsSink = (*fakeDispatchMetricsSink)(nil)
 
-// TestRunOnceIteratesAllSources pins the kan-479 watcher-shape change: a
-// Watcher holds a list of transcript sources, and one RunOnce pass scans
-// every source's root -- a transcript under each of two roots is read and
-// committed in the same pass.
+// TestRunOnceIteratesAllSources pins that one RunOnce pass scans every
+// source's root: a transcript under each of two roots is read and committed.
 func TestRunOnceIteratesAllSources(t *testing.T) {
 	t.Parallel()
 	dirA := t.TempDir()
@@ -762,7 +760,7 @@ func TestWatcherStampsALaunchByItsDescriptionKey(t *testing.T) {
 }
 
 // TestWatcherStampsATaskDescribedLaunchByItsPrefix: a launch described
-// "Task 13/13 (...)" stamps by the prefix "task-13-" instead of the key
+// "Task <id>/<n> (...)" stamps by the prefix "task-<id>-" instead of the key
 // "Task".
 func TestWatcherStampsATaskDescribedLaunchByItsPrefix(t *testing.T) {
 	t.Parallel()
@@ -839,11 +837,9 @@ func TestWatcherLeavesAKeylessLaunchUnstamped(t *testing.T) {
 	}
 }
 
-// TestMessageStraddlingTwoReadsCountsOnce: Claude Code writes one API
-// response as one line per content block, seconds apart, each repeating
-// the response's usage. A read that ends between two of those lines must
-// not let the next read count the response a second time -- kan-964's
-// stored dispatch totals ran ~1.6x the transcript's on exactly this.
+// TestMessageStraddlingTwoReadsCountsOnce: one API response is written as one
+// line per content block, seconds apart, each repeating its usage. A read
+// ending between two of them must not let the next read count it again.
 func TestMessageStraddlingTwoReadsCountsOnce(t *testing.T) {
 	t.Parallel()
 	line := func(id, ts string, input int) string {
@@ -876,11 +872,9 @@ func TestMessageStraddlingTwoReadsCountsOnce(t *testing.T) {
 	}
 }
 
-// TestMessageStraddlingTwoReadsCountsFinalOutput: a read that ends on a
-// message's early line counts its streaming-time output; the next read's
-// later line of that message carries the final count, and only what it
-// adds over the count already counted is counted -- never dropped as a
-// repeat (kan-988), never counted twice.
+// TestMessageStraddlingTwoReadsCountsFinalOutput: a read ending on a message's
+// early line counts its streaming-time output; the next read counts only what
+// the later line adds, neither dropped as a repeat nor counted twice.
 func TestMessageStraddlingTwoReadsCountsFinalOutput(t *testing.T) {
 	t.Parallel()
 	line := func(id, ts string, output int) string {
@@ -960,11 +954,9 @@ func TestMessageCarryOutlivesUserLine(t *testing.T) {
 	}
 }
 
-// lateStampDeps is a store whose dispatch row for one agent gains its
-// agent id only when the watcher stamps it, the way a row begun after its
-// agent had already run (kan-933's task-1-reviewer-fix-1 and
-// task-2+3-reviewer-fix-1) does. prior is a window the agent already held
-// before this stamp -- a resumed agent's earlier row.
+// lateStampDeps is a store whose dispatch row for one agent gains its agent id
+// only when the watcher stamps it, as with a row begun after its agent ran.
+// prior is a window a resumed agent already held.
 type lateStampDeps struct {
 	harvest.NoDeps
 	fakeDispatchMetricsSink
@@ -1034,12 +1026,9 @@ func TestLateStampCreditsTheAgentFileAlreadyHarvested(t *testing.T) {
 	}
 }
 
-// TestLateStampCreditsANestedAgentsFile pins the same credit for a launch
-// a subagent made: Claude writes every agent of a session, a nested one
-// included, flat under the session's one subagents/ directory, so the
-// child's file sits beside its launcher's, never under a directory the
-// launcher's own path names (the panel orchestrator launches the panel's
-// reviewers).
+// TestLateStampCreditsANestedAgentsFile: Claude writes every agent of a
+// session, nested ones included, flat under one subagents/ directory, so a
+// child's file sits beside its launcher's.
 func TestLateStampCreditsANestedAgentsFile(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -1115,12 +1104,7 @@ func TestDispatchMetaGiveUpStampsTheRowsReason(t *testing.T) {
 }
 
 // TestNoDepsReturnsZeroValuesAndNoError asserts, per method, that
-// harvest.NoDeps{} is a real no-op -- nil error, zero-value result --
-// rather than merely a value that compiles against harvest.Deps. Task
-// 2's 40 rewritten call sites all rely on NoDeps being inert; a method
-// that quietly returned a non-nil error would fail every one of them
-// with a misleading message that pointed at the call site rather than
-// here.
+// harvest.NoDeps{} is a real no-op: nil error, zero-value result.
 func TestNoDepsReturnsZeroValuesAndNoError(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1143,10 +1127,9 @@ func TestNoDepsReturnsZeroValuesAndNoError(t *testing.T) {
 	}
 }
 
-// TestNoDepsIsUsableAsEveryConstituentInterface asserts that
-// harvest.NoDeps{} satisfies each of the four interfaces harvest.Deps
-// composes, individually -- so a Deps that has drifted from what it
-// composes is caught here rather than at task 2's call sites.
+// TestNoDepsIsUsableAsEveryConstituentInterface asserts that harvest.NoDeps{}
+// satisfies each interface harvest.Deps composes, so a drifted Deps is caught
+// here.
 func TestNoDepsIsUsableAsEveryConstituentInterface(t *testing.T) {
 	t.Parallel()
 	var (
@@ -1157,19 +1140,10 @@ func TestNoDepsIsUsableAsEveryConstituentInterface(t *testing.T) {
 	)
 }
 
-// spaMetricsFixturePatch is the one canonical harvest.MetricsPatch value
-// both sides of the wire agree to test against: this package's own type,
-// not a JSON literal that merely resembles it. Every field of both
-// harvest.Bucket instances (Main and Sidechain) -- including the
-// omitempty ones -- is distinct and non-zero, so a reader that sums the
-// wrong fields, or reads the wrong bucket, produces a value that cannot
-// be mistaken for a coincidentally-correct one, and so that every JSON
-// key Bucket can produce actually appears in the committed fixture (see
-// TestSPAFixtureBucketsCoverEveryBucketField below). MetricsPatch's own
-// top-level omitempty fields (Models, Effort, Speed, Signals) are
-// deliberately left zero and absent from the fixture -- this value
-// exists to pin the token-bucket wire shape the SPA's token readers
-// depend on, not every field MetricsPatch has ever grown.
+// spaMetricsFixturePatch is the harvest.MetricsPatch the dashboard fixture is
+// pinned to. Every Bucket field of Main and Sidechain is distinct and non-zero,
+// so a wrong read cannot pass by coincidence and every key appears. MetricsPatch's
+// omitempty fields are left zero: only the token-bucket shape is pinned.
 var spaMetricsFixturePatch = harvest.MetricsPatch{
 	Tokens: harvest.TokenDelta{
 		Main: harvest.Bucket{
@@ -1199,37 +1173,11 @@ func spaMetricsFixturePath(t *testing.T) string {
 	return path
 }
 
-// TestSPAMetricsFixtureMatchesTheWireShape is F2's seam test, one layer
-// up from harvestshape_test.go's (internal/store's fixture is Go-native;
-// this one is the SPA's, and TypeScript has no way to import a Go type
-// directly). It guards stats/web/src/testdata/metricsPatchFixture.json
-// against drifting from harvest.MetricsPatch, the same discipline task 24
-// established for internal/store: a hand-written TypeScript literal
-// standing in for the harvester's real shape is a second, private copy of
-// the contract, and this is exactly the failure mode that let
-// metrics.test.ts's old flat `{main: 90, sidechain: 60}` fixture pass
-// against readers that could never work against a real bag.
-//
-// What this test actually catches, by comparing marshalled *values*: a
-// renamed json tag, a field moved to a different nesting level, and a new
-// field added without omitempty (it marshals to something on the fresh
-// side and nothing on the stale committed side, so the byte comparison
-// below fails). What it does NOT catch on its own: a new field added
-// *with* omitempty that spaMetricsFixturePatch leaves at its zero value --
-// that marshals to nothing on both sides, so this comparison stays
-// byte-identical even though the wire shape has genuinely grown. Closing
-// that blind spot is TestSPAFixtureBucketsCoverEveryBucketField below,
-// which compares the *field set* harvest.Bucket declares (independent of
-// omitempty and independent of any value) against the fixture's actual
-// keys, so an omitempty field left at zero is a missing fixture key and
-// fails rather than passing silently.
-//
-// Regenerate the fixture with:
-//
-//	UPDATE_METRICS_FIXTURE=1 go test ./internal/harvest/ -run TestSPAMetricsFixtureMatchesTheWireShape
-//
-// which writes the current marshalled shape of spaMetricsFixturePatch and
-// always passes; run again without the env var to confirm it now matches.
+// TestSPAMetricsFixtureMatchesTheWireShape keeps
+// stats/web/src/testdata/metricsPatchFixture.json equal to the marshalled
+// harvest.MetricsPatch. A new omitempty field left zero slips past it;
+// TestSPAFixtureBucketsCoverEveryBucketField covers that. Regenerate with
+// UPDATE_METRICS_FIXTURE=1 go test ./internal/harvest/ -run TestSPAMetricsFixtureMatchesTheWireShape
 func TestSPAMetricsFixtureMatchesTheWireShape(t *testing.T) {
 	t.Parallel()
 	want, err := json.MarshalIndent(spaMetricsFixturePatch, "", "  ")
@@ -1269,13 +1217,8 @@ func TestSPAMetricsFixtureMatchesTheWireShape(t *testing.T) {
 	}
 }
 
-// jsonFieldNames returns the full set of JSON key names t's exported
-// fields declare via their `json:"..."` tag -- with the omitempty option
-// (or any other comma-separated option) stripped, so a field's presence
-// here does not depend on whether its zero value happens to marshal to
-// nothing. This is deliberately not a marshal-and-inspect approach: it
-// reads the struct tags directly, so it reports every key the type CAN
-// produce, not just the keys today's fixture value happens to produce.
+// jsonFieldNames returns every JSON key t's exported fields declare, omitempty
+// or not: it reads struct tags rather than marshalling a value.
 func jsonFieldNames(t reflect.Type) map[string]bool {
 	names := make(map[string]bool, t.NumField())
 	for i := 0; i < t.NumField(); i++ {
@@ -1300,13 +1243,9 @@ func sortedKeys(m map[string]bool) []string {
 	return keys
 }
 
-// TestSPAFixtureBucketsCoverEveryBucketField is the structural half of
-// TestSPAMetricsFixtureMatchesTheWireShape's guard, closing the blind
-// spot that test's own doc comment names: a new harvest.Bucket field
-// added with `json:",omitempty"` and left at its zero value in
-// spaMetricsFixturePatch marshals to nothing on both the freshly
-// marshalled side and the committed fixture, so the value-level byte
-// comparison stays green even though the wire shape has genuinely grown.
+// TestSPAFixtureBucketsCoverEveryBucketField catches a new omitempty
+// harvest.Bucket field, which marshals to nothing on both sides of the byte
+// comparison, by comparing the declared field set with the fixture's keys.
 func TestSPAFixtureBucketsCoverEveryBucketField(t *testing.T) {
 	t.Parallel()
 	path := spaMetricsFixturePath(t)

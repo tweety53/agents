@@ -1,13 +1,7 @@
-// Command flowd is the daemon that owns the flow PostgreSQL pool and
-// serves the state API. It binds loopback only -- a non-loopback
-// FLOWD_HOST is refused before any listener is opened -- and shuts down
-// gracefully: in-flight requests complete before the connection pool
-// closes.
-//
-// It claims its port before its database: run validates the configuration
-// and opens the listener before store.Open is reached, so a start refused
-// because another daemon holds the port runs no migration, seeds no
-// pricing and harvests no transcript.
+// Command flowd is the daemon that owns the flow PostgreSQL pool and serves the state API.
+// It binds loopback only, refusing any other FLOWD_HOST, and shuts down gracefully before closing
+// the pool. It claims its port before its database, so a start refused because another daemon
+// holds the port runs no migration, seeds no pricing and harvests no transcript.
 package main
 
 import (
@@ -32,9 +26,9 @@ import (
 	"github.com/tweety53/agents/stats/internal/web"
 )
 
-// roleCostsSince is when the role-costs figures (Spend by stage's roles table) start: the operator reset it on
-// 2026-11-20 to the start of the kan-1092 run (15:15 UTC), so they ignore every
-// dispatch started earlier. Nothing is deleted; the Reviewers, findings and run views read the same rows in full.
+// roleCostsSince is when the role-costs figures (Spend by stage's roles table) start, as the operator
+// reset it: they ignore every dispatch started earlier. Nothing is deleted; the Reviewers, findings
+// and run views read the same rows in full.
 var roleCostsSince = time.Date(2026, 11, 20, 15, 15, 0, 0, time.UTC)
 
 // shutdownGrace bounds how long Serve's graceful shutdown waits for
@@ -42,31 +36,17 @@ var roleCostsSince = time.Date(2026, 11, 20, 15, 15, 0, 0, time.UTC)
 // connection pool anyway.
 const shutdownGrace = 15 * time.Second
 
-// harvestInterval is how often the transcript watcher scans
-// ~/.claude/projects (or FLOW_TRANSCRIPTS_DIR) for new bytes. This is
-// off the pipeline's hot path --
-// nothing a CLI command does waits on it -- so it favors a short enough
-// interval that token figures show up in the statistics views soon after
-// a stage runs, without polling the filesystem tree aggressively enough
-// to matter.
+// harvestInterval is how often the transcript watcher scans ~/.claude/projects (or
+// FLOW_TRANSCRIPTS_DIR) for new bytes: short, so token figures show up soon after a stage runs.
 const harvestInterval = 5 * time.Second
 
-// sweepInterval is how often the abandoned-stage sweeper scans for stage
-// runs whose session has gone silent. Off the pipeline's hot path, like
-// harvestInterval above, so it favors an
-// interval short enough that an abandoned stage shows up in the
-// rework-rate view soon after its timeout elapses, without adding
-// meaningful load to a local Postgres instance.
+// sweepInterval is how often the abandoned-stage sweeper scans for stage runs whose session has
+// gone silent.
 const sweepInterval = 1 * time.Minute
 
-// sweepSilenceTimeout bounds how long a stage run may sit open with no end
-// mark before the sweeper closes it with outcome "abandoned" (design.md's
-// "Stage marks": "The daemon sweeps stages whose session has been silent
-// past a timeout"). Set well above this pipeline's longest ordinary stage
-// -- `/flow`'s "SDD + TDD per task" can legitimately run for hours on
-// a large task, and the review panel dispatches its own long-running
-// subagents -- so the sweeper only ever catches a session that will never
-// send an end mark, never one still genuinely working.
+// sweepSilenceTimeout is how long a stage run may sit open with no end mark before the sweeper
+// closes it as "abandoned". It is well above the longest ordinary stage, which can run for hours,
+// so only a session that will never send an end mark is caught.
 const sweepSilenceTimeout = 6 * time.Hour
 
 // runSweep calls store.SweepAbandoned every sweepInterval until ctx is done.
@@ -123,14 +103,8 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("flowd: listen on %s: %w", cfg.Addr(), err)
 	}
-	// This covers the window between the listener opening and srv.Serve
-	// taking ownership of it: store.Open, the migrations, the seeding,
-	// web.FS and api.New below each return with the port still held
-	// otherwise, and every other resource in this function is released by
-	// an explicit defer. Serve closes the listener itself on shutdown, so
-	// on the ordinary path this call finds it already closed and returns
-	// that error -- discarded here deliberately, since a close that
-	// reports the work already done is exactly what is wanted.
+	// The listener is held from here, so every early return below must release it. Serve closes it
+	// on shutdown, so on that path this Close returns an error, discarded deliberately.
 	defer func() { _ = ln.Close() }()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -146,12 +120,8 @@ func run(logger *slog.Logger) error {
 		return err
 	}
 
-	// Task 23: publish the real pricing rates before anything might call
-	// Price -- the watcher's harvest loop starts below, and it could touch a stage run whose cost
-	// depends on these rows already existing. SeedPricing's ON CONFLICT
-	// upsert (store.Store.PutPricing) makes this a no-op on every
-	// subsequent startup, so seeding unconditionally on every run is
-	// correct, not merely convenient.
+	// Seed the pricing rates before the watcher can price anything. SeedPricing upserts, so running it
+	// on every startup is a no-op.
 	if err := st.SeedPricing(ctx); err != nil {
 		return err
 	}
@@ -161,12 +131,9 @@ func run(logger *slog.Logger) error {
 		logger.Warn("flowd did not reprice rows harvested before their rate", "error", err)
 	}
 
-	// KAN-914: a workspace daemon's fresh flow_<id> database has no
-	// projects row, and every record write keyed on the project refuses
-	// until one exists. Seed it from the working directory -- the same
-	// checkout originRemote already reads -- with the key every flow CLI
-	// write derives. A failure is logged, never fatal: the daemon then
-	// starts exactly as it did before this seed existed.
+	// A workspace daemon's fresh flow_<id> database has no projects row, and every record write keyed
+	// on the project refuses until one exists. Seed it from the working directory with the key every
+	// flow CLI write derives. A failure is logged, never fatal.
 	if seedsWorkspaceProject(cfg.DSN) {
 		if key, mainCheckout, err := config.ProjectKey("."); err != nil {
 			logger.Warn("flowd did not seed the workspace project row", "error", err)
@@ -175,15 +142,9 @@ func run(logger *slog.Logger) error {
 		}
 	}
 
-	// Task 12: embed and serve the SPA at "/". internal/web.FS requires
-	// stats/web/vite.config.ts's outDir (internal/web/dist) to already
-	// exist and contain a real build -- go:embed itself refuses to
-	// compile this binary otherwise (internal/web/embed.go's own doc
-	// comment), which is this task's "fails loudly at compile time, not
-	// silently at runtime" requirement. cmd/flowd is therefore the one
-	// package in this daemon that requires `vite build` to have run
-	// first; internal/api's own tests do not, since api.ServerConfig.SPA is the
-	// only place that dependency is wired in.
+	// Embed and serve the SPA at "/". go:embed refuses to compile without a real build in
+	// internal/web/dist, so cmd/flowd needs `vite build` to have run first; internal/api's tests do
+	// not, since ServerConfig.SPA is the only wiring.
 	distFS, err := web.FS()
 	if err != nil {
 		return err
@@ -236,34 +197,18 @@ func run(logger *slog.Logger) error {
 		}, harvestInterval, logger)
 	}
 
-	// Task 9: harvest session transcripts and attribute their usage to
-	// open stage windows. st (a *store.Store) satisfies both
-	// harvest.WindowSource (via the storeWindowSource adapter below,
-	// backed by QueryStageRuns' session_id filter) and harvest.HarvestSink
-	// directly -- GetHarvestOffset and CommitHarvestBatch's signatures
-	// already match the interface harvest.go declares, so no adapter is
-	// needed for that half. Their atomicity (one transaction covers both
-	// a batch's additive metrics and its offset advance) is what removed
-	// this daemon's earlier local harvest-offsets.json file entirely --
-	// see watcher.go's own doc comment on HarvestSink for why a purely
-	// local, separately-committed offset was unsafe (task 9's post-commit
-	// review, findings F1 and its follow-up).
+	// Harvest session transcripts and attribute their usage to open stage windows. st commits a batch's
+	// additive metrics and its offset advance in one transaction: a separately committed offset would
+	// be unsafe.
 	attributor := harvest.NewAttributor(storeWindowSource{st})
-	// Task 23: price every stage run a batch touches, once
-	// CommitHarvestBatch has reported it applied (harvest.Pricer's own
-	// doc comment explains why after, never inside, that commit). st
-	// satisfies harvest.Pricer directly -- Price's signature already
-	// matches it (compile-time check below) -- so, like HarvestSink, no
-	// adapter is needed here.
+	// Every stage run a batch touches is priced after CommitHarvestBatch reports it applied, never
+	// inside that commit.
 	watcher := newTranscriptWatcher(transcriptsRoot, st, attributor, logger)
 	go watcher.Run(watchCtx, harvestInterval)
 
-	// Close stage runs whose session has gone silent past sweepSilenceTimeout,
-	// with outcome "abandoned" -- design.md's "Stage marks". A failed pass is
-	// logged and the loop keeps sweeping. A stage run this closes may still
-	// receive a late harvest batch afterwards for messages inside its
-	// now-fixed window -- see harvest.WindowSource's own doc comment
-	// (attribute.go) for why that is deliberate, not a race left unhandled.
+	// Close stage runs silent past sweepSilenceTimeout as "abandoned". A failed pass is logged and the
+	// loop keeps sweeping. A closed run may still receive a late harvest batch for messages inside its
+	// now-fixed window; that is deliberate.
 	if sweepEnabled(os.Getenv) {
 		go runSweep(watchCtx, st, logger)
 	}
@@ -294,22 +239,9 @@ func run(logger *slog.Logger) error {
 	return <-serveErr
 }
 
-// newTranscriptWatcher builds the harvest.Watcher the daemon runs, over the
-// Claude Code transcripts root.
-// Extracted out of run so wiring_test.go can call it directly and assert on
-// the *constructed* Watcher through TestDaemonWiresTheRealStore's
-// reflection over Watcher's deps field, rather than on this file's own
-// source text. harvest.Deps collapses every dependency into one required
-// NewWatcher parameter, so dropping one here is a compile error rather than
-// a silently inert option. st (a
-// *store.Store) satisfies harvest.Deps whole, with no adapter --
-// DispatchWindowsForAgent returns harvest.DispatchWindow and
-// MergeDispatchMetrics matches harvest.DispatchMetricsSink, exactly like
-// HarvestSink and Pricer already did (compile-time checks below).
-// harvestSources builds the active transcript harvest sources based on
-// FLOW_HARVESTERS (comma-separated: "claude", "antigravity", or "all"/empty for
-// every available harness). A single-harness installation sets FLOW_HARVESTERS
-// so only its harvester runs; global leaves it unset and runs all of them.
+// harvestSources builds the transcript harvest sources FLOW_HARVESTERS selects (comma-separated:
+// "claude", "antigravity", or "all"/empty for every one). A single-harness installation sets it so
+// only its harvester runs.
 func harvestSources(transcriptsRoot string, getenv func(string) string) []harvest.Source {
 	raw := strings.ToLower(strings.TrimSpace(getenv("FLOW_HARVESTERS")))
 	wantClaude, wantAgy := false, false
@@ -339,20 +271,16 @@ func harvestSources(transcriptsRoot string, getenv func(string) string) []harves
 	return sources
 }
 
+// newTranscriptWatcher builds the daemon's harvest.Watcher. It is separate from run so
+// TestDaemonWiresTheRealStore can assert on the constructed Watcher's deps.
 func newTranscriptWatcher(transcriptsRoot string, st *store.Store, attributor *harvest.Attributor, logger *slog.Logger) *harvest.Watcher {
 	return harvest.NewWatcher(harvestSources(transcriptsRoot, os.Getenv), st, attributor, st, logger)
 }
 
-// storeWindowSource adapts *store.Store to harvest.WindowSource: the one
-// piece of glue internal/harvest needs but cannot build itself, since it
-// never imports internal/store (its own package doc explains why --
-// TestHarvestNeedsNoDatabase exercises the harvester with no database at
-// all). This is the only place in the daemon that turns a session id into
-// a store.StageRunFilter -- QueryStageRuns' SessionID field -- so a stage
-// run's identity never crosses into internal/harvest as anything but the
-// harvest.Window shape attribution actually needs. Each window's
-// ChangeFinishedAt comes from one FinishedAtByChange lookup per session
-// (decision finish-instant-store-lookup).
+// storeWindowSource adapts *store.Store to harvest.WindowSource, since internal/harvest never
+// imports internal/store. It is the only place in the daemon that turns a session id into a
+// store.StageRunFilter. Each window's ChangeFinishedAt comes from one FinishedAtByChange lookup
+// per session.
 type storeWindowSource struct{ st windowStore }
 
 // windowStore is the slice of *store.Store storeWindowSource reads.
@@ -394,26 +322,18 @@ func (s storeWindowSource) WindowsForSession(ctx context.Context, sessionID stri
 	return windows, nil
 }
 
-// Compile-time check that *store.Store already satisfies harvest.HarvestSink
-// with no adapter -- GetHarvestOffset and CommitHarvestBatch are written to
-// match harvest.HarvestSink exactly (watcher.go's own doc comment on that
-// interface explains why), so this is a guard against that drifting
-// silently, not a type this file otherwise needs.
+// Compile-time check that *store.Store still satisfies harvest.HarvestSink with no adapter.
 var (
 	_ harvest.HarvestSink  = (*store.Store)(nil)
 	_ harvest.WindowSource = storeWindowSource{}
 	_ harvest.Pricer       = (*store.Store)(nil)
 	// Unlike storeWindowSource above, the dispatch-grain window source
 	// needs no adapter: store.DispatchWindowsForAgent already answers in
-	// harvest.DispatchWindow, its own doc comment explaining why the type
-	// crosses that way round.
+	// harvest.DispatchWindow.
 	_ harvest.AgentWindowSource   = (*store.Store)(nil)
 	_ harvest.DispatchMetricsSink = (*store.Store)(nil)
-	// harvest.Deps composes Pricer, DispatchMetricsSink and
-	// AgentWindowSource -- the checks above -- into the one required
-	// NewWatcher parameter (KAN-173).
-	// This guard is what proves *store.Store satisfies it whole, with
-	// no adapter, before task 2 makes that the daemon's only option.
+	// harvest.Deps composes Pricer, DispatchMetricsSink and AgentWindowSource (the checks above) into
+	// NewWatcher's one required parameter; *store.Store must satisfy it whole, with no adapter.
 	_ harvest.Deps = (*store.Store)(nil)
 )
 
@@ -463,9 +383,8 @@ func commitBaseFromRemote(remote string) string {
 	return "https://github.com/" + strings.TrimSuffix(strings.TrimSuffix(repo, "/"), ".git") + "/commit"
 }
 
-// buildIdentity names this binary's build from the VCS stamp `go build`
-// writes into it, for the self-review bundle's build note (KAN-771); ""
-// when the binary carries none.
+// buildIdentity names this binary's build from the VCS stamp `go build` writes into it, for the
+// self-review bundle's build note; "" when the binary carries none.
 func buildIdentity() string {
 	info, ok := debug.ReadBuildInfo()
 	if !ok {

@@ -1,13 +1,7 @@
-// projectLabel derives a project's display name from its key. A project
-// key is `<basename of the main checkout>-<first 8 hex of sha1 of that
-// checkout's absolute path>`; the hash exists to disambiguate
-// two same-named checkouts, not to be read by a human. This strips that
-// documented suffix -- and only that exact shape, anchored at the end,
-// lowercase hex, exactly eight characters -- and returns the key
-// unchanged when it does not match. The input is whatever the server put
-// in projectKey, so a key that was not derived this way (or a raw
-// basename with no suffix at all) must come back untouched rather than
-// losing a trailing segment to a pattern that was never about it.
+// projectLabel derives a project's display name from its key, which is
+// `<main checkout basename>-<first 8 hex of sha1 of its absolute path>`.
+// It strips only that exact suffix (end-anchored, lowercase hex, eight chars);
+// any other input comes back unchanged rather than losing a trailing segment.
 const PROJECT_KEY_SUFFIX = /-[0-9a-f]{8}$/;
 
 export function projectLabel(key: string): string {

@@ -14,13 +14,10 @@ import (
 	"github.com/tweety53/agents/stats/internal/records"
 )
 
-// ingestLines is one tick of a local-file ingestion: a writer appends one
-// JSON line per run to path and never calls flowd, so flowd collects the
-// file here. A tick with path+".ingest" on disk passes its lines to record
-// and removes it -- kept for the next tick when record fails; a tick without
-// one renames path to it and records nothing, so a writer that opened path
-// just before the rename has the whole tick to finish its write into the
-// moved file. No file is a no-op.
+// ingestLines is one tick of ingesting a file writers append one JSON line per run to. A tick
+// with no path+".ingest" renames path to it and records nothing, so a writer that opened path just
+// before the rename has a whole tick to finish. The next tick records the lines and removes the
+// file, keeping it when record fails. No file is a no-op.
 func ingestLines(ctx context.Context, path string, record func(context.Context, [][]byte) error) error {
 	taken := path + ".ingest"
 	body, err := os.ReadFile(taken)
@@ -39,15 +36,10 @@ func ingestLines(ctx context.Context, path string, record func(context.Context, 
 	return os.Remove(taken)
 }
 
-// ingestGuardRuns is one tick of the guard-runs ingestion: flow-guard
-// appends each dispatched guard's run to path (records.GuardRunsPath)
-// instead of posting it. Each line's project is its worktree's
-// (config.ProjectKey), resolved once per worktree per tick; a worktree
-// that no longer resolves passes "", which the store keys by the change
-// whose worktrees map names it. A torn line, or one with no guard, worktree
-// or time, is skipped; record skips a run it refuses, as the POST it
-// replaces answered 404 or 400. commonDir answers `git rev-parse
-// --git-common-dir` for the key; nil runs git (config.ProjectKey).
+// ingestGuardRuns is one tick of the guard-runs ingestion (records.GuardRunsPath). A line's project
+// is its worktree's (config.ProjectKey); a worktree that no longer resolves passes "", which the
+// store keys by the change whose worktrees map names it. A torn line, or one with no guard,
+// worktree or time, is skipped, as is a run record refuses. A nil commonDir runs git.
 func ingestGuardRuns(ctx context.Context, path string, commonDir func(absDir string) (string, error), record func(context.Context, []string, []records.GuardRun) error) error {
 	return ingestLines(ctx, path, func(ctx context.Context, lines [][]byte) error {
 		var keys []string

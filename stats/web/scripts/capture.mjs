@@ -1,8 +1,6 @@
 // Screenshots of the live stats SPA for the visual verifier (`.flow/project.yaml`,
-// `visual_verification`). Not a baseline: the PNGs in .captures/ are replaced
-// on every run and checked by eye against the ask. Positional arguments are
-// ignored (the guard's `<specs>` placeholder); the route list is fixed.
-//
+// `visual_verification`). Not a baseline: .captures/ PNGs are replaced each run and
+// checked by eye. The route list is fixed; arguments (`<specs>`) are ignored.
 // STATS_WEB_URL overrides the app under test (default: the dev stack).
 import { mkdir, readdir, rm } from "node:fs/promises";
 import { chromium } from "playwright";

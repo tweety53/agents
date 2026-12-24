@@ -19,53 +19,40 @@ import (
 // flow-guard hook dispatch-tracker — registered on PreToolUse (Agent|Task) and SubagentStop.
 //
 // A dispatch's role is its prompt's `Role:` line, else explorer for Explore and general for
-// general-purpose, claude and an untyped one; any other type has none (dtRoleID). Its key is its
-// prompt's `Key:` line (dtKey). "In a flow session" below means the session resolves to a change
-// (dtSession) that is not FINISHED.
+// general-purpose, claude and an untyped one; any other type has none. Its key is its prompt's
+// `Key:` line. "In a flow session": the session resolves to a change that is not FINISHED.
 //
 // PreToolUse, in this order:
 //
-//  1. A fork inherits its parent's context and passes unchecked.
-//
+//  1. A fork passes unchecked.
 //  2. An Explore, Plan or Antigravity dispatch whose prompt lacks the baseline pointer is denied
-//     (pointer-missing): those agents do not load the global rules, every other Claude Code
-//     subagent does. PreToolUse cannot rewrite the input, so the deny returns the text to add.
-//
+//     (pointer-missing); the deny returns the text to add.
 //  3. A flow-* dispatch with no `Role:` line is denied (role-missing), in any session.
-//
 //  4. In a flow session, a dispatch whose role records.KeyShapes holds is denied (key-invalid)
 //     unless its key is one of that role's shapes. A role with no shape gets no row.
-//
-//  5. In a flow session run by /flow-interactive, an implementer, operator-asked or general dispatch
-//     -- not an Explore or Plan type -- is denied (request-missing) unless its
-//     prompt names an open request, by a `Request: <n>` line or a `<change>-r<n>` worktree: every
-//     operator ask is recorded before its work is dispatched, so its dispatches, landing and outcome
-//     read under it. A request's work may live in another repository than the session's, so with a
-//     `Request:` line any worktree path passes.
-//
+//  5. In a flow session run by /flow-interactive, an implementer, operator-asked or general
+//     dispatch -- not an Explore or Plan type -- is denied (request-missing) unless its prompt names
+//     an open request, by a `Request: <n>` line or a `<change>-r<n>` worktree. With a `Request:`
+//     line any worktree path passes.
 //  6. In a flow session, a dispatch whose subagent_type + model + effort is none of its role's
 //     allowed pairs in flowd's /api/v1/policy is denied (pair-not-allowed); an opt-in pair counts
 //     only when the prompt's `Pair:` line names it. A `<model>/flow-<effort>` pair takes that type
-//     with no effort or that effort; a `<model>/<type>@<effort>` pair needs `effort` passed, since an
-//     absent one inherits the session's. A missing `model` matches no pair. An Antigravity dispatch
-//     is checked by its `Model` (none is `inherit`) against its role's base `agy/<tier>` pairs; an
-//     opt-in pair is a Claude Code one. A dispatch with no role, one whose role the policy does not
-//     hold and one whose role has no pair for its harness pass.
-//
+//     with no effort or that effort; a `<model>/<type>@<effort>` pair needs `effort` passed. A
+//     missing `model` matches no pair. An Antigravity dispatch is checked by its `Model` (none is
+//     `inherit`) against its role's base `agy/<tier>` pairs. A dispatch with no role, one whose
+//     role the policy does not hold and one whose role has no pair for its harness pass.
 //  7. In a flow session, a dispatch whose role records.KeyShapes holds is denied (stage-missing)
 //     when the change has no open stage run its row can link to: one of the dispatch's request or of
-//     none, or any when the dispatch has no request -- the store's own rule.
-//
+//     none, or any when the dispatch has no request.
 //  8. In a flow session, a dispatch whose role records.KeyShapes holds has its row begun with `flow
-//     record dispatch begin`, unless one of its own request is open under its key. An open row whose agent
-//     the operator stopped (dtStoppedAgent) is ended aborted first, so the restart begins after that
-//     end and is the key's next attempt. The request is the prompt's, else the stage run's.
+//     record dispatch begin`, unless one of its own request is open under its key. An open row whose
+//     agent the operator stopped is ended aborted first, so the restart is the key's next attempt.
+//     The request is the prompt's, else the stage run's.
 //
 // SubagentStop: the stopping agent's row is ended with `flow record dispatch end`, `aborted` when
 // the last `status:` line of its final message is BLOCKED and `completed` otherwise, with its agent
-// id and the message's last `commit: <sha>` line. The key is dtKey's, off the transcript's prompt. A
-// stop with no final message, or one still owing its
-// SubagentHandback (core.OwesHandback), leaves the row open.
+// id and the message's last `commit: <sha>` line. A stop with no final message, or one still owing
+// its SubagentHandback, leaves the row open.
 //
 // Recording is best-effort: an unreachable store, a failing `flow` or an unparseable answer lets
 // the event through with nothing written. Fails open on any fault.

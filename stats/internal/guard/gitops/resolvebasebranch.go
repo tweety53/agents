@@ -21,16 +21,10 @@ import (
 //	Exit 2  cannot answer: no argument, <dir> absent or not a git worktree, HEAD's ref unreadable.
 //	Exit 3  no 'origin' remote — kept apart from 2 so the finish contract tells them apart by code.
 //
-// A recorded base wins: `branch.<current>.flowBase`, written by kickoff-worktree's <base>, is
-// the base ahead of origin/HEAD (then `git remote show origin`'s HEAD branch); HEAD@{upstream}
-// is never read — on flow/<name> it is the branch itself. A recorded base origin no longer
-// carries (`ls-remote --exit-code` status 2) is refused by name; an unreachable remote never
-// refuses.
-//
-// Every call to origin is bounded at rbbRemoteTimeout (killed once it elapses) and runs with
-// `core.askpass=true`: a stalled host counts as unreachable, and a failed fetch still resolves
-// the possibly stale origin/HEAD. Each call fetches origin; `--no-fetch` skips that, for a
-// caller that has just fetched.
+// A recorded base (`branch.<current>.flowBase`) wins over origin/HEAD, then `remote show origin`'s
+// HEAD branch; HEAD@{upstream} is never read, as on flow/<name> it is the branch itself. Calls to
+// origin are bounded at rbbRemoteTimeout, so an unreachable remote never refuses and a failed fetch
+// resolves a possibly stale origin/HEAD. `--no-fetch` skips the fetch, for a caller that just did.
 func init() {
 	core.Registry["resolve-base-branch"] = ResolveBaseBranch
 }
@@ -173,8 +167,7 @@ func rbbDigits(s string) bool {
 // rbbRemote reads a git call that reaches origin, bounded at
 // rbbRemoteTimeout: its stdout as core.Trimmed gives it, whether it succeeded, and
 // its exit code. A call that timed out or never started reports failure and
-// exit -1, as an unreachable remote does (kan-1132 self-review, F2): its
-// partial stdout is never parsed.
+// exit -1, and its partial stdout is never parsed.
 func rbbRemote(r core.Result) (string, bool, int) {
 	if r.Err != nil {
 		return "", false, -1

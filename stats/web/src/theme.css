@@ -1,14 +1,6 @@
-/* theme.css is the one place this app's palette, spacing scale, panel
-   border/radius and typography tokens are declared (task 19, step 1: "No
-   component hard-codes a colour"). styles.css consumes these custom
-   properties; it no longer declares its own :root colour tokens.
-
-   Grafana's own dark dashboard theme is the reference for the dark
-   values below -- a canvas slightly darker than the panels sitting on
-   it, muted borders and grid lines, and a text scale built for dense
-   numeric readouts (stat panels, tables). No Grafana asset, font or
-   stylesheet is imported anywhere in this build; only the token *values*
-   are matched by hand. */
+/* theme.css is the one place the app's palette, spacing, panel and typography
+   tokens are declared; no component hard-codes a colour. The dark values are
+   matched by hand to Grafana's dark theme: nothing of Grafana's is imported. */
 
 :root {
   color-scheme: dark;

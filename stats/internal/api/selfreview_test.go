@@ -218,9 +218,9 @@ func (repoGit) Output(_ string, args ...string) ([]byte, error) {
 	return nil, errors.New("git: unsupported in test")
 }
 
-// TestSelfReviewBundleReadsRequests pins the bundle handler's requests
-// read (KAN-1061): the store's requests reach the bundle as its git-log
-// source, and a failed read leaves them empty -- the bundle still serves.
+// TestSelfReviewBundleReadsRequests pins the bundle handler's requests read:
+// the store's requests reach the bundle as its git-log source, and a failed
+// read leaves them empty -- the bundle still serves.
 func TestSelfReviewBundleReadsRequests(t *testing.T) {
 	t.Parallel()
 	repo := t.TempDir()

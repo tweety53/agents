@@ -1,9 +1,7 @@
-// QueryState renders a stats view fetch that is not ready to draw, as its own
-// titled panel: loading, a failed fetch, a period with nothing recorded, or a
-// period whose runs were recorded but carried no measurements. The last two
-// stay distinct, since a quiet period and a broken recording setup must never
-// read the same. A view renders its own body once the data is ready, recorded
-// and measured; QueryState then renders an empty panel.
+// QueryState renders a stats view fetch not ready to draw, as its own titled
+// panel: loading, failed, nothing recorded, or runs recorded with no
+// measurements. The last two stay distinct: a quiet period and a broken
+// recording setup must never read the same. A ready view renders its own body.
 import type { ProjectSpend } from "../api";
 import type { StatsViewState } from "../hooks/useStatsView";
 

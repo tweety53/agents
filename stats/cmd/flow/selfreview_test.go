@@ -65,9 +65,8 @@ func TestRunSelfReviewBundlePrintsBundle(t *testing.T) {
 
 // TestRunSelfReviewBundleWaitsPastTheStoreDeadline pins the bundle's own
 // default deadline: the daemon assembles it from the worktree and it has no
-// fallback, so a bare call waits past the store-write deadline
-// (kan-1072 self-review, F3). The daemon's delay runs on synctest's fake
-// clock, so the test waits for nothing.
+// fallback, so a bare call waits past the store-write deadline. The daemon's
+// delay runs on synctest's fake clock, so the test waits for nothing.
 func TestRunSelfReviewBundleWaitsPastTheStoreDeadline(t *testing.T) {
 	t.Parallel()
 	repo := linkedWorktree(t, gitRepo(t), "demo")

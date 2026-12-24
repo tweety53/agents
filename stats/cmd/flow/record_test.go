@@ -307,12 +307,9 @@ func TestRecordWriteRefusesA404(t *testing.T) {
 	}
 }
 
-// TestRunRecordDecisionRefusesBadBody pins the caller-mistake path `flow
-// record decision` shares with every other write verb: a body that is not
-// valid JSON, or no decision (no tasks, or a task without paths), is refused before the store is
-// ever contacted, exit 2, nothing
-// written -- the validateFindingStatus posture the dispatch prompt
-// names.
+// TestRunRecordDecisionRefusesBadBody pins that `flow record decision` refuses
+// a body that is not valid JSON, or holds no decision (no tasks, or a task
+// without paths), before the store is contacted: exit 2, nothing written.
 func TestRunRecordDecisionRefusesBadBody(t *testing.T) {
 	t.Parallel()
 	for _, body := range []string{"not json", `{"class":"regular"}`, `{"tasks":[{"id":"1"}],"panel":[{"slots":["primary"]}],"visual":{"verify":"skipped"}}`, `{"tasks":[{"id":"1","paths":["./"]}],"panel":[{"slots":["primary"]}],"visual":{"verify":"skipped"}}`, `{"tasks":[{"id":"1","paths":["/a"]}],"panel":[{"slots":["primary"]}],"visual":{"verify":"skipped"}}`, `{"tasks":[{"id":"1","paths":["../a"]}],"panel":[{"slots":["primary"]}],"visual":{"verify":"skipped"}}`} {
@@ -603,7 +600,7 @@ func TestRecordWriteRefusesAChangeNoCheckoutCarries(t *testing.T) {
 			contacted := false
 			srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 				if strings.HasPrefix(r.URL.Path, "/api/v1/changes/") {
-					w.WriteHeader(http.StatusNotFound) // flowd holds no record of kan-7
+					w.WriteHeader(http.StatusNotFound) // flowd holds no record of the change
 					return
 				}
 				contacted = true
@@ -831,9 +828,9 @@ func dispatchCall(t *testing.T, env testEnv, verb string, extra ...string) (int,
 	return code, stderr.String(), requests
 }
 
-// TestRecordDispatchRefusesAnInventedAgentID pins kan-1009's unmeasured
-// rows: a dispatch label passed as -agent-id blocks the daemon's stamp, so
-// begin and end refuse anything but a harness id or none.
+// TestRecordDispatchRefusesAnInventedAgentID: a dispatch label passed as
+// -agent-id blocks the daemon's stamp, so begin and end refuse anything but a
+// harness id or none.
 func TestRecordDispatchRefusesAnInventedAgentID(t *testing.T) {
 	t.Parallel()
 	env := newTestEnv(t)
@@ -897,10 +894,9 @@ func TestRequireChangeCheckoutAcceptsTheChangeBranch(t *testing.T) {
 	}
 }
 
-// TestRecordDispatchBeginPrintsTheLaunchLines pins decision
-// sr3-begin-prints-launch-lines: a live begin prints, after its recorded:
-// line, the row's description opening and, where the row decides it, its
-// Role line; a back-fill prints only the recorded: line.
+// TestRecordDispatchBeginPrintsTheLaunchLines: a live begin prints, after its
+// recorded: line, the row's description opening and, where the row decides it,
+// its Role line; a back-fill prints only the recorded: line.
 func TestRecordDispatchBeginPrintsTheLaunchLines(t *testing.T) {
 	t.Parallel()
 	repo := recordRepo(t, "kan-258", "kan-259")
@@ -944,9 +940,9 @@ func TestRecordDispatchBeginPrintsTheLaunchLines(t *testing.T) {
 	}
 }
 
-// TestRecordRefusesARoundBeyondTheNext pins kan-1088 self-review F3: after
-// round 0, pass, finding and mutation refuse -round 7 and name the allowed
-// maximum, 1, while round 0 on a run with no rounds is accepted.
+// TestRecordRefusesARoundBeyondTheNext: after the first round, pass, finding
+// and mutation refuse a round past the next one and name the allowed maximum,
+// while the first round on a run with no rounds is accepted.
 func TestRecordRefusesARoundBeyondTheNext(t *testing.T) {
 	t.Parallel()
 	repo := recordRepo(t, "kan-258")
@@ -1039,10 +1035,9 @@ func TestRecordDispatchBeginWritesNoPassRow(t *testing.T) {
 	}
 }
 
-// TestRecordDispatchAdmitsFirstReviewAfterPlanningPassRows pins decision
-// merger-gate-needs-a-reviewer-round: a round holding only planning pass rows
-// and no reviewer dispatch has nothing for a merger to read, so the first
-// panel round after it begins.
+// TestRecordDispatchAdmitsFirstReviewAfterPlanningPassRows: a round holding
+// only planning pass rows and no reviewer dispatch has nothing for a merger to
+// read, so the first panel round after it begins.
 func TestRecordDispatchAdmitsFirstReviewAfterPlanningPassRows(t *testing.T) {
 	t.Parallel()
 	repo := recordRepo(t, "kan-258")
@@ -1072,10 +1067,9 @@ func TestRecordDispatchAdmitsFirstReviewAfterPlanningPassRows(t *testing.T) {
 	}
 }
 
-// TestRecordFindingRefusesALineBeyondItsFile pins decision
-// location-line-checked-at-record: a -location whose first line is past
-// its file's last line in every worktree holding it is refused, nothing
-// posted; a path no worktree holds is admitted as before.
+// TestRecordFindingRefusesALineBeyondItsFile: a -location whose first line is
+// past its file's last line in every worktree holding it is refused, nothing
+// posted; a path no worktree holds is admitted.
 func TestRecordFindingRefusesALineBeyondItsFile(t *testing.T) {
 	t.Parallel()
 	repo := gitRepo(t)
@@ -1370,20 +1364,11 @@ func TestRecordWithoutChangeOutsideWorktreeIsRefused(t *testing.T) {
 	}
 }
 
-// TestRecordFindingAndStatusValidateBeforeTheStore pins the write-time
-// validation `record finding` and `record status` share, one case per rule:
-// a refused input exits 2 before the store is contacted -- were it checked
-// after, the fallback would swallow the caller's own mistake as if it were a
-// store outage -- naming what it accepts; a well-formed one reaches the
-// store.
-//   - status: open, fixed, or withdrawn with a reason (whitespace-only is
-//     none); a reproducer of any shape, or none, is not checked.
-//   - category (F10, review panel round 0): only on a deferral, and a known
-//     word.
-//   - a deferral beside any severity but Minor, either case (KAN-508's F5).
-//   - -ref is F<positive int> (kan-964 stored
-//     two rows keyed by commit shas, a shape only `flow self-review finding`
-//     takes).
+// TestRecordFindingAndStatusValidateBeforeTheStore: a refused input exits 2
+// before the store, naming what it accepts. Status is open, fixed or withdrawn
+// with a non-blank reason; a reproducer is not checked. Category is a known
+// word, only on a deferral; a deferral needs severity Minor (either case).
+// -ref is F<positive int>: commit-sha keys are `flow self-review finding`'s.
 func TestRecordFindingAndStatusValidateBeforeTheStore(t *testing.T) {
 	t.Parallel()
 	repo := recordRepo(t, "kan-258")
@@ -1483,17 +1468,11 @@ func TestRecordFindingAndStatusValidateBeforeTheStore(t *testing.T) {
 	}
 }
 
-// TestRecordDispatchBeginChecksRoleAndTokenBeforeTheStore pins dispatch
-// begin's role shape and session-token rule, one case per kind:
-//   - accepted, reaching the store: a well-formed role name (the daemon
-//     checks it against the roles table).
-//   - refused with exit 2 before the store, exactly as `stage begin` checks
-//     its stage key -- were it checked after, the fallback would swallow the
-//     caller's own mistake as a store outage: verifier (a lint or test run is
-//     no dispatch, a visual verify records visual-verifier); a session token
-//     carrying a shell substitution (it lands in every transcript as the same
-//     unexpanded string, so the harvest binding it exists for would bind
-//     nothing).
+// TestRecordDispatchBeginChecksRoleAndTokenBeforeTheStore: a well-formed role
+// name reaches the store, which checks it against the roles table. Exit 2
+// before the store: verifier (a lint or test run is no dispatch) and a session
+// token carrying a shell substitution (unexpanded in every transcript, so the
+// harvest binding would bind nothing).
 func TestRecordDispatchBeginChecksRoleAndTokenBeforeTheStore(t *testing.T) {
 	t.Parallel()
 	repo := recordRepo(t, "kan-258")
@@ -1543,19 +1522,11 @@ func TestRecordDispatchBeginChecksRoleAndTokenBeforeTheStore(t *testing.T) {
 	}
 }
 
-// TestDispatchEndValidatesItsFlagsBeforeTheStore pins `record dispatch
-// end`'s caller-mistake refusals, one case per rule: each exits 2 before the
-// store is contacted, naming what it needs; its well-formed counterpart
-// reaches the store, carrying what the wire is asserted to hold.
-//   - -outcome is the closed set every contract names (free text such as
-//     `done`, `approve` is refused); blocked needs a -cause, the prose
-//     footnote this flag exists to retire, and a -cause rides only beside
-//     blocked; -cause is environment, test-failure or missing-fixture (the
-//     recordRoles/recordEfforts precedent).
-//   - -closes-loop and -tokens are gone: unknown flags.
-//   - -commit is a full 40-hex sha.
-//   - skipped is an outcome: run-verify-list ends an all-skipped run with
-//     it, and a refusal would leave that row open.
+// TestDispatchEndValidatesItsFlagsBeforeTheStore: each refusal exits 2 before
+// the store. -outcome is a closed set, including skipped (run-verify-list ends
+// an all-skipped run with it; refusing would leave the row open). -cause is
+// environment, test-failure or missing-fixture, required by and only allowed
+// with blocked. -commit is a full 40-hex sha.
 func TestDispatchEndValidatesItsFlagsBeforeTheStore(t *testing.T) {
 	t.Parallel()
 	repo := recordRepo(t, "kan-510")
@@ -1564,7 +1535,7 @@ func TestDispatchEndValidatesItsFlagsBeforeTheStore(t *testing.T) {
 	calls := 0        // every store call but a pass row
 	var ends [][]byte // the dispatch end bodies
 	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/passes") { // a panel end's own pass row (kan-1086 self-review, F8)
+		if strings.HasSuffix(r.URL.Path, "/passes") { // a panel end's own pass row
 			w.WriteHeader(http.StatusCreated)
 			_, _ = w.Write([]byte(`{"id":1}`))
 			return
@@ -1662,20 +1633,11 @@ func TestDispatchEndValidatesItsFlagsBeforeTheStore(t *testing.T) {
 	}
 }
 
-// TestRecordFindingsAndDispatchesReadTheRecord pins the two read verbs, one
-// case per outcome, for each verb:
-//   - rows: the record's rows come back as a JSON array on stdout in the
-//     store's order, carrying what their guards read (a finding's
-//     ref/status/reproducer; a dispatch's seq/key/role/sessionToken, what
-//     check-panel-fix-single-dispatch filters and counts on).
-//   - a change the store never heard of (404) has no rows -- a fact, not an
-//     error: `[]`, exit 0.
-//   - an existing change whose rows arrive null prints `[]`, never `null`:
-//     the guards' jq pipelines start with `.[]` and crash on a top-level
-//     null under set -euo pipefail (kan-271 F5, kan-482 M3).
-//   - an unreachable store never reports success for a question it could not
-//     answer: non-zero, no JSON array on stdout, the cause naming the verb.
-//   - no -change is the caller mistake every record verb refuses: exit 2.
+// TestRecordFindingsAndDispatchesReadTheRecord: both read verbs print the
+// rows as a JSON array in the store's order. An unknown change (404) or null
+// rows print `[]`, exit 0 (the guards' jq `.[]` crashes on null). An
+// unreachable store is non-zero with no array, naming the verb; no -change
+// exits 2.
 func TestRecordFindingsAndDispatchesReadTheRecord(t *testing.T) {
 	t.Parallel()
 	repo := recordRepo(t, "demo")
@@ -1763,18 +1725,11 @@ func TestRecordFindingsAndDispatchesReadTheRecord(t *testing.T) {
 	})
 }
 
-// TestRecordDispatchBeginCarriesItsFlagsOnTheWire pins what a begin's body
-// carries, one case per flag: a value given reaches the body as recorded,
-// and a flag not given leaves its key absent -- absence, not an empty value,
-// since an empty one is a value the store would keep and a reader could
-// mistake for one that was recorded.
-//   - the harness session (CLAUDE_CODE_SESSION_ID), binding a row no stage
-//     run's token reaches (KAN-967).
-//   - -effort: each accepted word verbatim; an explicit default is the
-//     literal "default" (the dispatcher set none, a known fact).
-//   - -model: every Claude spelling, with or without claude-, any version
-//     suffix, under its family (kan-939, kan-1104 F17); any other verbatim.
-//   - -request: a positive request number (kan-1081 F5).
+// TestRecordDispatchBeginCarriesItsFlagsOnTheWire: a given value reaches the
+// begin body; an absent flag leaves its key absent, never empty. The harness
+// session binds a row no stage run's token reaches; an explicit default effort
+// is the literal "default"; a Claude model is filed under its family, any
+// other verbatim; -request is a positive number.
 func TestRecordDispatchBeginCarriesItsFlagsOnTheWire(t *testing.T) {
 	t.Parallel()
 	type tc struct {
@@ -1828,13 +1783,10 @@ func TestRecordDispatchBeginCarriesItsFlagsOnTheWire(t *testing.T) {
 	}
 }
 
-// TestRecordDispatchBeginRefusesBadEffortAndRequest pins begin's
-// -effort and -request refusals, each exit 2 before the store is contacted
-// (a caller mistake reaching the store would only ever be refused there):
-// an omitted -effort is never recorded as default; an unknown word names the
-// accepted ones; `unknown` names the default rule -- an
-// invented `high` was recorded once after a refusal without it (kan-988);
-// a negative -request (kan-1081 F5).
+// TestRecordDispatchBeginRefusesBadEffortAndRequest: each exits 2 before the
+// store. An omitted -effort is never recorded as default; an unknown word
+// names the accepted ones; `unknown` names the default rule, so a caller does
+// not invent an effort; -request may not be negative.
 func TestRecordDispatchBeginRefusesBadEffortAndRequest(t *testing.T) {
 	t.Parallel()
 	repo := recordRepo(t, "kan-258")

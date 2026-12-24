@@ -1,25 +1,8 @@
-// Flow guards -- "Which guards catch something, which never fire, and what
-// does each cost in run time?" (decision flow-health-question), built as the
-// approved prototype draws it. The eight period totals it used to show are
-// gone, each answered by a sibling view (drop-eight-tiles); the name and
-// route stay (keep-name-and-route).
-//
-// One endpoint, internal/api/health.go's guard-health: one row per guard with
-// runs in the window and project, flow-guard's helper commands left out.
-// The view owns its filters: a KAN-1048 chip bar of Period (7d / 30d / 90d,
-// a rolling window computed when the chip is chosen, 7d by default --
-// default-period-7d), Project (from the response's `projects`, each with
-// its guard-run count) and Rank by (Fires by default -- default-rank-fires),
-// replacing the shared dashboard bar, so App's period, project and model
-// props are ignored (chip-filters-period-project-rank). Chip state is local.
-//
-// Every rank, tile, share and footer total is derived here from the rows
-// (candidates-derived-in-spa): ties break by guard name (ties-by-guard-name);
-// Each tile is a toggle filtering the table to its set
-// (tiles-toggle-table-filter). The panel note is the prototype's text
-// (panel-note-as-prototype); formats follow flow-health-display-formats;
-// loading, error, not-recorded and an empty window read as Reviewers renders
-// them (flow-health-empty-and-loading).
+// Flow guards -- which guards catch something, which never fire, and what each costs in run time.
+// One endpoint, guard-health (internal/api/health.go), flow-guard's helper commands left out.
+// The view's own chips (Period, Project, Rank by) replace the shared dashboard bar, so App's
+// period, project and model props are ignored. Every rank, tile, share and total is derived here
+// from the rows, ties broken by guard name; each tile toggles a table filter to its set.
 import { useEffect, useState } from "react";
 import { fetchGuards, type GuardHealthRow, type GuardMeta, type GuardProject } from "../api";
 import { Chip, ChipGroup } from "../components/Chip";

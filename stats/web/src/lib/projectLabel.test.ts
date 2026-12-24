@@ -1,9 +1,6 @@
-// projectLabel derives a project's display name from its key by stripping
-// the documented `-[0-9a-f]{8}` suffix. The whole risk is the fallback:
-// a key that does not end in that exact shape must come back unchanged,
-// since the helper's input is whatever the server put in projectKey and it
-// must not lose a segment to a pattern that was never about it -- these
-// cases are tasks.md's own step-1 enumeration.
+// projectLabel strips the `-[0-9a-f]{8}` suffix from a project key. The whole
+// risk is the fallback: a key not ending in that exact shape must come back
+// unchanged, since the input is whatever the server put in projectKey.
 import { describe, expect, it } from "vitest";
 import { projectLabel } from "./projectLabel";
 

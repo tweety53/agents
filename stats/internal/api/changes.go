@@ -160,32 +160,10 @@ func (h *changeHandler) get(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, toDTO(c))
 }
 
-// put serves PUT /api/v1/changes/{project}/{name}. It sends the whole
-// record to the store -- store.Change.PutChange already renders every
-// field, so a field this handler leaves at its zero value overwrites
-// whatever was stored: a write replaces the whole record.
-//
-// A client-side timeout on this call is not knowable to the client -- the
-// write may have landed in the store before the response was lost, so
-// re-running the same write has to be safe. It is, but not because the retry silently re-applies:
-// store.PutChange's guard (see its own doc comment) orders writes by
-// state and, at equal state, strictly by UpdatedAt, so a *second*
-// application of the exact same Change -- same state, same UpdatedAt -- is
-// itself refused with ErrMonotonicViolation, exactly as a write superseded
-// by someone else's later change would be. That refusal is the safe
-// outcome, not a failure: the record is already correct, nothing was lost,
-// and there is nothing left to apply.
-//
-// ErrMonotonicViolation therefore covers two situations a caller cannot
-// tell apart from the error alone, and must not need to:
-//   - a genuinely superseded write, where some other, later write already
-//     moved the record forward;
-//   - a benign duplicate, where this exact entry already landed and is
-//     being retried.
-//
-// Both leave the record correct, which is why one sentinel for both cases
-// is the right design rather than a gap -- neither case is an error the
-// caller needs to act on.
+// put serves PUT /api/v1/changes/{project}/{name}: a write replaces the whole
+// record, zero values included. Re-running a write is safe: store.PutChange
+// orders writes by state, then strictly by UpdatedAt, so a replay is refused
+// with ErrMonotonicViolation, as a superseded write is; the record is correct.
 
 func (h *changeHandler) put(w http.ResponseWriter, r *http.Request) {
 	project := r.PathValue("project")
@@ -239,14 +217,10 @@ type stateFindResponse struct {
 	Records  []changeDTO `json:"records"`
 }
 
-// find serves GET /api/v1/changes/find?name=<name> -- the one route that
-// crosses the project boundary. Records are keyed by project and name
-// together, so the answer is every
-// project's record for that name, never one, and a caller that cannot
-// tolerate ambiguity refuses on a multi-record answer rather than picking.
-// An unknown name is an empty records array at 200 -- never a 404, which
-// here would mean "no such route" rather than "no such record". A request
-// carrying no name at all is a 400.
+// find serves GET /api/v1/changes/find?name=<name>, the one route that
+// crosses the project boundary: every project's record of that name, so a
+// caller that cannot tolerate ambiguity refuses a multi-record answer. An
+// unknown name is empty records at 200, never 404; no name is a 400.
 func (h *changeHandler) find(w http.ResponseWriter, r *http.Request) {
 	name := r.URL.Query().Get("name")
 	if name == "" {
@@ -283,10 +257,8 @@ type changeHeadsResponse struct {
 
 // heads serves GET /api/v1/changes/heads?project=<project>[&prefix=<name>]:
 // the project's open changes, or with prefix every change named prefix or
-// "<prefix>-...", FINISHED included -- names and states only
-// (store.ListChangeHeads). It is the CLI's enumeration route; the web
-// board's enriched rows stay on GET /api/v1/stats/state-board. A request
-// without project is a 400.
+// "<prefix>-...", FINISHED included, names and states only. A request without
+// project is a 400.
 func (h *changeHandler) heads(w http.ResponseWriter, r *http.Request) {
 	values := r.URL.Query()
 	project := values.Get("project")

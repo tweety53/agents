@@ -183,7 +183,7 @@ func passOrderLess(a, b records.Pass) bool {
 	return a.ID < b.ID
 }
 
-// refLess orders refs by their digits (F2 before F10), digitless refs last.
+// refLess orders refs by their digits, numerically; digitless refs last.
 func refLess(a, b string) bool {
 	na, aHasDigits := refDigits(a)
 	nb, bHasDigits := refDigits(b)
@@ -376,7 +376,7 @@ func findingBody(ref string, round int, status string) map[string]any {
 	}
 }
 
-// findingWith is findingBody("F1", 0, "open") carrying severity.
+// findingWith is findingBody for one open finding carrying severity.
 func findingWith(severity string) map[string]any {
 	b := findingBody("F1", 0, "open")
 	b["severity"] = severity
@@ -688,7 +688,7 @@ func TestFindingRoutes(t *testing.T) {
 	}
 }
 
-// The record lists dispatches by seq and findings by numeric ref (F10 after F2).
+// The record lists dispatches by seq and findings by numeric ref, not string order.
 func TestRunRecordRouteReturnsDispatchesAndFindingsInOrder(t *testing.T) {
 	t.Parallel()
 	ts, _ := recordTestServer(t, "proj", "kan-1")
@@ -945,10 +945,9 @@ func (f *fakeStore) ListRequests(_ context.Context, projectKey, change string) (
 	return out, nil
 }
 
-// TestRequestRoutes pins the three request routes (KAN-1061): a begin and
-// an end each answer 200 with the stored row, the list reads them back in
-// n order, a store refusal of the record is a 400 and an unknown change a
-// 404.
+// TestRequestRoutes pins the three request routes: a begin and an end each
+// answer 200 with the stored row, the list reads them back in n order, a store
+// refusal of the record is a 400 and an unknown change a 404.
 func TestRequestRoutes(t *testing.T) {
 	t.Parallel()
 	ts, _ := recordTestServer(t, "proj", "kan-1")

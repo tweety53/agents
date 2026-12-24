@@ -1,15 +1,10 @@
 // Command flow-guard-hook runs the Claude Code hooks, called as
-// `flow-guard-hook hook <name>` — the one call every registration `setup.sh global`
-// prints makes, `"$HOME/.claude/hooks/flow-guard-hook" hook <name> || true`
-// (install_hook_binary). It is cmd/flow's flow-guard `hook` dispatch alone, linking
-// guard/core and guard/hook and no other guard family, so the start-up every
-// tool call pays carries no guard a hook never runs
-// (TestFlowGuardHookLinksOnlyTheHookFamily, stats/internal/repotest). The hook
-// contract — the payload on stdin, the JSON on stdout, exit 0 on any hook
-// fault and on an unknown hook name, exit 2 on a missing one — is the leading comment of
-// stats/internal/guard/hook/hook.go.
+// `flow-guard-hook hook <name>`. The hook payload arrives on stdin and its JSON goes to stdout.
+// It links guard/core and guard/hook and no other guard family, keeping every tool call's start-up
+// light (TestFlowGuardHookLinksOnlyTheHookFamily).
 //
-// Exit 2 on any first argument but `hook`, or none: a usage error.
+// Exit 0 on any hook fault and on an unknown hook name, so a hook never blocks a call by failing.
+// Exit 2, a usage error: no hook name, or any first argument but `hook`, or none.
 package main
 
 import (

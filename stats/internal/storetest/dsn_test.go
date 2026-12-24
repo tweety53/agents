@@ -6,11 +6,9 @@ import (
 	"testing"
 )
 
-// TestForDatabaseHandlesTheShapesStringSurgeryCorrupted pins the four inputs the
-// hand-rolled predecessor silently got wrong. Each case is a real DSN shape an
-// operator overriding FLOW_STATS_ADMIN_DSN can plausibly have, and each one
-// produced a corrupted connection string with no error and no panic before this
-// package existed -- the review panel reproduced all four.
+// TestForDatabaseHandlesTheShapesStringSurgeryCorrupted pins four DSN shapes an
+// operator overriding FLOW_STATS_ADMIN_DSN can have, each of which naive string
+// surgery corrupts with no error.
 func TestForDatabaseHandlesTheShapesStringSurgeryCorrupted(t *testing.T) {
 	cases := []struct {
 		name string
@@ -56,16 +54,9 @@ func TestForDatabaseHandlesTheShapesStringSurgeryCorrupted(t *testing.T) {
 	}
 }
 
-// TestForDatabaseRoutesOnSchemeNotOnASubstring pins the regression the review
-// panel found in this package's FIRST implementation: routing on `://` appearing
-// anywhere rather than on a leading scheme.
-//
-// A keyword-form DSN can carry `://` inside a value — a certificate path, an
-// options string, a vault URL. Routed into the URL branch, `url.Parse` accepts
-// it with an empty scheme and puts the WHOLE string in Path, which the rewrite
-// then replaces wholesale. The measured output for the first case below was
-// exactly "/scratch", with a nil error: host, credentials and every other
-// keyword silently discarded.
+// TestForDatabaseRoutesOnSchemeNotOnASubstring pins routing on a leading scheme:
+// a keyword DSN with `://` inside a value, parsed as a URL, has an empty scheme
+// and its whole string as Path, silently losing host and credentials.
 func TestForDatabaseRoutesOnSchemeNotOnASubstring(t *testing.T) {
 	cases := []struct {
 		name string

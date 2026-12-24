@@ -7,9 +7,9 @@ import (
 
 // stageCompleted serves GET
 // /api/v1/stages/{project}/{change}/{stage}/completed: {"completed": bool},
-// whether the change holds a run of the stage that ended completed -- the
-// fact integrate's land step checks for flow.self-review (KAN-1073). An
-// unknown change has no such run and answers false.
+// whether the change holds a run of the stage that ended completed, what
+// integrate's land step checks for flow.self-review. An unknown change
+// answers false.
 func (h *recordHandler) stageCompleted(w http.ResponseWriter, r *http.Request) {
 	project, change, stage := r.PathValue("project"), r.PathValue("change"), r.PathValue("stage")
 	done, err := h.store.StageCompleted(r.Context(), project, change, stage)

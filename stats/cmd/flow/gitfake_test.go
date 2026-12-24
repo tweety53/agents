@@ -14,13 +14,10 @@ import (
 	"github.com/tweety53/agents/stats/internal/guard/core"
 )
 
-// fakeGit is the git every test's cmdDeps runs (routedDeps, handlerDeps):
-// no process is spawned. A call's directory (its `-C`, else Call.Dir) picks
-// the registered fakeRepo worktree holding it; outside every one, git
-// answers as outside a repository (exit 128). In a worktree, a canned
-// answer (fakeRepo.on/fail) for the argument list after `-C <dir>` wins;
-// otherwise the repository-shape queries below are answered from the
-// worktree list, and any other call exits 127 naming itself.
+// fakeGit is the git every test's cmdDeps runs; no process is spawned. The
+// call's directory (`-C`, else Call.Dir) picks the fakeRepo worktree holding
+// it (none: exit 128). There a canned answer (fakeRepo.on/fail) wins, else the
+// repository-shape queries below answer, and any other call exits 127.
 func fakeGit(c core.Call) core.Result {
 	if filepath.Base(c.Name) != "git" {
 		return core.Result{Stderr: []byte(c.Name + ": command not found\n"), Code: 127}

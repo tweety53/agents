@@ -7,14 +7,9 @@ import (
 	"github.com/tweety53/agents/stats/internal/config"
 )
 
-// TestFromEnvRejectsInvalidPort asserts a non-integer FLOWD_PORT is a
-// startup error (config.ErrInvalidPort), not a silently-discarded parse
-// failure that leaves the daemon listening on DefaultPort with no
-// diagnostic. Mutation check performed by hand: reverting FromEnv to
-// discard strconv.Atoi's error (`if p, err := strconv.Atoi(v); err == nil
-// { cfg.Port = p }`) makes this test fail -- FromEnv returns (Config{Port:
-// DefaultPort}, nil) instead of an error -- confirming the test actually
-// catches the regression this finding was about.
+// TestFromEnvRejectsInvalidPort asserts a non-integer FLOWD_PORT is a startup
+// error (config.ErrInvalidPort), not a discarded parse failure that leaves the
+// daemon listening on DefaultPort.
 func TestFromEnvRejectsInvalidPort(t *testing.T) {
 	t.Setenv("FLOWD_PORT", "abc")
 

@@ -229,15 +229,11 @@ func parseAntigravityComplete(complete []byte, sessionID string) ([]Record, []ag
 	return records, invokes, created
 }
 
-// antigravityAgentState reads an Antigravity agent's lifecycle from
-// complete's model steps. end is the time of its last model response that
-// calls no tool when no model step follows it -- the only end a subagent's
-// row gets, as Antigravity has no subagent-stop hook. active is the time of
-// its last tool-calling step when that came after every final response: a
-// child waiting on a background task or subagent writes a final response,
-// then a system message wakes it into another step, so a step after an end
-// reopens the row. A system or user message alone changes neither. Both are
-// zero when complete holds no model step.
+// antigravityAgentState returns end, the time of the last model response
+// calling no tool with no model step after it (the only end a subagent's row
+// gets), and active, the last tool-calling step after every final response: a
+// woken child reopens its row. System and user messages change neither.
+// Both are zero with no model step.
 func antigravityAgentState(complete []byte) (end, active time.Time) {
 	for line := range bytes.SplitSeq(complete, []byte{'\n'}) {
 		var raw agLine

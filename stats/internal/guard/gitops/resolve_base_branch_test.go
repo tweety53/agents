@@ -233,9 +233,9 @@ func TestResolveBaseBranchFetchPolicy(t *testing.T) {
 	}
 }
 
-// TestResolveBaseBranchBoundsEveryCallToOrigin pins kan-1132's self-review,
-// F2: the calls that reach origin carry the rbbRemoteTimeout bound, and run
-// with the credential-free, prompt-free environment.
+// TestResolveBaseBranchBoundsEveryCallToOrigin pins that the calls reaching
+// origin carry the rbbRemoteTimeout bound, and run with the credential-free,
+// prompt-free environment.
 func TestResolveBaseBranchBoundsEveryCallToOrigin(t *testing.T) {
 	dir := t.TempDir()
 	k := func(a ...string) string { return "git -C " + dir + " " + strings.Join(a, " ") }

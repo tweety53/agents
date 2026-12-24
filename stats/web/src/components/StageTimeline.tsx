@@ -1,14 +1,7 @@
-// StageTimeline draws each stage run as a bar positioned by startedAt and
-// endedAt across the change's own span, one lane per stage in first-seen
-// order (design.md's timeline-lane-per-stage): bars filled by outcome, an
-// hour-tick axis, a dashed now marker while a run is open, and a hover
-// tooltip. It is presentation over the same rows the stage-run table has: it
-// issues no request of its own, so the timeline and the table can never
-// disagree.
-//
-// An open run (no endedAt) draws to now and is hatched rather than given a
-// fabricated end -- the same absence-is-never-zero rule the table applies to
-// its own metrics, applied here to "when did this run finish".
+// StageTimeline draws each stage run as a bar across the change's span, one
+// lane per stage in first-seen order. It issues no request of its own, so it
+// cannot disagree with the stage-run table. An open run draws to now, hatched,
+// never given a fabricated end: absence is never zero.
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { StageRunDTO } from "../api";

@@ -10,56 +10,10 @@ import (
 	"github.com/tweety53/agents/stats/internal/guard/core"
 )
 
-// MainCheckoutDrift names a main checkout's drift from its expected
-// post-merge state, before integrate-change prepare's preflight reaches it.
-// Drift.Print writes its findings, then at most one verdict line:
-//   DRIFT-BRANCH: <path> — on <branch>, not <default>   not on the default branch
-//   DRIFT-DIRTY: <path> — <n> entries                    tracked changes or untracked files present
-//   DRIFT-CLEAN: <path> — <default>                      neither finding
-//
-// DRIFT-BRANCH and DRIFT-DIRTY are findings: either or both may print, in
-// that order. DRIFT-CLEAN prints exactly when neither does. A detached HEAD
-// is named `on (detached HEAD), not <default>` rather than left blank.
-//
-// It returns an error, and prints nothing, when the path is not a readable
-// directory, is not a git repository, the repository has no resolvable
-// `refs/remotes/origin/HEAD`, or `git status` fails there — an inability is
-// never reported as a verdict.
-//
-// WHAT DRIFT MEANS. Every pipeline run works in a worktree, and the main
-// checkout's expected state is the post-merge one: on the repository's
-// default branch with nothing tracked modified, staged or unmerged — the
-// only state from which a landing or a cleanup can proceed and in which
-// the checkout reflects what actually landed. kan-574's archive run found
-// two "reverse image of a landing" incidents — tracked content silently
-// reverted to pre-merge state — and a main checkout left on an unrelated
-// feature branch; both were discovered ad hoc, mid-run. This reading names
-// both shapes before any work starts.
-//
-// WHY THE STATUS SHAPE IS THE CONTENT MARKER. `git status --porcelain`
-// is the cheap read: one invocation, no object database walk. A checkout that is clean but BEHIND its default branch is
-// ordinary not-pulled state, indistinguishable from benign by any local
-// marker and never this reading's finding — the cleanup run's own refresh step
-// owns bringing the checkout forward. Untracked files count as
-// dirty: every pipeline run works in a worktree, so a stray file in a main
-// checkout is residue, never state to tolerate.
-//
-// THE DEFAULT BRANCH is what `refs/remotes/origin/HEAD` points at — the
-// repository's own answer, not a name invented here. A repository without
-// one cannot answer, so it is an error rather than guessing `main`.
-//
-// THE VERDICT NAMES THE PHYSICAL PATH, resolved with `cd … && pwd -P`, so a
-// caller that passed a symlinked path still sees the real checkout named —
-// the same resolution `git worktree list` applies when it prints paths.
-//
-// HOW TO HAND-VERIFY A DRIFT VERDICT. Run the same reads by hand:
-// `git -C <main-checkout> branch --show-current` against the branch
-// `git -C <main-checkout> symbolic-ref refs/remotes/origin/HEAD` names with
-// its `refs/remotes/origin/` prefix stripped, and
-// `git -C <main-checkout> status --porcelain` — those,
-// and only those, are the inputs the findings report. A main checkout
-// mid-rebase or carrying an unrelated staged file is a typical structural
-// cause — fix the cause, never the verdict.
+// MainCheckoutDrift reads a main checkout's drift. Drift.Print writes
+// `DRIFT-BRANCH: <path> — on <branch or (detached HEAD)>, not <default>` and/or
+// `DRIFT-DIRTY: <path> — <n> entries`, else `DRIFT-CLEAN: <path> — <default>`.
+// Behind the default branch is not drift (cleanup refreshes it); untracked files are.
 
 // Drift is one main checkout's drift reading: Root its physical path,
 // Branch its current branch (`(detached HEAD)` when detached), Default the
@@ -88,16 +42,16 @@ func (d Drift) Print(w io.Writer) {
 	}
 }
 
-// MainCheckoutDrift reads one main checkout's drift; an error is a checkout
-// it cannot read, never a verdict. Every git read is silenced: the error
-// names the whole of a refusal.
+// MainCheckoutDrift reads one main checkout's drift. An error, with nothing
+// printed, is a checkout it cannot read (no directory, repository, resolvable
+// origin/HEAD or status), never a verdict. git reads are silenced: the error
+// names the whole refusal.
 func MainCheckoutDrift(env core.Env, path string) (Drift, error) {
 	die := func(format string, a ...any) (Drift, error) {
 		return Drift{}, fmt.Errorf(format, a...)
 	}
-	// THE VERDICT NAMES THE PHYSICAL PATH: `cd "$1" && pwd -P` -- `cd`
-	// cleans `..` lexically (its default -L), then every symlink resolves.
-	// `cd` also needs search permission, which a bare stat does not test.
+	// The verdict names the physical path: `..` is cleaned lexically, then every
+	// symlink resolves. Search permission is checked, which a bare stat does not.
 	root, err := filepath.EvalSymlinks(core.CleanAbs(env, path))
 	if err != nil || !core.IsDir(root) || syscall.Access(root, 1) != nil {
 		return die("%s is not a directory", path)
@@ -107,8 +61,8 @@ func MainCheckoutDrift(env core.Env, path string) (Drift, error) {
 		return die("%s is not a git repository", root)
 	}
 
-	// THE DEFAULT BRANCH is what refs/remotes/origin/HEAD points at; with no
-	// such ref the reading cannot answer rather than guessing `main`.
+	// The default branch is what refs/remotes/origin/HEAD names; with no such ref
+	// the reading cannot answer rather than guessing `main`.
 	def, ok := core.Trimmed(git("-C", root, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"))
 	if !ok {
 		return die("%s has no resolvable refs/remotes/origin/HEAD — the default branch cannot be named", root)
@@ -129,8 +83,8 @@ func MainCheckoutDrift(env core.Env, path string) (Drift, error) {
 		branch = "(detached HEAD)"
 	}
 
-	// WHY THE STATUS SHAPE IS THE CONTENT MARKER: one cheap read; untracked
-	// files count as drift, so the flag is pinned against status.showUntrackedFiles.
+	// One cheap read; untracked files count as drift, so the flag is pinned
+	// against status.showUntrackedFiles.
 	status, ok := core.Trimmed(git("-C", root, "status", "--porcelain", "--untracked-files=normal"))
 	if !ok {
 		return die("cannot read the status of %s", root)

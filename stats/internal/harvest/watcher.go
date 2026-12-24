@@ -39,95 +39,33 @@ func DefaultTranscriptsRoot() (string, error) {
 	return filepath.Join(home, ".claude", "projects"), nil
 }
 
-// HarvestSink is where a batch's results -- attributed token deltas and
-// the transcript's newly consumed byte offset -- are committed together.
-//
-// Defined here, at the consumer, per go-interface-design: internal/harvest
-// never imports internal/store, so this package -- and
-// TestHarvestNeedsNoDatabase in particular -- is testable with nothing
-// but a fake satisfying these two methods, no PostgreSQL required. The
-// daemon wires a real implementation backed directly by *store.Store,
-// whose GetHarvestOffset and CommitHarvestBatch methods are written to
-// match this interface exactly (structural typing, no adapter needed --
-// cmd/flowd/main.go asserts this at compile time).
-//
-// This interface, and the offset it makes this package's sole authority
-// for, replaces an earlier design (this package's own git history) in
-// which Watcher kept a local harvest-offsets.json file and committed
-// metrics and the offset as two separate calls. Task 9's post-commit
-// review found that design unsafe under both possible orderings of those
-// two calls -- offset-then-metrics silently under-counted a batch on
-// every store outage, which is the routine condition this whole change
-// exists to survive, not a rare crash window; metrics-then-offset risked
-// the opposite, a retried batch adding its usage twice. CommitHarvestBatch
-// removes the choice by making both effects one atomic write, which is
-// also what makes a purely local, uncommitted offset file redundant: the
-// only offset that matters is the one Postgres holds beside the totals it
-// governs.
-//
-// CommitHarvestBatch's expectedOffset/expectedFound parameters exist for
-// a second reason, found in the same review's follow-up (F7): reading
-// the offset and committing the batch are still two separate calls, so
-// nothing prevents two Watchers -- two flowd processes, one stale
-// alongside a freshly started one -- from both reading the same offset,
-// computing overlapping deltas, and both attempting to commit. Passing
-// back exactly what GetHarvestOffset returned lets the store guard the
-// commit with optimistic concurrency instead: only the caller whose
-// expected state still matches actually commits.
+// HarvestSink is where a batch's token deltas and the transcript's consumed byte
+// offset are committed, in one atomic write: two separate writes would drop a
+// batch or add it twice. Passing back the offset read lets the store guard the
+// commit against a second Watcher. Defined at the consumer: this package never
+// imports internal/store.
 type HarvestSink interface {
 	// GetHarvestOffset returns the last committed byte offset for
 	// transcriptPath, and whether any batch has ever been committed for
 	// it (false, with offset 0, for a transcript never seen before).
 	GetHarvestOffset(ctx context.Context, transcriptPath string) (offset int64, found bool, err error)
-	// CommitHarvestBatch atomically adds deltas (additive token patches,
-	// keyed by stage run id; may be empty) onto whatever is already
-	// stored, and advances transcriptPath's committed offset from
-	// (expectedOffset, expectedFound) -- exactly what a prior
-	// GetHarvestOffset call returned -- to newOffset. Either both effects
-	// land or neither does.
-	//
-	// applied reports whether the batch was actually committed. A false
-	// return with a nil error means the offset had already moved by the
-	// time this call reached the store -- a concurrent committer won the
-	// race for the same transcriptPath -- which is not a failure: the
-	// caller should simply re-read (GetHarvestOffset) and try again on
-	// its next cycle. A non-nil error is a genuine failure.
+	// CommitHarvestBatch atomically adds deltas (additive patches by stage run id,
+	// may be empty) and advances transcriptPath's offset from (expectedOffset,
+	// expectedFound) to newOffset. applied false with a nil error means a concurrent
+	// committer moved the offset first: not a failure, re-read next cycle.
 	CommitHarvestBatch(ctx context.Context, transcriptPath string, expectedOffset int64, expectedFound bool, newOffset int64, deltas map[int64]json.RawMessage) (applied bool, err error)
 }
 
-// DispatchMetricsSink is where the second attribution pass's per-dispatch
-// deltas are merged -- one call per dispatch a batch touched, keyed by the
-// dispatch row's own id (attributeAgentFileRecords returns exactly that
-// key).
-//
-// The patch is additive: the harvester sends a batch's *delta*, never a
-// cumulative total, so an implementation must add numeric leaves onto
-// whatever it already holds rather than replacing them, exactly as
-// CommitHarvestBatch's stage-run patches do. store.Store.MergeDispatchMetrics
-// (whose signature already matches this interface exactly, no adapter
-// needed) merges through jsonb_deep_add for that reason.
-//
-// Defined here, at the consumer, per go-interface-design, like every other
-// interface in this file: internal/harvest never imports internal/store.
+// DispatchMetricsSink merges the second attribution pass's per-dispatch deltas,
+// keyed by dispatch row id. A patch is a batch's delta, never a cumulative
+// total, so numeric leaves must be added, not replaced.
 type DispatchMetricsSink interface {
 	MergeDispatchMetrics(ctx context.Context, dispatchID int64, patch json.RawMessage) error
 }
 
-// Pricer prices one stage run's already-committed metrics -- called only
-// after a harvest batch's CommitHarvestBatch call has reported the batch
-// actually applied (RunOnce, below), never from inside that commit's own
-// transaction: the commit's atomicity is what makes harvesting
-// exactly-once, and pricing is a pure, idempotent recomputation from
-// metrics already durably stored, so it has nothing to contribute to that
-// atomicity and everything to lose by extending it (a slow or failing
-// pricing pass would then block the harvest it has no business blocking).
-//
-// Defined here, at the consumer, per go-interface-design, like
-// WindowSource and HarvestSink above: internal/harvest never imports
-// internal/store, so *store.Store.Price (whose signature already matches
-// this interface exactly, no adapter needed) is wired in only by the
-// daemon, as part of the *store.Store it passes as NewWatcher's deps
-// (cmd/flowd/main.go).
+// Pricer prices one stage run's committed metrics. It is called only after
+// CommitHarvestBatch reports the batch applied, never inside that transaction: a
+// slow or failing pricing pass must not block the harvest.
 type Pricer interface {
 	Price(ctx context.Context, stageRunID int64) error
 }
@@ -139,17 +77,12 @@ type Pricer interface {
 // 60 cycles is 5 minutes.
 const maxDispatchMetaBackfillCycles = 60
 
-// reasonDispatchMetaGaveUp says why a row's figures were dropped for good
-// (decision unattributed-reason-in-metrics), stamped by
-// MarkDispatchUnattributed. internal/records renders it verbatim.
+// reasonDispatchMetaGaveUp says why a row's figures were dropped for good,
+// stamped by MarkDispatchUnattributed. internal/records renders it verbatim.
 const reasonDispatchMetaGaveUp = "dispatch-meta sidecar never arrived"
 
 // Source is one transcript source: a root to walk for *.jsonl files and the
-// read and parse functions for those files' own line shape. Every source
-// shares the offset, attribution and commit machinery but not its line
-// shape, so the parser rides with the root instead of being hardcoded in
-// the read path -- another harness with a machine-readable transcript is
-// one new constructor, not a fork of this file.
+// read and parse functions for those files' line shape.
 type Source struct {
 	Root string
 	// Match optionally filters discovered *.jsonl paths; nil matches every *.jsonl.
@@ -169,13 +102,9 @@ func NewClaudeSource(root string) Source {
 	return Source{Root: root, ReadNew: ReadNewRecords}
 }
 
-// Watcher periodically scans its sources' roots for *.jsonl files and
-// harvests whatever bytes are new since each one's last committed offset,
-// attributing them via its Attributor and committing the result -- both
-// the token deltas and the advanced offset -- through its HarvestSink in
-// one atomic call per file. It never talks to PostgreSQL directly --
-// only through WindowSource (via Attributor), HarvestSink, and deps (its
-// Pricer, DispatchMetricsSink and AgentWindowSource).
+// Watcher periodically harvests the new bytes of every *.jsonl file under its
+// sources' roots, committing token deltas and offset through its HarvestSink in
+// one atomic call per file. It never talks to PostgreSQL directly.
 type Watcher struct {
 	sources    []Source
 	sink       HarvestSink
@@ -188,68 +117,25 @@ type Watcher struct {
 	// call it unconditionally: harvest.NoDeps is the explicit no-op.
 	deps Deps
 
-	// seenOffsets remembers, per transcript path, the committed offset this
-	// Watcher last read up to or committed (design.md,
-	// skip-unchanged-by-size). RunOnce skips the offset lookup and the read
-	// for a path whose current size equals it: the ordinary path already
-	// treats offset == size as "nothing new", so the skip changes no
-	// outcome, only the store query and file open an idle cycle paid per
-	// transcript. Any other size -- growth, truncation, a path not yet
-	// seen -- takes the ordinary path. Not persisted and not mutex-guarded,
-	// for the same reasons tokenCycles is not.
+	// seenOffsets is, per path, the offset last read up to or committed. A file
+	// whose size still equals it has nothing new, so RunOnce skips the query and the
+	// read. In memory only and unguarded: RunOnce never runs concurrently with itself.
 	seenOffsets map[string]int64
 
-	// lastMessageID is, per path, the last usage record a committed batch
-	// carried -- its message.id and the output and thinking counts already
-	// counted for it. One API response is written as several lines seconds
-	// apart, so a read often ends mid-message; the next read's leading
-	// lines repeat that message's usage and are dropped here, or every
-	// straddling message counts twice -- save the output a later line adds
-	// over the count already counted, which is kept as its own record. Not
-	// persisted, for the same reasons seenOffsets is not.
+	// lastMessageID is, per path, the last committed usage record. A read often ends
+	// mid-message, so the next read's leading lines of that message are dropped, or
+	// it counts twice; output beyond the count already counted is kept. Not persisted.
 	lastMessageID map[string]carriedMessage
 
-	// pendingDispatchMeta remembers, per subagent transcript path whose
-	// most recently committed batch carried dispatch tokens but no
-	// descriptors (ReadDispatchMeta found no sidecar at commit time), the
-	// stage-run-id -> agentId pairs that batch attributed tokens to (F4,
-	// pass 1 of this change's own review panel). A sidecar written after
-	// its transcript has already been fully harvested -- the meta file is
-	// flushed on a slightly different schedule than the transcript line
-	// it describes, so this is not a rare race -- would otherwise never
-	// get another chance: newOffset == offset on every later cycle for
-	// that path (nothing new to read), which skipped ReadDispatchMeta
-	// entirely before this map existed, permanently committing
-	// hasMeta=false. maybeBackfillDispatchMeta (below) is what spends
-	// this map: on exactly that "nothing new" branch, it re-reads the
-	// sidecar and, once found, commits a descriptors-only patch (zero
-	// TokenDelta, so nothing sums twice) to the remembered stage run ids,
-	// never re-attributing the transcript's own already-committed tokens.
-	//
-	// Like tokenCycles and gaveUpTokens above, this is purely local,
-	// in-memory bookkeeping, not persisted: a daemon restart loses
-	// pending entries, which only means a sidecar that arrived late
-	// during the previous process's lifetime and had not yet been
-	// backfilled goes unbackfilled after a restart -- not a correctness hazard, since
-	// the tokens themselves were already committed durably either way,
-	// only the descriptors would stay absent. Not guarded by a mutex, for
-	// the same reason those two maps are not: RunOnce is never called
-	// concurrently with itself on one Watcher.
+	// pendingDispatchMeta holds, per subagent transcript path, the stage run id ->
+	// agentId pairs committed with no descriptors because the meta sidecar was not
+	// written yet. maybeBackfillDispatchMeta spends it once nothing new is left to
+	// read. In memory only: a restart loses descriptors, never tokens. Unguarded.
 	pendingDispatchMeta map[string]map[int64]string
 
-	// dispatchMetaCycles and gaveUpDispatchMeta bound maybeBackfillDispatchMeta
-	// the same way tokenCycles and gaveUpTokens above bound the session-token
-	// retry path (F31, pass 7 of this change's own review panel): before
-	// these existed, a permanently missing or corrupt sidecar made
-	// maybeBackfillDispatchMeta re-read the same path on every idle cycle
-	// for this process's whole lifetime. dispatchMetaCycles counts, per
-	// path, how many cycles have found still no sidecar; once it reaches
-	// maxDispatchMetaBackfillCycles, gaveUpDispatchMeta[path] is set,
-	// pendingDispatchMeta[path] is dropped, and RunOnce's own "else"
-	// branch above stops re-adding entries for that path -- a give-up
-	// that actually stops looking, not merely stops logging, exactly like
-	// gaveUpTokens. Neither map is persisted or mutex-guarded, for the
-	// same reasons tokenCycles and gaveUpTokens are not.
+	// dispatchMetaCycles and gaveUpDispatchMeta bound the backfill retry per path:
+	// after maxDispatchMetaBackfillCycles without a sidecar, the path is given up
+	// and its pending entries dropped and never re-added. Not persisted or guarded.
 	dispatchMetaCycles map[string]int
 	gaveUpDispatchMeta map[string]bool
 
@@ -287,14 +173,9 @@ const agLaunchWait = 2 * time.Minute
 // created a subagent would otherwise stay forever.
 const agInvokesMax = 256
 
-// NewWatcher builds a Watcher over sources (each root scanned recursively
-// for *.jsonl files, each file parsed by its own source's read functions),
-// sink (where offsets are read from and results are committed to) and
-// attributor (how records become deltas). deps is
-// every other dependency -- required, not optional: NewWatcher
-// panics if it is nil rather than silently building a Watcher that prices
-// nothing and charges no dispatch. A caller with nothing to wire
-// passes harvest.NoDeps{} to opt out explicitly. logger may be nil.
+// NewWatcher builds a Watcher over sources, sink and attributor. It panics on a
+// nil deps rather than silently pricing and charging nothing; pass
+// harvest.NoDeps{} to opt out. logger may be nil.
 func NewWatcher(sources []Source, sink HarvestSink, attributor *Attributor, deps Deps, logger *slog.Logger) *Watcher {
 	if deps == nil {
 		panic("harvest.NewWatcher: deps is nil; pass harvest.NoDeps{} to opt out explicitly")
@@ -318,29 +199,11 @@ func NewWatcher(sources []Source, sink HarvestSink, attributor *Attributor, deps
 	}
 }
 
-// RunOnce performs a single scan-and-harvest pass: every *.jsonl file
-// under the watcher's root is read from its last committed offset
-// (HarvestSink.GetHarvestOffset), attributed, and committed -- offset and
-// deltas together, atomically -- through HarvestSink.CommitHarvestBatch.
-//
-// A failure at any point for one file (reading the transcript, looking
-// up its committed offset, attributing its records, or committing the
-// result) is logged and this loop moves on to the next file, rather than
-// aborting the whole pass -- one bad file must never starve every other
-// session's harvesting. Because nothing about a file's committed state
-// changes until CommitHarvestBatch succeeds, a failure anywhere before
-// that call leaves the file exactly as it was: the next RunOnce reads
-// the same bytes from the same offset and tries again, with no risk of
-// either losing that batch's usage or adding it twice.
-//
-// A commit that reports applied=false with a nil error (HarvestSink's own
-// doc comment) is not logged as a failure at all: it means a concurrent
-// harvester already advanced this file's offset first, which is the
-// ordinary, correct outcome of losing that race, not an error condition
-// -- the next RunOnce simply re-reads the current state and tries again.
-//
-// RunOnce returns the number of files whose newly read records were
-// successfully committed by this call.
+// RunOnce performs one scan-and-harvest pass and returns the number of files
+// whose new records were committed. One file's failure is logged and skipped;
+// nothing of it changes before CommitHarvestBatch succeeds, so the next pass
+// retries without loss or double count. applied=false is a lost race, not a
+// failure.
 func (w *Watcher) RunOnce(ctx context.Context) (int, error) {
 	type transcriptSet struct {
 		source Source
@@ -362,10 +225,8 @@ func (w *Watcher) RunOnce(ctx context.Context) (int, error) {
 				return touchedFiles, ctx.Err()
 			}
 
-			// skip-unchanged-by-size (design.md): a size equal to the offset
-			// this Watcher last saw committed means nothing new to read, the
-			// same verdict the newOffset == offset branch below reaches -- so
-			// only the late-sidecar backfill that branch runs is kept.
+			// A size equal to the offset last seen committed means nothing new to read,
+			// so only the late-sidecar backfill runs.
 			if info, err := os.Stat(path); err == nil {
 				if seen, ok := w.seenOffsets[path]; ok && seen == info.Size() {
 					w.maybeBackfillDispatchMeta(ctx, path)
@@ -390,11 +251,8 @@ func (w *Watcher) RunOnce(ctx context.Context) (int, error) {
 			records = dropCarriedMessage(records, w.lastMessageID[path])
 
 			if newOffset == offset {
-				// Nothing new (or only a partial trailing line) since last
-				// time -- but a sidecar this path's earlier batch could not
-				// find may have landed since then (F4), so give it one
-				// chance before moving on rather than skipping this path
-				// outright.
+				// Nothing new since last time, but a sidecar an earlier batch could not
+				// find may have landed since.
 				w.seenOffsets[path] = offset
 				w.maybeBackfillDispatchMeta(ctx, path)
 				w.resolveAntigravityLaunches(ctx, path)
@@ -407,16 +265,9 @@ func (w *Watcher) RunOnce(ctx context.Context) (int, error) {
 				continue
 			}
 
-			// ReadDispatchMeta reads path's own sidecar, once per file, right
-			// here -- this loop already holds path, which Attribute never
-			// sees (it works from records alone). A subagent transcript's
-			// every record shares this same file's own agentId, so the single meta value
-			// read here applies to every dispatch entry any of this batch's
-			// deltas carry. hasMeta is false, and meta is the zero value, for
-			// a main-session transcript or a subagent transcript with no
-			// sidecar -- encodePatches then omits the descriptors entirely
-			// rather than inventing them (DispatchBucket's own doc comment,
-			// attribute.go).
+			// A subagent transcript's records all share one agentId, so this one
+			// sidecar read serves every dispatch entry in the batch. With no sidecar,
+			// encodePatches omits the descriptors.
 			meta, hasMeta := ReadDispatchMeta(path)
 
 			patches, err := encodePatches(deltas, meta, hasMeta)
@@ -439,13 +290,9 @@ func (w *Watcher) RunOnce(ctx context.Context) (int, error) {
 			w.seenOffsets[path] = newOffset
 			w.lastMessageID[path] = lastCarriedMessage(read, w.lastMessageID[path])
 
-			// The second, dispatch-grain attribution pass over the very same
-			// records, in the same batch -- deliberately here, after
-			// CommitHarvestBatch has reported the batch applied, never before
-			// it. A batch withheld, refused or lost to a concurrent harvester
-			// is one this cycle will read again from the same offset, and
-			// merging its dispatch deltas now would add them a second time
-			// when it does.
+			// The dispatch-grain pass runs only after the batch reported applied: a
+			// batch refused or lost is re-read next cycle, and merging now would add
+			// its dispatch deltas twice.
 			w.attributeDispatches(ctx, records, path)
 
 			// The launch tool results this batch just committed name the agent
@@ -458,32 +305,14 @@ func (w *Watcher) RunOnce(ctx context.Context) (int, error) {
 			w.resolveAntigravityLaunches(ctx, path)
 			w.syncAntigravityAgent(ctx, path, batch.AgentEnd, batch.AgentActive)
 
-			// Once this batch has actually committed, decide whether this
-			// path needs a future backfill visit (F4): hasMeta true means
-			// descriptors just landed for real, real content, so any
-			// earlier pending entry is now stale and cleared; hasMeta false
-			// means every dispatch this batch touched still has no
-			// descriptors, so each is (re-)recorded for
-			// maybeBackfillDispatchMeta to revisit once nothing new remains
-			// to read from this path.
+			// hasMeta true: descriptors landed, so pending entries they cover are
+			// stale. hasMeta false: record the dispatches for
+			// maybeBackfillDispatchMeta to revisit.
 			if hasMeta {
-				// Clear only the pending entries this batch actually delivered
-				// descriptors for (F29, pass 7 of this change's own review
-				// panel), never the whole per-path map. deltas can legitimately
-				// be empty here -- a batch can have newOffset != offset while
-				// parsing zero assistant records (interleaved tool_use/
-				// tool_result lines do this routinely), and CommitHarvestBatch
-				// still applies such a batch (its own doc comment says deltas
-				// "may be empty"). Before this fix, an entry a strictly earlier
-				// batch left pending for this same path -- while hasMeta was
-				// false -- was wiped by any later batch that happened to find
-				// hasMeta true, even one that delivered no descriptors at all
-				// for that stageRunID, and maybeBackfillDispatchMeta never
-				// revisits an entry it no longer holds: those descriptors were
-				// lost permanently. A stageRunID only clears here when this
-				// batch's own deltas actually carried dispatch entries for it,
-				// which is exactly when encodePatches (above) just attached
-				// this batch's meta to every one of them.
+				// Clear only the entries this batch delivered descriptors for, never
+				// the whole per-path map: deltas can be empty (a batch with no
+				// assistant records), and wiping then would lose an earlier batch's
+				// pending descriptors for good.
 				if pending, ok := w.pendingDispatchMeta[path]; ok {
 					for stageRunID, delta := range deltas {
 						if len(delta.Dispatches) == 0 {
@@ -496,16 +325,9 @@ func (w *Watcher) RunOnce(ctx context.Context) (int, error) {
 					}
 				}
 			} else if IsAgentTranscriptPath(path) && !w.gaveUpDispatchMeta[path] {
-				// Never re-add an entry for a path this Watcher has already
-				// given up backfilling (F31, pass 7 of this change's own review
-				// panel) -- mirrors pendingSessionTokens' own gaveUpTokens filter above: a give-up must actually stop this
-				// Watcher from looking, not just stop it from logging.
-				// Gated on IsAgentTranscriptPath because ReadDispatchMeta
-				// looks for its sidecar only beside a subagents/ directory:
-				// any other path can never grow one, so
-				// remembering it here would buy maxDispatchMetaBackfillCycles
-				// of futile re-reads and a give-up warning per dispatch for
-				// descriptors no retry could ever produce.
+				// Never re-add an entry for a path already given up on. Only a
+				// subagents/ transcript can have a sidecar, so no other path is
+				// remembered.
 				for stageRunID, delta := range deltas {
 					for agentID := range delta.Dispatches {
 						if w.pendingDispatchMeta[path] == nil {
@@ -516,14 +338,9 @@ func (w *Watcher) RunOnce(ctx context.Context) (int, error) {
 				}
 			}
 
-			// Price every stage run this batch touched -- deliberately after
-			// CommitHarvestBatch has already reported applied, never inside
-			// it (Pricer's own doc comment explains why). A pricing failure
-			// (no rate for a model, no chargeable tokens yet, or a transient
-			// store error) is logged and skipped, never fatal to this pass
-			// and never a reason to retry the batch itself: the metrics are
-			// already durably committed either way, and the next harvest
-			// cycle -- or a future re-price -- gets another chance.
+			// Price after the commit has applied, never inside it. A pricing failure
+			// is logged and skipped: the metrics are durable, and the batch is not
+			// retried.
 			for stageRunID := range deltas {
 				if err := w.deps.Price(ctx, stageRunID); err != nil {
 					w.warn("harvest: price stage run failed, will retry next cycle", "stage_run_id", stageRunID, "error", err)
@@ -540,16 +357,10 @@ func (w *Watcher) RunOnce(ctx context.Context) (int, error) {
 	return touchedFiles, nil
 }
 
-// attributeDispatches credits one batch's records to the dispatch rows of
-// the agent whose own transcript path is, and nothing else: a session's own
-// transcript names no dispatch, so its usage stays the stage run's alone.
-//
-// Every failure is logged and stepped over, never returned: the stage pass
-// has already committed this batch by the time this runs. A merge that
-// fails loses that batch's dispatch figures for good, because the offset
-// has moved past the records they were computed from -- accepted, since
-// making the stage-run commit wait on a second write would put the
-// established grain at the mercy of this one.
+// attributeDispatches credits a batch to the dispatch rows of the agent whose
+// transcript path is; a session transcript names no dispatch. Failures are
+// logged, never returned: the stage pass has committed, and a failed merge loses
+// that batch's dispatch figures, accepted so the stage commit never waits on it.
 func (w *Watcher) attributeDispatches(ctx context.Context, records []Record, path string) {
 	if agentID, ok := AgentIDFromTranscriptPath(path); ok {
 		w.attributeAgentFile(ctx, records, path, agentID)
@@ -562,19 +373,10 @@ func (w *Watcher) attributeDispatches(ctx context.Context, records []Record, pat
 	}
 }
 
-// attributeAgentFile credits one agent-file batch's records to the
-// dispatch rows agentID resolves to -- each dispatch's own usage recorded at
-// the source, routed here by attributeDispatches for every
-// batch AgentIDFromTranscriptPath names. The windows come from deps'
-// DispatchWindowsForAgent, ordered by (started_at, id), and the per-row
-// sums merge through MergeDispatchMetrics: additive batch deltas, keyed by the dispatch row's own id.
-//
-// An agent whose id matches no dispatch row credits nothing and says
-// nothing -- an agent the dispatch protocol never recorded (a fork's
-// subagents, today) has no row to touch, and the stage grain already
-// counts its tokens. The failure posture is attributeDispatches' own:
-// log, step over, never return -- the stage pass has already committed
-// this batch by the time anything here can fail.
+// attributeAgentFile credits one agent-file batch to agentID's dispatch rows,
+// whose windows come ordered by (started_at, id), merging additive deltas by row
+// id. An agent with no row credits nothing: the stage grain already counts it.
+// Failures are logged, never returned.
 func (w *Watcher) attributeAgentFile(ctx context.Context, records []Record, path string, agentID string) {
 	windows, err := w.deps.DispatchWindowsForAgent(ctx, agentID)
 	if err != nil {
@@ -607,16 +409,11 @@ func (w *Watcher) noteAntigravityLaunches(path string, invokes []agInvoke, creat
 	}
 }
 
-// resolveAntigravityLaunches stamps each created subagent of path whose key
-// is now known: the Key line opening its own transcript, which Antigravity
-// often writes seconds after the "Created" line, so a subagent whose
-// transcript is not readable yet waits for a later cycle. Its key leaves
-// the unclaimed invokes, so no other subagent can take it. Only a
-// subagent still keyless after agLaunchWait takes the oldest unclaimed
-// invoke's key, with a warning: one whose prompt named no Key line only a
-// key no prompt named (the Role's first word), as every prompt-named key
-// belongs to the child that opens with it; one whose transcript never
-// became readable, any.
+// resolveAntigravityLaunches stamps path's created subagents from the Key line
+// opening each one's transcript, waiting while it is unreadable; a claimed key
+// leaves the unclaimed invokes. After agLaunchWait a keyless subagent takes the
+// oldest unclaimed invoke's key, with a warning: one that named no Key line only
+// a key no prompt named, one never readable any key.
 func (w *Watcher) resolveAntigravityLaunches(ctx context.Context, path string) {
 	pending := w.agCreated[path]
 	if len(pending) == 0 {
@@ -666,16 +463,9 @@ func (w *Watcher) resolveAntigravityLaunches(ctx context.Context, path string) {
 	w.stampLaunches(ctx, path, launches)
 }
 
-// stampLaunches stamps each launch's agent id onto the dispatch row it
-// names: a fix-loop launch by its loop key (stampLoopLaunches), any other by
-// its Agent-tool description's key (stampKeyedLaunches). A launch naming no
-// row stamps nothing -- the row keeps no id, the ordinary silence.
-//
-// The stamp fills only an empty agent_id (store.StampDispatchAgent's own
-// contract), so a hand-typed id always wins and a replayed or duplicated
-// stamp cannot corrupt a row that already carries one. A failed stamp is
-// warned and stepped over: it loses that one row's automatic id and nothing
-// else.
+// stampLaunches stamps each launch's agent id onto the row it names, by loop key
+// or else by description key. Only an empty agent_id is filled, so a hand-typed
+// id wins and a replayed stamp is harmless. A failed stamp is warned and skipped.
 func (w *Watcher) stampLaunches(ctx context.Context, path string, launches []AgentLaunch) {
 	w.stampKeyedLaunches(ctx, path, w.stampLoopLaunches(ctx, path, launches))
 }
@@ -723,27 +513,11 @@ func (w *Watcher) stampLoopLaunches(ctx context.Context, path string, launches [
 	return rest
 }
 
-// creditStampedAgentFile credits a just-stamped dispatch row with the part
-// of its agent's transcript already harvested. Every batch of that file
-// committed before the stamp met no window for the agent's id -- none
-// carried it -- so attributeAgentFile credited nothing, and nothing
-// re-reads bytes the offset has moved past: a row begun after its agent
-// ran read `not measured` forever, and
-// an async launch harvested ahead of its stamp lost its first batches.
-// Batches after the committed offset credit the row the ordinary way.
-//
-// Only a row that is the agent's sole window is credited here. Where the
-// agent already held a row (a resumed agent), the harvested batches were
-// credited to that row, and crediting them again would count them twice.
-// One edge splits rows wrongly while the total stays right: where an earlier
-// run of the agent never got its id and the resume row is the first stamped,
-// that earlier run's batches are credited to the resume row.
-// The agent file is Claude's subagents/agent-<id>.jsonl beside the parent
-// transcript -- or, for a launch a subagent made, beside the launcher's own
-// file, Claude keeping every agent of a session flat in one subagents/
-// directory; a path that names none is silence, like an unpaired launch.
-// An Antigravity agent that already finished in those bytes has its row
-// ended here too, its final response being past the committed offset.
+// creditStampedAgentFile credits a just-stamped row with its agent's already
+// committed bytes, which nothing re-reads, and ends a finished Antigravity row.
+// Only a row that is the agent's sole window is credited, or a resumed agent's
+// batches would count twice. If an earlier run never got its id, its batches go
+// to the resume row. A missing agent file is silent.
 func (w *Watcher) creditStampedAgentFile(ctx context.Context, parentPath, agentID string) {
 	ag := isAntigravityTranscriptPath(parentPath)
 	agentPath := filepath.Join(strings.TrimSuffix(parentPath, ".jsonl"), subagentsDirName, "agent-"+agentID+".jsonl")
@@ -812,14 +586,10 @@ const (
 	agSweepTail  = 64 << 10
 )
 
-// sweepAntigravityEnds ends the open dispatch rows of Antigravity agents
-// whose transcript under root already ends on a final response: rows whose
-// end was harvested before the harvester read ends, or whose end write
-// failed. Each cycle takes the next page of open agents after the last one
-// swept, wrapping around, so rows that cannot end never starve the rest.
-// Only the transcript's tail is read, and only when its size changed since
-// this Watcher last swept it; a failed write is retried each cycle and
-// warned once per agent.
+// sweepAntigravityEnds ends open dispatch rows of Antigravity agents whose
+// transcript already ends on a final response. It pages through open agents,
+// wrapping, so rows that cannot end never starve the rest; it reads a tail only
+// on a size change, retries a failed write and warns once per agent.
 func (w *Watcher) sweepAntigravityEnds(ctx context.Context, root string) {
 	after := w.agSweepCursor
 	ids, err := w.deps.OpenAgentDispatchIDs(ctx, after, agSweepLimit)
@@ -987,30 +757,10 @@ func (w *Watcher) markAgentRowsUnattributed(ctx context.Context, path, agentID, 
 	}
 }
 
-// maybeBackfillDispatchMeta is called from RunOnce's "nothing new to
-// read" branch for path (F4): a batch already committed for path may
-// have left w.pendingDispatchMeta[path] populated because its sidecar
-// was not there yet at the time. This re-reads the sidecar and, once
-// found, commits a descriptors-only patch -- MetricsPatch's zero-value
-// TokenDelta contributes nothing to any sum, so this never touches, and
-// never risks double-counting, the tokens that batch already committed.
-// A patch is written per remembered stage-run-id/agentId pair, since a
-// backfill entry has never (yet) been re-attributed and RunOnce's own
-// per-file loop above builds no new Delta for this call to draw on.
-//
-// A GetHarvestOffset/CommitHarvestBatch round trip using the *current*
-// offset as both expected and new value is deliberate, not a copy-paste
-// of the ordinary commit path above: it reuses CommitHarvestBatch's own
-// optimistic-concurrency guard (HarvestSink's own doc comment) to detect
-// a concurrent harvester racing this same path, while never asking the
-// offset to move -- this call has no new bytes to account for, only
-// descriptors for tokens a past batch already committed.
-//
-// Still no sidecar (hasMeta false), a failure encoding or committing the
-// patch, or losing the concurrency race all leave path's entry in
-// w.pendingDispatchMeta untouched, so a later cycle gets another chance
-// -- exactly like every other retry path in this file. Only a successful
-// commit clears it.
+// maybeBackfillDispatchMeta commits a descriptors-only patch (zero TokenDelta,
+// so nothing sums twice) once path's sidecar has arrived. It commits with the
+// current offset as both expected and new, to detect a racing harvester without
+// moving it. Only a successful commit clears the pending entry.
 func (w *Watcher) maybeBackfillDispatchMeta(ctx context.Context, path string) {
 	pending, ok := w.pendingDispatchMeta[path]
 	if !ok || len(pending) == 0 {
@@ -1019,9 +769,7 @@ func (w *Watcher) maybeBackfillDispatchMeta(ctx context.Context, path string) {
 
 	meta, hasMeta := ReadDispatchMeta(path)
 	if !hasMeta {
-		// Bounded retry, mirroring resolveSessionTokens' own give-up
-		// bookkeeping (F31, pass 7 of this change's own review panel): a
-		// sidecar that never arrives must not be re-read forever.
+		// Bounded retry: a sidecar that never arrives must not be re-read forever.
 		w.dispatchMetaCycles[path]++
 		if w.dispatchMetaCycles[path] < maxDispatchMetaBackfillCycles {
 			return // still no sidecar; try again next cycle.
@@ -1081,17 +829,9 @@ func (w *Watcher) maybeBackfillDispatchMeta(ctx context.Context, path string) {
 
 	delete(w.pendingDispatchMeta, path)
 
-	// Price every stage run this backfill just gave a model to (F11, pass
-	// 2 of this change's own review panel): the ordinary commit path's
-	// own pricing pass (RunOnce, above) already ran for these stage runs
-	// while this dispatch's model was still empty, and pricing.go's
-	// `if db.Model == "" { continue }` skipped it -- without a pricing
-	// pass here too, that dispatch's cost_usd stays permanently absent
-	// even though a model is now on record for it. Deliberately after
-	// the commit has reported applied, never inside it, and a pricing
-	// failure is warned about rather than fatal, matching the ordinary
-	// commit path's own discipline exactly (Pricer's own doc comment,
-	// and the comment on that call site above).
+	// Price the backfilled stage runs: the pricing pass at commit time skipped
+	// these dispatches for want of a model. As there, after the commit, and a
+	// failure only warns.
 	for stageRunID := range patches {
 		if err := w.deps.Price(ctx, stageRunID); err != nil {
 			w.warn("harvest: price stage run failed, will retry next cycle", "stage_run_id", stageRunID, "error", err)
@@ -1099,40 +839,18 @@ func (w *Watcher) maybeBackfillDispatchMeta(ctx context.Context, path string) {
 	}
 }
 
-// encodePatches marshals each stage run's Delta into the json.RawMessage
-// shape HarvestSink.CommitHarvestBatch's deltas parameter expects: the
-// whole-run total under "tokens" (Delta.Total, unchanged meaning), when
-// this batch carried any, the per-model breakdown under "models"
-// (Delta.Models, task 22), and, when this batch carried any, the
-// per-dispatch breakdown under "dispatches" (Delta.Dispatches)
-// -- each omitted entirely rather than encoded as an empty object when a
-// batch attributed nothing to it, so it never masks a stage run's own
-// key already holding real data from an earlier batch (json.RawMessage(nil)
-// participates in no merge at all, where an encoded "models":{} would
-// still be a value jsonb_deep_add has to reconcile against).
-//
-// meta and hasMeta are RunOnce's own single ReadDispatchMeta read of the
-// transcript file this batch of deltas came from (its per-file loop,
-// above) -- the descriptors every entry in every delta's Dispatches gets,
-// since every record in one transcript file shares that file's own
-// agentId. hasMeta
-// false leaves a DispatchBucket's descriptor fields at their zero value,
-// which their own omitempty tags then drop from the JSON entirely --
-// never an invented "" or 0.
+// encodePatches marshals each Delta into CommitHarvestBatch's patch shape:
+// "tokens", "models" and "dispatches", each omitted when empty rather than
+// encoded as {}. meta describes the batch's one transcript file, so every
+// dispatch entry gets it; when hasMeta is false the descriptors are omitted.
 func encodePatches(deltas map[int64]Delta, meta DispatchMeta, hasMeta bool) (map[int64]json.RawMessage, error) {
 	patches := make(map[int64]json.RawMessage, len(deltas))
 	for stageRunID, delta := range deltas {
 		sig := delta.Signals
 		mp := MetricsPatch{Tokens: delta.Total, Speed: delta.Speed, Effort: delta.Effort, Signals: &sig}
 		if len(delta.Models) > 0 {
-			// A plain nil-check-and-assign, not upsertBucket (F35, pass 7
-			// of this change's own review panel): mp.Models starts nil for
-			// this stageRunID on every call, so there is never an existing
-			// value to fold in -- upsertBucket's own "get-or-zero, mutate,
-			// store back" shape reads as accumulation it never actually
-			// performs here. attribute.go's two Attribute call sites keep
-			// upsertBucket, correctly: those genuinely read and mutate an
-			// existing value across multiple records in the same batch.
+			// Plain assignment: mp.Models starts nil on every call, so there is
+			// nothing to accumulate.
 			mp.Models = make(map[string]ModelBucket, len(delta.Models))
 			for model, td := range delta.Models {
 				mp.Models[model] = ModelBucket{Tokens: td}
@@ -1150,17 +868,8 @@ func encodePatches(deltas map[int64]Delta, meta DispatchMeta, hasMeta bool) (map
 					db.AgentType = meta.AgentType
 					db.Description = meta.Description
 					db.Model = meta.Model
-					// A fresh local, not &meta.SpawnDepth directly (F5):
-					// meta is one shared value for every dispatch this
-					// call encodes, and while nothing here currently
-					// mutates it after this point, giving each entry
-					// its own addressable copy keeps that true by
-					// construction rather than by the loop body never
-					// changing again. strconv.Itoa converts
-					// meta.SpawnDepth (a plain int, from
-					// ReadDispatchMeta) to DispatchBucket's own wire
-					// representation (F23: SpawnDepth is *string, per
-					// that field's own doc comment in attribute.go).
+					// A fresh local per entry, so no two dispatches share meta's
+					// SpawnDepth.
 					depth := strconv.Itoa(meta.SpawnDepth)
 					db.SpawnDepth = &depth
 				}
@@ -1201,15 +910,9 @@ func (w *Watcher) warn(msg string, args ...any) {
 	}
 }
 
-// discoverTranscripts walks root recursively and returns every *.jsonl
-// file found, sorted for deterministic processing order. This picks up
-// both a session's own top-level file
-// (~/.claude/projects/<project>/<session>.jsonl) and its per-session
-// subagents/agent-*.jsonl files, which carry sidechain messages under
-// the same top-level sessionId -- confirmed by reading a real
-// subagents/*.jsonl file directly rather than assumed. A root that does
-// not exist yet is not an error: it reads as no transcripts found,
-// exactly like a machine that has not run Claude Code yet.
+// discoverTranscripts returns every *.jsonl file under root, sorted, including
+// per-session subagents/agent-*.jsonl files, which carry the parent's sessionId.
+// A root that does not exist yet yields none, not an error.
 func discoverTranscripts(root string, match func(string) bool) ([]string, error) {
 	if root == "" {
 		return nil, nil

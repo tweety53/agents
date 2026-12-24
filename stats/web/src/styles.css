@@ -1,9 +1,5 @@
-/* Minimal styling for a local, single-user dashboard -- density and
-   clarity over decoration, per this task's own design guidance. Colors
-   are the tokens theme.css declares (task 19, step 1: "theme.css
-   declares the palette ... styles.css consumes them. No component
-   hard-codes a colour"). This file's own rules build the layout and
-   consume those tokens by name; none of them redeclare a colour value. */
+/* Minimal styling for a local, single-user dashboard: density and clarity over
+   decoration. Layout only; colours are theme.css tokens, never redeclared. */
 @import "./theme.css";
 
 * {
@@ -105,16 +101,12 @@ th button {
   margin-bottom: 1rem;
 }
 
-/* Dashboard chrome (task 19) -- the panel primitives every dashboard
-   (task 20) composes. Structure and feel follow Grafana's dark
-   dashboard UI: a dark ground with slightly-lighter bordered panels,
-   small uppercase-ish panel headings, and generous
-   numeric emphasis in stat panels -- no Grafana asset, font or
-   stylesheet is imported anywhere in this build. */
+/* Dashboard chrome: the panel primitives every dashboard composes, after
+   Grafana's dark UI (slightly lighter bordered panels, small uppercase-ish
+   headings, numeric emphasis in stat panels); nothing of Grafana's is imported. */
 
 /* Panel primitive -- a bordered region with a heading, an optional
-   description, and a body (task 19, step 2: "the unit the round's spec
-   calls 'one self-contained result with its own heading'"). */
+   description, and a body: one self-contained result. */
 .panel {
   background: var(--surface-panel);
   border: var(--panel-border-width) solid var(--border);
@@ -146,7 +138,7 @@ th button {
   color: var(--status-critical);
 }
 
-/* Review dynamics (KAN-1046): the approved prototype's bar, tiles, trend
+/* Review dynamics: the approved prototype's bar, tiles, trend
    panels, tooltip and heatmap, on the theme's tokens. */
 .dynamics-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0 16px; }
 .dynamics-bar button { background: var(--surface-panel); color: var(--text-primary); border: 1px solid var(--border); border-radius: 4px; padding: 5px 10px; font: inherit; font-size: 12px; cursor: pointer; }
@@ -174,7 +166,7 @@ th button {
 .dynamics-heat-empty { color: var(--text-muted); }
 .dynamics-scroll { overflow-x: auto; }
 
-/* Live state board and opened run (kan-1048), laid out as the approved
+/* Live state board and opened run, laid out as the approved
    prototype; every class is lb-prefixed so the shared .panel and table
    rules stay untouched. */
 .lb { display: grid; gap: 14px; font-size: 13px; line-height: 1.45; }
@@ -430,7 +422,7 @@ th button {
 .lb-run .lb-phase-sum { padding: 5px 10px 0; }
 .lb-run .lb-roles { padding: 3px 10px 5px; }
 .lb-run .lb-tasks { padding: 4px 10px; }
-/* An interactive session's run view (KAN-1061), from its approved prototype. */
+/* An interactive session's run view, from its approved prototype. */
 .lb-reqs { list-style: none; margin: 0; padding: 6px 12px; display: grid; gap: 3px; font-size: 12px; line-height: 1.35; }
 .lb-reqs li { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 6px; align-items: baseline; }
 .lb-reqs .t { overflow-wrap: anywhere; }
@@ -451,8 +443,7 @@ th button {
 .lb-clip { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 td.lb-clip { max-width: 0; width: 100%; }
 
-/* The Agent roles view (views/AgentRoles.tsx): the roles table of the
-   approved prototype .superpowers/sdd/roles-prototype.html, scoped under
+/* The Agent roles view (views/AgentRoles.tsx): the roles table, scoped under
    .agent-roles, every colour a theme.css token. */
 .agent-roles {
   font: 14px/1.4 system-ui, -apple-system, sans-serif;
@@ -721,12 +712,10 @@ td.lb-clip { max-width: 0; width: 100%; }
   outline: none;
 }
 
-/* Spend by stage's stage table (KAN-1052): the approved prototype's sl-* rules, with its
-   .up / .down / tr.other scoped under the view. Tiles: one column on narrow screens (Spend,
-   Top 3, Biggest riser); from 760px Spend stacked over Biggest riser in a
-   narrower left column, Top 3 spanning both rows in a wider right one, so the
-   two short tiles together match the list's height (decision
-   leaderboard-tile-layout). */
+/* Spend by stage's stage table: the approved prototype's sl-* rules, .up / .down /
+   tr.other scoped under the view. Tiles: one column on narrow screens (Spend, Top 3,
+   Biggest riser); from 760px Spend over Biggest riser in a narrow left column, Top 3
+   spanning both rows in a wider right one, so the short tiles match its height. */
 .sl-tiles {
   display: grid;
   gap: 10px;
@@ -820,7 +809,7 @@ td.lb-clip { max-width: 0; width: 100%; }
   text-align: center;
 }
 
-/* Spend over time per change (KAN-1051): tr-* rules new to this view; everything else is the app's theme.css + styles.css. */
+/* Spend over time per change: tr-* rules new to this view; everything else is the app's theme.css + styles.css. */
 .tr .up { color: var(--delta-up); }
 .tr .down { color: var(--delta-down); }
 .tr-tiles { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
@@ -829,8 +818,7 @@ td.lb-clip { max-width: 0; width: 100%; }
 .tr-chart { position: relative; }
 .tr-chart svg { display: block; max-width: none; }
 /* The chart panel at its fixed 1029 x 300 and By week beside it in one wrapping row,
-   as the approved Trend prototype's .pt-row / .pt-fixed / .pt-byweek draw them
-   (decision trend-chart-beside-by-week). */
+   as the approved Trend prototype's .pt-row / .pt-fixed / .pt-byweek draw them. */
 .tr-row { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; min-width: 0; }
 .tr-chartpanel { flex: none; max-width: 100%; overflow-x: auto; }
 .tr-byweek { flex: 1 1 420px; min-width: 0; }
@@ -856,11 +844,10 @@ td.lb-clip { max-width: 0; width: 100%; }
 .tr .lb-table td.r, .tr .lb-table th.r { text-align: right; font-variant-numeric: tabular-nums; }
 .tr-empty { padding: 18px 12px; color: var(--text-muted); }
 
-/* Spend over time by week (KAN-1057): wc-* rules for what the approved prototype draws that the
+/* Spend over time by week: wc-* rules for what the approved prototype draws that the
    shared lb-* classes do not; everything else is theme.css + the lb-* rules above.
    The chart panel and What moved sit in one wrapping row, the chart at its fixed
-   1140 x 300 and scrolling sideways where the row is narrower
-   (decision prototype-app-shell-fixed-chart). */
+   1140 x 300 and scrolling sideways where the row is narrower. */
 .wc .up { color: var(--delta-up); }
 .wc .down { color: var(--delta-down); }
 .wc-row { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; min-width: 0; }
@@ -889,7 +876,7 @@ td.lb-clip { max-width: 0; width: 100%; }
   vertical-align: middle; margin-left: 6px; }
 .wc-sharebar > span { display: block; height: 100%; background: var(--series-1); }
 
-/* Reviewers (KAN-1053): the approved prototype's rv-* and lb-table group, aria-sort and tfoot rules, verbatim. */
+/* Reviewers: the approved prototype's rv-* and lb-table group, aria-sort and tfoot rules, verbatim. */
 .rv-tiles { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
 .rv-slot { font-weight: 600; }
 .rv-desc { font-size: 11px; color: var(--text-muted); line-height: 1.3; white-space: normal; max-width: 340px; }
@@ -900,8 +887,6 @@ td.lb-clip { max-width: 0; width: 100%; }
 .lb-table th[aria-sort] { color: var(--text); }
 .lb-table th[aria-sort]::after { content: " ▾"; }
 .lb-table tfoot td { font-weight: 600; border-top: 1px solid var(--border-strong); border-bottom: none; }
-
-/* Decisions (KAN-1055): the prototype's dc-* rules. */
 
 /* One fixed column grid for every guard group table; Guard takes the rest. */
 .fh-table { table-layout: fixed; min-width: 1210px; }

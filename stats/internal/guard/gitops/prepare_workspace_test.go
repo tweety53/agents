@@ -1,16 +1,9 @@
 package gitops
 
-// The retired scripts/test-prepare-workspace.sh, ported case for case: each
-// subtest is named after that harness's `ok:` label, followed by the refusal
-// paths the harness never exercised. Every fixture is a directory under
-// t.TempDir() checked out on `flow/<name>` — the branch every apply
-// worktree is created on, and the one place prepare-workspace reads the
-// change name from; the branch is FakeExec's answer to the guard's one git
-// call.
-//
-// Case 2's change name is kan-15-parallel-flow-task-lanes, worked by hand: id
-// kan-15-fb13, id_underscored kan_15_fb13, offset 2760 — so the expected
-// values are not this guard's own arithmetic.
+// Each fixture is a directory under t.TempDir() checked out on `flow/<name>`,
+// where prepare-workspace reads the change name; the branch is FakeExec's answer
+// to the guard's one git call. The expected id and offset (2760) of the long
+// change name are worked by hand, not by this guard's own arithmetic.
 
 import (
 	"os"
@@ -100,7 +93,7 @@ func TestPrepareWorkspace(t *testing.T) {
 		ok    func(r pwResult) bool
 	}
 	cases := []struct {
-		name   string // the harness's case, for the reader
+		name   string // the case, for the reader
 		run    func(t *testing.T) pwResult
 		checks []check
 	}{
@@ -167,7 +160,7 @@ func TestPrepareWorkspace(t *testing.T) {
 		}, []check{
 			{"4b: an invalid-octal port default does not crash", func(r pwResult) bool { return r.rc == 0 }},
 		}},
-		// The refusals the harness never reached, one case each.
+		// The refusals, one case each.
 		{"usage", func(t *testing.T) pwResult { return pwRun(t, "") }, []check{
 			{"no worktree argument is exit 2 with the usage line", func(r pwResult) bool {
 				return r.rc == 2 && r.err == "Usage: flow-guard prepare-workspace [--create] <worktree>\n" && r.out == ""
@@ -185,7 +178,7 @@ func TestPrepareWorkspace(t *testing.T) {
 				return r.rc == 2 && r.err == "prepare-workspace:  is not a directory\n" && r.out == ""
 			}},
 		}},
-		// The retired fix loops' branches name no change any more.
+		// A fix-loop suffix names no change.
 		{"self-review", func(t *testing.T) pwResult {
 			return pwRun(t, "self-review-kan-1-x", pwProject(t, pwPortSection("8080")))
 		}, []check{

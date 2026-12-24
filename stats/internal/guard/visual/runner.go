@@ -150,13 +150,10 @@ type rgtCmd = exec.Cmd
 // stops on a signal, not a run-to-completion env.Exec call.
 var rgtExec = func(cmd *rgtCmd) int { return core.ExitCode(cmd.Run()) }
 
-// rgtRun runs each argv in dir, at most jobs at a time, starting them in list
-// order, stdin /dev/null, each in its own process group; results are indexed
-// by list position. stdout and stderr share one capture file, so a background
-// process a command leaves holding its output never delays the run. When the
-// guard is told to stop (SIGTERM, SIGINT, SIGHUP) it stops every group still
-// running before it dies of that signal itself: a `kill` of the guard
-// otherwise orphans its `verify` row's Playwright run.
+// rgtRun runs each argv in dir, at most jobs at a time, started in list order, stdin /dev/null,
+// each in its own process group; results are indexed by list position. stdout and stderr share one
+// capture file, so a background process holding them never delays the run. On SIGTERM, SIGINT or
+// SIGHUP it stops every running group before dying of that signal, so none is orphaned.
 func rgtRun(ctx context.Context, argvs [][]string, jobs int, tmpDir, dir string, childEnv []string) []rgtJob {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()

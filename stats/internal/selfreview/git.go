@@ -1,13 +1,7 @@
-// Package selfreview assembles the self-review context bundle a change's
-// reasoning pass reads — the sources run 1's bundle step judges a change
-// by, served from the store and the change's own worktree instead of
-// gathered from files a Bash script had to be pointed at.
-//
-// The change directory is gitignored and never committed (KAN-1073), so its
-// files are read from disk in the worktree the caller names, and the
-// finish-run commits are that worktree's first-parent merge-base..HEAD
-// range; no path any caller supplies is resolved against this process's
-// working directory, and the bundle's section labels carry no worktree path.
+// Package selfreview assembles the self-review context bundle from the store and
+// the change's worktree. The change directory is gitignored, so its files are read
+// from the worktree the caller names; no caller path resolves against the working
+// directory, and section labels carry no worktree path.
 package selfreview
 
 import (
@@ -40,13 +34,9 @@ type Runner interface {
 	Output(repo string, args ...string) ([]byte, error)
 }
 
-// DefaultGitBound bounds one git invocation: a hung repository must cost
-// the handler its bound, not an unbounded goroutine and a git process that
-// outlives the request. It bounds one call only; BundleBudget bounds the
-// bundle's calls together. ExecRunner's Bound field overrides it per
-// runner — the seam the bound's own test drives a sleeping git through.
-// DefaultGitBound is the bound an ExecRunner with a zero Bound applies.
-// Exported for the api package's budget test.
+// DefaultGitBound bounds one git invocation, so a hung repository cannot outlive the
+// request; an ExecRunner with a zero Bound applies it. BundleBudget bounds a bundle's
+// calls together. Exported for the api package's budget test.
 const DefaultGitBound = 10 * time.Second
 
 // waitAfterKill bounds how long Wait may stay blocked on pipes a killed
@@ -54,14 +44,10 @@ const DefaultGitBound = 10 * time.Second
 // helper that ignores the signal defeats the bound entirely.
 const waitAfterKill = 5 * time.Second
 
-// BundleBudget bounds every git call of one bundle together. One bundle
-// runs some thirty git calls in series, so DefaultGitBound alone would let
-// a slow repository — a loaded machine where each call takes a couple of
-// seconds — run the bundle far past the server's writeTimeout, which cuts
-// the connection with an empty reply instead of serving the degraded
-// bundle. Once the budget is spent, every remaining call fails at once and
-// its source is reported skipped. Exported for the api package's budget
-// test: BundleBudget plus DefaultGitBound must sit inside writeTimeout.
+// BundleBudget bounds every git call of one bundle together: many serial calls under
+// DefaultGitBound alone could outrun the server's writeTimeout and get an empty reply.
+// Once spent, remaining sources are reported skipped. BundleBudget plus
+// DefaultGitBound must sit inside writeTimeout (the api package's budget test).
 const BundleBudget = 15 * time.Second
 
 // ExecRunner runs the real git binary. A zero Bound means DefaultGitBound.
@@ -131,15 +117,9 @@ func firstReadableRepo(g Runner, repos []string) string {
 	return ""
 }
 
-// changeBranchLog renders the change branch's own commits against the
-// remote default branch — the git-log source for a change with no change
-// directory: such a change's implementation commits (a retired /flow-fast
-// change's among them) live on the branch named after the change. The base is the one recorded on the branch
-// (branch.<change>.flowBase, as flow-guard resolve-base-branch reads it), else what
-// origin/HEAD points at; a repository whose
-// origin/HEAD is unset, and a branch that resolves nothing — landed and
-// deleted, or never created — degrade to an empty string: a missing source
-// is never fatal.
+// changeBranchLog renders the change branch's own commits against its base
+// (branch.<change>.flowLandBase, else baseRef): the git-log source for a change with
+// no change directory. An unresolved base or branch yields "": never fatal.
 func changeBranchLog(g Runner, repo, change string) string {
 	base := trimmedOutput(g.Output(repo, "config", "--get", "branch."+change+".flowLandBase"))
 	if base == "" {
@@ -151,17 +131,11 @@ func changeBranchLog(g Runner, repo, change string) string {
 	return dropPNGStatLines(trimmedOutput(g.Output(repo, "log", "--stat", base+".."+change)))
 }
 
-// requestsLog renders a /flow-interactive session's requests in n order --
-// the git-log source for a change with requests, whose session branch's own log
-// is empty by the time the session stops: each
-// request's `### Request <n>: <title> — <state>` heading (an empty title
-// reads `(untitled)`), then for a landed or handed-off one each commit of its
-// base..commit range: its `git log -1 --stat` the first time any request lists
-// it, and `commit <sha12> — listed under Request <m>` after, so ranges that share
-// commits print each once (kan-1081 self-review, F6). A range git cannot
-// read contributes its heading alone. A request's dispatch rows' commits
-// outside that range follow it, each read from the first of repo and siblings
-// that holds it: a request landed in another repository ends `answered`.
+// requestsLog renders a /flow-interactive session's requests in n order, each a
+// heading then, if landed or handed off, its base..commit commits, then any dispatch
+// commits outside that range, read from repo or the first sibling holding them.
+// Each commit prints once; a later request names the one that listed it. An
+// unreadable range contributes its heading alone.
 func requestsLog(g Runner, repo string, requests []records.Request, dispatches []records.Dispatch, siblings ...string) string {
 	sorted := slices.Clone(requests)
 	slices.SortFunc(sorted, func(a, b records.Request) int { return a.N - b.N })
@@ -302,20 +276,14 @@ func elideMatrixRows(md string) string {
 	return b.String()
 }
 
-// measurementHeading names a verification record's raw measurement
-// section by its heading's first word: the bands and seams summaries and
-// the ink runs the verifier writes beside its verdicts (kan-1026's
-// self-review: about 200 of the bundle's lines, read by no angle). A heading
-// naming one later, `### Q1 sweeps (rows, ink)`, is a verdict section.
+// measurementHeading names a verification record's raw measurement section by its
+// heading's first word (bands, seams, ink), which no review angle reads. A heading
+// naming one later, such as `### Sweeps (rows, ink)`, is a verdict section.
 var measurementHeading = regexp.MustCompile(`(?i)^#+\s+(bands|seams|ink)\b`)
 
-// elideMeasurementSections drops every section whose heading names a raw
-// measurement (measurementHeading), from that heading through the line
-// before the next heading of its level or higher, leaving one `_(<n> lines
-// elided: <heading> — in <label>)_` line per section. The header, the
-// verify output and every verdict section stay whole, and so does a matrix
-// section, whose rows elideMatrixRows already dropped. A line inside a ```
-// fence is never a heading.
+// elideMeasurementSections replaces each measurementHeading section, down to the next
+// heading of its level or higher, with one `_(<n> lines elided: <heading> — in
+// <label>)_` line. A line inside a ``` fence is never a heading.
 func elideMeasurementSections(md, label string) string {
 	var b strings.Builder
 	inFence, level, n, heading := false, 0, 0, ""
@@ -361,40 +329,11 @@ func trimmedOutput(b []byte, err error) string {
 // neither reports each skipped like any absent source.
 var changeFiles = []string{"tasks.md", "narrative.md", "visual-verification.md", "live-verification.md"}
 
-// Bundle assembles the whole self-review context bundle for change as one
-// Markdown document: the header, the found/skipped summary line, one
-// `skipped: <label> (absent)` line per absent source, and one `## <label>`
-// section per found source. run renders the ledger and panel sources —
-// each present only when the run holds rows of its kind, so a change the
-// store has never heard of reports both skipped rather than rendering
-// empty records nobody wrote; repos are the candidate worktree roots the
-// caller supplied, probed in order for the change's directory on disk;
-// panelRan reports whether a
-// flow.review stage run for the change completed in this store —
-// the one fact separating a records-source loss from a panel that never
-// ran (KAN-621): when it holds while the run carries no dispatch rows,
-// the bundle's notes name the loss loudly, because the plain
-// "skipped (absent)" wording would read as the panel never having
-// existed; g reads everything git has to
-// answer for. The worktree holding the directory serves the changeFiles
-// sources and its finish range (finishLog) as the git-log source. A change
-// no supplied worktree holds a directory for — a retired /flow-fast change,
-// which has none, among them — still gets its git-log source, read off the change branch in
-// the first readable supplied repository (KAN-583); the changeFiles sources
-// stay skipped for it. requests, when any, are a /flow-interactive
-// session's (KAN-1061): its git-log source is then requestsLog's, read in
-// that same repository, in place of every other git-log derivation. The git-log source also carries each merge-order
-// peer's change-branch log under `### <peer>`. A repository git cannot read at all is reported in
-// a `note:`
-// line — environmental failure keeps a different wording from legitimate
-// absence. An invalid change name is the one error: the same allowlist
-// records.Destination enforces, checked before the name builds a label or
-// a ref. build names the serving daemon's own build, the note leading the
-// bundle's notes when non-empty: a source reported skipped that the tree
-// holds then reads as a daemon older than the source, never as an absence
-// (KAN-771). transcripts is the Claude Code transcripts root the
-// "dispatch transcripts to open" source resolves each listed dispatch's
-// transcript under (renderTranscriptsToOpen); "" leaves every path unknown.
+// Bundle assembles the self-review context bundle for change as one Markdown document.
+// A source is skipped when absent: ledger and panel need run rows, change files the
+// first of repos holding the change directory. panelRan with no dispatch rows is
+// reported as records loss; an unreadable repository and a non-empty build get notes.
+// requests, when any, replace the git-log source; an invalid change name is the one error.
 func Bundle(change string, run records.Run, panelRan bool, build, transcripts string, repos []string, requests []records.Request, g Runner, siblings ...string) (string, error) {
 	if !records.ValidChangeName(change) {
 		return "", fmt.Errorf("change name %q is not a plain change name — it must start with a letter or digit and contain only letters, digits, '.', '_' and '-'", change)
@@ -420,9 +359,8 @@ func Bundle(change string, run records.Run, panelRan bool, build, transcripts st
 		notes = append(notes, "note: served by flowd "+build+" — a source reported skipped that the tree holds means this daemon predates it, not that it is absent")
 	}
 	// The records-source loss note leads the notes after the build: a panel whose stage
-	// demonstrably completed while the store holds no dispatch rows means
-	// the rows were lost, not skipped, and every "skipped (absent)" line
-	// below would otherwise read as the panel never having run (KAN-621).
+	// completed while the store holds no dispatch rows lost them, and every "skipped
+	// (absent)" line below would otherwise read as the panel never having run.
 	if panelRan && len(run.Dispatches) == 0 {
 		notes = append(notes, "note: RECORDS LOSS — a flow.review stage run completed for "+change+", but the store holds no dispatch rows for it: the run's dispatch and finding records never reached this store, most plausibly written to a per-workspace database later removed at cleanup. The ledger and panel sources below are absent or degraded for that reason, not because no panel ran.")
 	}

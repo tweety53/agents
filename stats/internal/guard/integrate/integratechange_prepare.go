@@ -13,12 +13,10 @@ import (
 	"github.com/tweety53/agents/stats/internal/records"
 )
 
-// switchBack: a clean checkout on another branch goes back to its default
-// branch (operator instruction, kan-922's integrate run) — never a detached
-// HEAD, whose commits sit on no branch, and never a branch the change
-// records as its base (KAN-911), which run 2 refreshes. The branch left
-// behind keeps every commit; a refused switch changes nothing and leaves
-// the drift for STOP: main-checkout.
+// switchBack returns a clean checkout on another branch to its default branch,
+// never from a detached HEAD (its commits sit on no branch) or from the
+// change's recorded base, which run 2 refreshes. A refused switch changes
+// nothing and leaves the drift for STOP: main-checkout.
 func (c *ic) switchBack(m string) {
 	b, ok := c.gitQuiet("-C", m, "branch", "--show-current")
 	if !ok || b == "" {
@@ -82,7 +80,7 @@ func (c *ic) prepare() error {
 
 	// A main checkout holds no staged or dirty work — everything is done in
 	// worktrees — so anything but a clean checkout on its default branch, or on
-	// the base the change records (KAN-911: run 2 refreshes it), stops.
+	// the base the change records (run 2 refreshes it), stops.
 	dirty := false
 	for _, m := range c.mains {
 		d, err := c.drift(m)

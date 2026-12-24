@@ -30,13 +30,9 @@ var ErrMonotonicViolation = errors.New("store: refused: write would move state b
 // given project and name.
 var ErrChangeNotFound = errors.New("store: change not found")
 
-// ErrInvalidState is returned by PutChange when c.State is not one of the
-// three canonical pipeline states, or when a record carries Withdrawn with
-// a State other than StateFinished (the withdrawn marker pairs with
-// FINISHED and nothing else). It is distinct from
-// ErrMonotonicViolation: an invalid state is malformed input, never a
-// correct refusal of a backwards move, and callers must be able to tell the
-// two apart.
+// ErrInvalidState is returned by PutChange for a state other than the three
+// canonical ones, or Withdrawn with a State other than StateFinished. It is
+// malformed input, distinct from ErrMonotonicViolation, a refused backwards move.
 var ErrInvalidState = errors.New("store: invalid state")
 
 // ErrInvalidMainCheckoutPath is returned by PutChange when c.ProjectKey
@@ -85,17 +81,9 @@ type Change struct {
 	UpdatedBy string
 }
 
-// ensureProject bootstraps the project row inside tx, refusing to create
-// one with no checkout path. Shared by PutChange and EnsureProject.
-//
-// INSERT ... ON CONFLICT DO NOTHING RETURNING tells us, in one round trip,
-// whether *this* call was the one that created the row. A separate SELECT
-// EXISTS followed by a conditional INSERT would be check-then-act -- two
-// concurrent first-writers for the same brand-new project could both
-// observe "absent" and both attempt the INSERT, and the loser would hit a
-// bare unique-violation instead of a typed error. ON CONFLICT DO NOTHING
-// makes the losing writer's INSERT a silent no-op at the database level,
-// so no caller ever sees that violation.
+// ensureProject bootstraps the project row inside tx, refusing one with no
+// checkout path. ON CONFLICT DO NOTHING makes a losing concurrent first writer a
+// silent no-op, where check-then-insert would hit a unique violation.
 func ensureProject(ctx context.Context, tx pgx.Tx, projectKey, mainCheckoutPath string) error {
 	var createdProjectKey string
 	err := tx.QueryRow(ctx, `
@@ -122,29 +110,13 @@ func ensureProject(ctx context.Context, tx pgx.Tx, projectKey, mainCheckoutPath 
 	}
 }
 
-// PutChange renders the whole record: every field of c is written, and a
-// field c leaves at its zero value overwrites whatever was stored, exactly
-// as a whole-object write must. The project row is created if absent, using
-// c.MainCheckoutPath — which PutChange refuses with
-// ErrInvalidMainCheckoutPath if empty and the project does not yet exist,
-// rather than silently persisting an unusable row. The write is refused
-// with ErrInvalidState if c.State is not one of the three canonical states,
-// . Both content checks run before the transaction opens,
-// so a refusal has nothing to roll back.
-//
-// A write is refused with ErrMonotonicViolation when it would move the
-// record backwards in either dimension the design names: to a state
-// earlier in the pipeline than the one stored, or — at the *same* state —
-// to a c.UpdatedAt earlier than the one already recorded. c.UpdatedAt is
-// the primary ordering and the pipeline state is only the tiebreaker
-// (design.md, "conflicts resolve by updatedAt, with the monotonic-state
-// rule as the tiebreaker"); a naive state-rank-only guard would let two
-// same-state writes apply in either order and let the chronologically
-// older one silently overwrite the newer record's fields -- exactly what a
-// write re-run after a lost response, arriving out of order, would do. The
-// one step
-// back allowed is a later STARTED over a withdrawn record: a dropped loop
-// started again under the same name.
+// PutChange writes the whole record: a field c leaves zero overwrites the stored
+// value. It creates the project row if absent (ErrInvalidMainCheckoutPath if the
+// path is empty) and refuses a non-canonical state with ErrInvalidState.
+// ErrMonotonicViolation refuses an earlier pipeline state, or the same state with
+// an earlier UpdatedAt: UpdatedAt orders first, state breaks ties, so a late
+// re-run never overwrites a newer record. The one step back allowed is a later
+// STARTED over a withdrawn record.
 func (s *Store) PutChange(ctx context.Context, c Change) error {
 	if !c.State.IsValid() {
 		return fmt.Errorf("%w: %q", ErrInvalidState, c.State)
@@ -238,16 +210,10 @@ func (s *Store) GetChange(ctx context.Context, projectKey, name string) (Change,
 	return c, nil
 }
 
-// FinishedAtByChange returns the finish instant for each of changeIDs whose
-// change is FINISHED, withdrawn or not: the later of its updated_at and its
-// last stage run's end (a still-open run counts its start), because
-// a stored run of the retired /flow-fast wrote FINISHED at kickoff and marked
-// its stages after it
-// (decision finish-instant-latest-of-state-and-runs, superseding
-// finish-instant-store-lookup's updated_at alone). An unfinished or unknown
-// id is absent from the map. Harvest attribution reads it to bound the
-// last-begun-stage fallback at the change's finish. An empty list answers an
-// empty map without a query.
+// FinishedAtByChange returns each FINISHED change's finish instant: the later of
+// updated_at and its last stage run's end (an open run counts its start), because
+// retired /flow-fast runs wrote FINISHED at kickoff. Unfinished or unknown ids are
+// absent; an empty list answers an empty map without a query.
 func (s *Store) FinishedAtByChange(ctx context.Context, changeIDs []int64) (map[int64]time.Time, error) {
 	finished := make(map[int64]time.Time)
 	if len(changeIDs) == 0 {
@@ -330,12 +296,9 @@ type ChangeHead struct {
 	UpdatedBy  string
 }
 
-// ListChangeHeads lists projectKey's changes, newest update first. With
-// prefix "" it returns the open (non-FINISHED) ones; otherwise every change,
-// FINISHED included, named prefix or "<prefix>-...". One plain read of the
-// changes table: the CLI's `state list` and its prefix resolver call this
-// instead of LiveStateBoard, whose enrichment of every historic change is
-// what the web board pays for.
+// ListChangeHeads lists projectKey's changes, newest update first: the open ones
+// with prefix "", else all, FINISHED included, named prefix or "<prefix>-...".
+// It is one plain read, without LiveStateBoard's per-change enrichment.
 func (s *Store) ListChangeHeads(ctx context.Context, projectKey, prefix string) ([]ChangeHead, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT project_key, name, state, updated_at, updated_by
@@ -366,29 +329,14 @@ func (s *Store) ListChangeHeads(ctx context.Context, projectKey, prefix string) 
 	return out, nil
 }
 
-// ProjectKeySuffixPattern is the regular expression, in POSIX/RE2 syntax
-// (valid both as a Go regexp and as a PostgreSQL regexp_replace pattern),
-// that matches the trailing "-" plus exactly eight lowercase hexadecimal
-// characters a project key carries to disambiguate two same-named
-// checkouts.
-//
-// This package's own SQL (below) and internal/api/stats.go's
-// looksLikeProjectKey both build their pattern from this one constant
-// (panel round 1, F1) rather than keeping a second, silently-driftable
-// copy in the same Go module -- unlike stats/web/src/lib/projectLabel.ts,
-// which is a real language boundary this constant cannot reach across:
-// that TypeScript copy is the one duplicate that must stay a duplicate,
-// and its own doc comment names this constant's Go twin by file path for
-// exactly the reason this one names it back.
+// ProjectKeySuffixPattern matches the "-" plus eight lowercase hex characters
+// that disambiguate same-named checkouts, valid in both Go and PostgreSQL.
+// This package's SQL and internal/api/stats.go's looksLikeProjectKey build from
+// it; stats/web/src/lib/projectLabel.ts must keep its own copy in step.
 const ProjectKeySuffixPattern = `-[0-9a-f]{8}$`
 
-// projectKeysByDisplayNameQuery is built from ProjectKeySuffixPattern via
-// fmt.Sprintf, not a query parameter: PostgreSQL's regexp_replace takes its
-// pattern as a plain SQL argument like any other, so binding it as $2
-// alongside displayName's $1 would work equally well, but building the
-// query text once here keeps the single source of truth visible next to
-// the query it derives, without adding a second bound parameter whose
-// only caller ever passes the same fixed literal.
+// projectKeysByDisplayNameQuery is built from ProjectKeySuffixPattern, keeping
+// the single source of truth visible next to the query.
 var projectKeysByDisplayNameQuery = fmt.Sprintf(`
 	SELECT project_key
 	FROM projects
@@ -396,19 +344,10 @@ var projectKeysByDisplayNameQuery = fmt.Sprintf(`
 	ORDER BY project_key
 `, ProjectKeySuffixPattern)
 
-// ProjectKeysByDisplayName returns every project key whose display name --
-// project_key with ProjectKeySuffixPattern's suffix removed -- equals
-// displayName. It is the server-side twin of
-// stats/web/src/lib/projectLabel.ts: the same suffix, anchored at the end
-// the same way, trimmed here in SQL instead of in the client, so the two
-// sides agree on what a key "displays as" by construction rather than by
-// keeping a comment in sync.
-//
-// Zero results means no project has that display name. More than one
-// means the name is ambiguous -- two projects share a basename and differ
-// only in the disambiguating hash -- which internal/api's resolution
-// helper (stats/internal/api/stats.go) turns into a 400 naming the
-// candidates, rather than picking one silently.
+// ProjectKeysByDisplayName returns every project key equal to displayName once
+// ProjectKeySuffixPattern's suffix is removed, as projectLabel.ts does in the
+// client. None means no such project; more than one is ambiguous, which
+// internal/api turns into a 400 naming the candidates.
 func (s *Store) ProjectKeysByDisplayName(ctx context.Context, displayName string) ([]string, error) {
 	rows, err := s.pool.Query(ctx, projectKeysByDisplayNameQuery, displayName)
 	if err != nil {

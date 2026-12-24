@@ -10,9 +10,8 @@ import (
 	"github.com/tweety53/agents/stats/internal/store"
 )
 
-// PolicyStore is the store dependency of the role-pairs endpoints (kan-1103,
-// decision pairs-in-db): the store is the pairs' one source, the UI its one
-// writer.
+// PolicyStore is the store dependency of the role-pairs endpoints: the store
+// is the pairs' one source, the UI its one writer.
 type PolicyStore interface {
 	RolePairs(ctx context.Context) (map[string]store.RolePolicy, error)
 	ReplaceRolePairs(ctx context.Context, role string, base, optin []string) error

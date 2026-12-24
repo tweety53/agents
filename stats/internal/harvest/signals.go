@@ -8,11 +8,9 @@ import (
 	"time"
 )
 
-// SignalKind names which observability signal a Signal carries -- the
-// same closed set design.md's "Harvesting" section lists for
-// attribution (task 5): a compaction, a completed turn, a tool call
-// starting, a tool call's result (including a denial), or a synthetic
-// API-error assistant line.
+// SignalKind names which observability signal a Signal carries: a compaction,
+// a completed turn, a tool call, a tool result (including a denial) or a
+// synthetic API-error assistant line.
 type SignalKind string
 
 const (
@@ -74,9 +72,7 @@ type ToolErrorEvent struct {
 const maxToolErrorEvents = 5
 
 // Signals is one main/sidechain bucket's (or one dispatch's) observability
-// counters, accumulated by add from a batch's signal and usage records --
-// SignalsDelta's own doc comment says how the two buckets combine into a
-// stage run's metrics bag.
+// counters, accumulated by add from a batch's signal and usage records.
 type Signals struct {
 	Compactions      int64                      `json:"compactions,omitempty"`
 	CompactionEvents map[string]CompactionEvent `json:"compaction_events,omitempty"` // key: RFC3339Nano timestamp
@@ -103,15 +99,10 @@ type SignalsDelta struct {
 	Sidechain Signals `json:"sidechain"`
 }
 
-// add folds one record into s. A usage record contributes its served
-// model and effort and, when it is the latest seen, the context size at
-// that message; a signal record contributes its own counters.
-//
-// A synthetic API-error line (Model == "<synthetic>") is excluded from
-// both ServedModels and ContextEnd -- it carries an all-zero Usage, so
-// letting it win the "latest seen" race would zero out context_end for
-// good the moment it is a batch's last record: jsonb_deep_add's
-// last-write-wins string replace has no earlier value to fall back to.
+// add folds one record into s. A synthetic API-error line
+// (Model == "<synthetic>") is excluded from ServedModels and ContextEnd: its
+// all-zero Usage, as a batch's last record, would overwrite context_end with
+// zero for good under last-write-wins.
 func (s *Signals) add(r Record) {
 	if r.Signal == nil {
 		if r.Model != "" && r.Model != "<synthetic>" {
@@ -218,14 +209,9 @@ func toolResultText(raw json.RawMessage) string {
 	return b.String()
 }
 
-// ParseSignalRecords is ParseAssistantRecords' sibling over the same bytes:
-// it yields one Record per observability signal -- a compaction, a turn,
-// a tool call, a tool result, an API error -- with Usage zero and Signal
-// set. tool_use blocks are deduplicated by block id and tool_result
-// blocks by tool_use_id, since one API response is written as one line
-// per content block and each block id appears once in a healthy
-// transcript; a line repeated verbatim (a re-read overlap) is then counted
-// once.
+// ParseSignalRecords yields one Record per observability signal, with Usage zero
+// and Signal set. tool_use blocks are deduplicated by block id and tool_result
+// blocks by tool_use_id, so a line repeated by a re-read is counted once.
 func ParseSignalRecords(complete []byte) []Record {
 	return signalRecords(decodeLines(complete))
 }

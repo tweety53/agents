@@ -1,13 +1,7 @@
-// guard.go runs the flow guards when this binary is invoked as `flow-guard`, a symlink to `flow`
-// that `setup.sh global` makes in ~/.local/bin (installGuardBinary, setup.go). Each guard is called
-// as `flow-guard <name> [arguments]`. The guards live in internal/guard and its subpackages, one
-// file each, registered by name in guard.Registry; each guard's Go file's leading comment is its
-// canonical contract — arguments, environment overrides, verdict lines, the stdout/stderr split
-// and exit codes. This file only dispatches to them.
-//
-// Exit 2 on a missing or unregistered guard name: a usage error, never read as a guard's answer.
-// Past the name, a failure of this command is the named guard's own cannot-answer code
-// (guard.CannotAnswer).
+// guard.go runs the flow guards when this binary is invoked as `flow-guard`, a symlink to `flow`:
+// `flow-guard <name> [arguments]`, each guard registered in guard.Registry, its file's leading comment
+// being its contract. Exit 2 on a missing or unregistered guard name: a usage error, never read as a
+// guard's answer. Past the name, a failure of this command is that guard's own guard.CannotAnswer code.
 package main
 
 import (

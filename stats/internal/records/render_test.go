@@ -10,7 +10,7 @@ import (
 	"github.com/tweety53/agents/stats/internal/records"
 )
 
-// panelRun builds a Run carrying findings with the given statuses, F1..Fn.
+// panelRun builds a Run carrying findings with the given statuses, refs F<n> from 1.
 func panelRun(change string, statuses ...string) records.Run {
 	r := records.Run{Change: change}
 	for i, status := range statuses {
@@ -116,25 +116,9 @@ func TestRenderLedgerNamesEachDispatchModelVerbatim(t *testing.T) {
 	}
 }
 
-// TestRenderLedgerDistinguishesAnAbsentMeasurementFromAZeroOne enumerates
-// every bag shape the ledger can be handed and pins which side of the line
-// each falls on.
-//
-// The line is "does the bag carry a `tokens` object at all", NOT "does the
-// bag have any bytes". `{}` is what internal/store's insertDispatch writes
-// for a dispatch recorded with no metrics, so it is the shape of every
-// dispatch between `flow record dispatch` and the harvester running, and
-// the permanent shape of every dispatch on a harness that writes no
-// transcript at all. It unmarshals silently into a zero-valued struct, and
-// a byte-length test therefore reports a measured zero for the majority of
-// real rows.
-//
-// This test is deliberately NOT the only coverage of that rule:
-// internal/store's TestRenderedLedgerCallsAStoredDispatchWithNoMetricsNotMeasured
-// asserts the same thing about a value that came out of a real database.
-// A hand-built input can only assert the shapes the author thought of; the
-// store-backed one asserts the shape the store actually produces. Keep
-// both.
+// TestRenderLedgerDistinguishesAnAbsentMeasurementFromAZeroOne pins every bag
+// shape: unmeasured means no `tokens` object, not no bytes, since a row with no
+// metrics stores `{}`. internal/store's test asserts the same against a real database.
 func TestRenderLedgerDistinguishesAnAbsentMeasurementFromAZeroOne(t *testing.T) {
 	const measuredZero = "input 0, output 0, cache read 0, cache creation 0"
 
@@ -177,17 +161,13 @@ func TestRenderLedgerDistinguishesAnAbsentMeasurementFromAZeroOne(t *testing.T) 
 	}
 }
 
-// --- task 7: the four cost states a ledger tells apart ---
+// --- the four cost states a ledger tells apart ---
 //
-// internal/store's MarkDispatchesUnattributed and
-// internal/harvest/watcher.go's resolveSessionTokens are the producers of
-// the metrics bag's top-level "unattributed" key, and they write exactly
-// two reason strings today: reasonSessionNeverBound ("session never
-// bound") and reasonSessionAmbiguous ("matched more than one session").
+// The producers of the bag's "unattributed" key write two reasons:
+// reasonSessionNeverBound and reasonSessionAmbiguous.
 
-// TestLedgerSaysSessionNeverBound covers task 7 step 1: a bag carrying
-// reasonSessionNeverBound's exact text renders the wording the delta spec
-// requires for a dispatch whose session was never bound.
+// TestLedgerSaysSessionNeverBound: a bag carrying reasonSessionNeverBound's
+// exact text renders the wording for a dispatch whose session was never bound.
 func TestLedgerSaysSessionNeverBound(t *testing.T) {
 	out := records.RenderLedger(records.Run{
 		Change: "demo",
@@ -204,10 +184,9 @@ func TestLedgerSaysSessionNeverBound(t *testing.T) {
 	}
 }
 
-// TestLedgerSaysSessionTokenMatchedManySessions covers the fourth reason
-// found by task 7's own implementer: reasonSessionAmbiguous's exact text
-// renders its own wording, naming sessions rather than dispatches -- the
-// two ambiguities count different things and must not share a phrase.
+// TestLedgerSaysSessionTokenMatchedManySessions: reasonSessionAmbiguous renders
+// its own wording, naming sessions rather than dispatches -- the two ambiguities
+// count different things and must not share a phrase.
 func TestLedgerSaysSessionTokenMatchedManySessions(t *testing.T) {
 	out := records.RenderLedger(records.Run{
 		Change: "demo",
@@ -227,11 +206,9 @@ func TestLedgerSaysSessionTokenMatchedManySessions(t *testing.T) {
 	}
 }
 
-// TestLedgerStillSaysNotMeasured covers task 7 step 3: an empty bag --
-// the permanent shape on a harness with no transcript, and the shape of every
-// dispatch between `flow record dispatch` and the harvester running --
-// still renders `not measured`, restated here so task 8 cannot widen the
-// new wording over it.
+// TestLedgerStillSaysNotMeasured: an empty bag -- the shape on a harness with no
+// transcript, and of every dispatch before the harvester runs -- still renders
+// `not measured`.
 func TestLedgerStillSaysNotMeasured(t *testing.T) {
 	out := records.RenderLedger(records.Run{
 		Change: "demo",
@@ -248,10 +225,8 @@ func TestLedgerStillSaysNotMeasured(t *testing.T) {
 	}
 }
 
-// TestLedgerPrefersTokensOverUnattributed covers task 7 step 4: a bag
-// carrying both a real `tokens` object and a stale `unattributed` stamp
-// renders the figures, never the unattributed wording -- a real
-// measurement outranks a stale stamp.
+// TestLedgerPrefersTokensOverUnattributed: a bag carrying both a real `tokens`
+// object and a stale `unattributed` stamp renders the figures.
 func TestLedgerPrefersTokensOverUnattributed(t *testing.T) {
 	out := records.RenderLedger(records.Run{
 		Change: "demo",
@@ -271,12 +246,9 @@ func TestLedgerPrefersTokensOverUnattributed(t *testing.T) {
 	}
 }
 
-// TestTokenLineRendersApportionedQualifier covers KAN-414: a bag carrying
-// a real `tokens` object alongside the concurrency-attribution record the
-// harvester writes when part of the figure was apportioned across
-// concurrent dispatches renders the figures AND names that provenance --
-// a shared figure must stay distinguishable from one attributed outright,
-// which is the whole reason the field is recorded.
+// TestTokenLineRendersApportionedQualifier: tokens beside an "apportioned" record
+// render the figures and name that provenance, so a shared figure stays
+// distinguishable from one attributed outright.
 func TestTokenLineRendersApportionedQualifier(t *testing.T) {
 	out := records.RenderLedger(records.Run{
 		Change: "demo",
@@ -336,11 +308,9 @@ func TestTokenLineWithoutTokensIgnoresApportioned(t *testing.T) {
 	}
 }
 
-// TestLedgerRendersAnUnrecognisedReasonVerbatim covers task 8 step 3: a
-// reason none of the three known constants match is not `not measured` --
-// it is still a producer's statement that attribution failed, so it
-// renders through flattenLines (the embedded newline becomes a space)
-// rather than collapsing to the state that means nothing was ever attempted.
+// TestLedgerRendersAnUnrecognisedReasonVerbatim: an unknown reason is still a
+// producer's statement that attribution failed, so it renders through
+// flattenLines rather than as `not measured`.
 func TestLedgerRendersAnUnrecognisedReasonVerbatim(t *testing.T) {
 	out := records.RenderLedger(records.Run{
 		Change: "demo",
@@ -360,12 +330,8 @@ func TestLedgerRendersAnUnrecognisedReasonVerbatim(t *testing.T) {
 	}
 }
 
-// TestUnattributedIsNotMeasuredForItsNullAndEmptyShapes covers F6: Tokens
-// has explicit table-test rows in
-// TestRenderLedgerDistinguishesAnAbsentMeasurementFromAZeroOne for a
-// missing key, an explicit null and an empty object; Unattributed had no
-// rows of its own and was covered only incidentally by cases that happen
-// to omit the "unattributed" key entirely. Follows that table's idiom.
+// TestUnattributedIsNotMeasuredForItsNullAndEmptyShapes covers the absent, null
+// and empty shapes of "unattributed", as the tokens table test does for Tokens.
 func TestUnattributedIsNotMeasuredForItsNullAndEmptyShapes(t *testing.T) {
 	cases := []struct {
 		name string
@@ -444,12 +410,8 @@ func TestValidChangeName(t *testing.T) {
 	}
 }
 
-// TestLedgerRendersEffort pins that the ledger prints effort=<v> after the
-// model on each dispatch line -- a dispatched role's effort is recorded,
-// not handshaken (design.md's Enforcement), and the ledger is where an
-// operator reads back what the dispatcher set. A dispatch recorded with no
-// Effort must still render effort=default, since the store never holds an
-// empty value for this column.
+// TestLedgerRendersEffort pins effort=<v> after the model on each dispatch; a
+// dispatch recorded with no Effort renders effort=default.
 func TestLedgerRendersEffort(t *testing.T) {
 	run := records.Run{
 		Change: "demo",
@@ -478,9 +440,7 @@ func TestLedgerRendersEffort(t *testing.T) {
 }
 
 // TestPanelRendersDeferred pins that RenderPanel prints a deferred status
-// verbatim, the same way it already prints "fixed" and "withdrawn <reason>"
-// -- design.md's `deferred <reason>` section names no renderer change, only
-// a new case for whatever status the row already holds.
+// verbatim, as it does "fixed" and "withdrawn <reason>".
 func TestPanelRendersDeferred(t *testing.T) {
 	out := records.RenderPanel(panelRun("demo", "deferred cosmetic, not worth a fix round"))
 
@@ -489,7 +449,7 @@ func TestPanelRendersDeferred(t *testing.T) {
 	}
 }
 
-// --- the pass log (KAN-331) ---
+// --- the pass log ---
 
 // TestRenderPanelPassLog pins the pass-log section: rendered after the
 // reproducer block, grouped by round ascending, a round's pass notes as
@@ -527,11 +487,9 @@ func TestRenderPanelPassLog(t *testing.T) {
 	}
 }
 
-// TestRenderPanelPassLogShowsADispatchedRoundWithNoPassRow pins that a
-// round a panel bundle ran in renders even when no pass row was recorded for
-// it, naming its dispatch keys -- kan-951's round 1 ran
-// panel-1-primary+principles, recorded nothing, and its record showed Round 0
-// alone. A panel-fix row and a non-panel reviewer add no round.
+// TestRenderPanelPassLogShowsADispatchedRoundWithNoPassRow pins that a round a
+// panel bundle ran in renders, with its dispatch keys, even with no pass row.
+// A panel-fix row and a non-panel reviewer add no round.
 func TestRenderPanelPassLogNamesEachRoundsDispatches(t *testing.T) {
 	zero, one, two := 0, 1, 2
 	out := records.RenderPanel(records.Run{
@@ -560,9 +518,7 @@ func TestRenderPanelPassLogNamesEachRoundsDispatches(t *testing.T) {
 }
 
 // TestRenderPanelWithoutPassLogIsUnchanged pins that a record whose change
-// carries no pass-log rows renders exactly as it did before the section
-// existed -- every panel rendered before this change, and every run whose
-// panel ran without one.
+// carries no pass-log rows renders no pass-log section.
 func TestRenderPanelWithoutPassLogIsUnchanged(t *testing.T) {
 	out := records.RenderPanel(records.Run{
 		Change:   "demo",
@@ -627,12 +583,8 @@ func TestRenderKindLedgerWithDispatchesRenders(t *testing.T) {
 	}
 }
 
-// TestRenderKindPanelWithoutFindingsStillRenders carries the review-panel
-// economics requirement's rule over from the CLI: a panel that raised no
-// finding still renders, declaring `findings-total: 0` -- a declaration
-// and a clear, where MISSING would write no record at all and
-// check-unfinished-work.sh would read the absent file as outstanding for
-// a change that is genuinely clean.
+// TestRenderKindPanelWithoutFindingsStillRenders: a clean panel renders, declaring
+// `findings-total: 0`; a missing record would read as outstanding work.
 func TestRenderKindPanelWithoutFindingsStillRenders(t *testing.T) {
 	body, ok := records.RenderKind("panel", records.Run{Change: "demo"})
 	if !ok {
@@ -687,7 +639,7 @@ func TestRenderLedgerNamesTheTask(t *testing.T) {
 
 // TestRenderLedgerNamesWhenADispatchEnded pins that a closed dispatch renders
 // its end and its duration right after its start, and an open one renders no
-// Ended line at all (kan-999: every ledger showed only `- Started:`).
+// Ended line at all.
 func TestRenderLedgerNamesWhenADispatchEnded(t *testing.T) {
 	started := time.Date(2026, 10, 20, 9, 0, 0, 0, time.UTC)
 	ended := started.Add(4*time.Minute + 12*time.Second + 400*time.Millisecond)
@@ -709,8 +661,7 @@ func TestRenderLedgerNamesWhenADispatchEnded(t *testing.T) {
 
 // TestRenderPanelPassLogVerdictFromFindings pins that each round's pass log
 // closes on a verdict derived from the round's finding rows, never the
-// note's free text -- kan-1015 round 1's note claimed four Importants the
-// store never held.
+// note's free text.
 func TestRenderPanelPassLogVerdictFromFindings(t *testing.T) {
 	out := records.RenderPanel(records.Run{
 		Change: "demo",
@@ -748,9 +699,9 @@ func TestRenderDispatchEndingBeforeStart(t *testing.T) {
 	}
 }
 
-// TestRenderLedgerNamesTheRequest pins F5 of kan-1081's self-review: an
-// operator-asked row names the /flow-interactive request it ran for, read
-// from the row's own Request, never derived from its key.
+// TestRenderLedgerNamesTheRequest pins that an operator-asked row names the
+// /flow-interactive request it ran for, read from the row's own Request, never
+// derived from its key.
 func TestRenderLedgerNamesTheRequest(t *testing.T) {
 	twelve := 12
 	cases := []struct {
@@ -775,7 +726,7 @@ func TestRenderLedgerNamesTheRequest(t *testing.T) {
 	}
 }
 
-// TestLedgerShowsLabelArrowServed pins decision readers-prefer-served-metrics:
+// TestLedgerShowsLabelArrowServed pins that
 // each half of a dispatch's Model line reads `<label> → <served>` when the
 // metrics name another served model or effort, and the label alone otherwise.
 func TestLedgerShowsLabelArrowServed(t *testing.T) {
@@ -831,7 +782,7 @@ func TestLedgerShowsDispatchCostAsABreakdown(t *testing.T) {
 	}
 }
 
-// TestLedgerShowsAnInlineRowsServedModelAlone pins kan-1087 self-review F16: an inline row's
+// TestLedgerShowsAnInlineRowsServedModelAlone pins that an inline row's
 // served model is the true one, so it renders alone, with no requested-label arrow.
 func TestLedgerShowsAnInlineRowsServedModelAlone(t *testing.T) {
 	served := json.RawMessage(`{"modelVersion":"claude-sonnet-5-5","effort":"medium"}`)

@@ -54,11 +54,8 @@ describe("buildStatsViewQuery", () => {
     ).toThrow(/requires a "change"/);
   });
 
-  // Task 21, step 5: the server now accepts "change" alone (no breakdown)
-  // on cost-per-change, scoping the view to one change server-side --
-  // useRunDetail.ts relies on exactly this. This client no longer rejects
-  // that shape; only breakdown=repo's own command/stage pairing rule,
-  // covered below, stays fixed.
+  // "change" alone (no breakdown) is accepted, and useRunDetail.ts relies on it;
+  // only the breakdown=repo command/stage pairing rule rejects.
   it("rejects breakdown=repo with change but no command/stage", () => {
     expect(() =>
       buildStatsViewQuery({

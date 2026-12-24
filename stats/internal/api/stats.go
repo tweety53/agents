@@ -1,11 +1,6 @@
-// stats.go serves the statistics surface: GET /api/v1/stats/{view} over
-// task 3's aggregation methods, and GET /api/v1/stage-runs, a listing
-// endpoint parallel to GET /api/v1/changes that gives task 3.1's stage-run
-// query surface its first external caller (QueryStageRuns had none before
-// this task -- only this package's own findOpenStageRun, internal, used
-// it). Every dynamic condition in either handler is built by internal/store
-// through store.Query's allowlist; this file never assembles SQL, per the
-// package's own header and design.md's query-allowlist decision.
+// stats.go serves GET /api/v1/stats/{view} and GET /api/v1/stage-runs. Every
+// dynamic condition is built by internal/store through store.Query's
+// allowlist; this file never assembles SQL.
 package api
 
 import (
@@ -29,70 +24,49 @@ import (
 	"github.com/tweety53/agents/stats/internal/tasksmd"
 )
 
-// boundaryConvention is the one sentence design.md's "Filtering, searching
-// and sorting" and this task's own non-negotiable requirement both demand:
-// stated once, applied identically by every view, and carried on every
-// response so a reader never has to guess which instant a straddling stage
-// run was counted against. A stage run is attributed to the period
-// containing its *start* -- the harvester's own [start, end) windows use
-// the same convention (internal/harvest/attribute.go) -- and every period
-// this file accepts is itself half-open, [from, to), for the same reason:
-// adjacent periods then partition every stage run exactly once, with no
-// instant double-counted and none silently dropped between them.
+// boundaryConvention is carried on every response. Start-instant attribution
+// matches the harvester's windows, and half-open [from, to) periods partition
+// every stage run exactly once.
 const boundaryConvention = "a stage run is attributed to the period containing its start instant (started_at), never its end; periods are half-open [from, to)"
 
 // StatsStore is the store dependency the statistics endpoints need, defined
-// here at the consumer per go-interface-design: exactly task 3's
-// aggregation methods plus QueryStageRuns, which this file also uses for
-// the stage-runs listing endpoint and for resolving the earliest recorded
-// stage run (see recorded, below). A fake satisfying this needs no
-// database.
+// at the consumer.
 type StatsStore interface {
 	LiveStateBoard(ctx context.Context, period store.Period, project, change *string) ([]store.LiveStateRow, error)
 	CostPerChange(ctx context.Context, period store.Period, project, change *string) ([]store.CostPerChangeRow, error)
 	StageLeaderboard(ctx context.Context, period store.Period, project *string) ([]store.StageLeaderboardRow, error)
-	// StageLeaderboardProjects backs the stage-leaderboard response's projects (decision leaderboard-project-spend-method).
+	// StageLeaderboardProjects backs the stage-leaderboard response's projects.
 	StageLeaderboardProjects(ctx context.Context, period store.Period) ([]store.ProjectSpend, error)
-	// TrendFinishedChanges backs the "trend" view (decision
-	// trend-endpoint-per-change-rows): every project's finished changes.
+	// TrendFinishedChanges backs the "trend" view: every project's finished
+	// changes.
 	TrendFinishedChanges(ctx context.Context, period store.Period) ([]store.TrendChange, error)
 	WeeklyCosts(ctx context.Context, period store.Period, project *string) ([]store.WeeklyCostPoint, error)
 	// DailyCosts backs the "daily-costs" view: WeeklyCosts per 24-hour bucket from period.From.
 	DailyCosts(ctx context.Context, period store.Period, project *string) ([]store.WeeklyCostPoint, error)
-	// WeeklyModelEffortCosts backs the "weekly-model-effort-costs" view
-	// (decision model-effort-view): the request's project, no model filter.
+	// WeeklyModelEffortCosts backs the "weekly-model-effort-costs" view: the
+	// request's project, no model filter.
 	WeeklyModelEffortCosts(ctx context.Context, period store.Period, project *string) ([]store.WeeklyModelEffortPoint, error)
-	// Reviewers backs the "reviewers" view (design.md's "Stats views ›
-	// reviewers", task 16): one row per review-panel slot's dispatch and
-	// finding record within period.
+	// Reviewers backs the "reviewers" view: one row per review-panel slot's
+	// dispatch and finding record within period.
 	Reviewers(ctx context.Context, period store.Period, project *string, kind string) ([]store.ReviewerRow, error)
-	// ReviewerProjects backs the reviewers response's projects (decision reviewers-projects-dispatch-count).
+	// ReviewerProjects backs the reviewers response's projects.
 	ReviewerProjects(ctx context.Context, period store.Period) ([]store.ProjectDispatches, error)
 	QueryStageRuns(ctx context.Context, f store.StageRunFilter) ([]store.StageRun, int, error)
 	// GuardHealth backs the flow-health view's "guard-health" rows: one
 	// per guard that ran in the window and project (store/health.go).
 	GuardHealth(ctx context.Context, period store.Period, project *string) ([]store.GuardHealthRow, error)
 	// GuardHealthProjects backs the guard-health response's projects: the
-	// flow-health view's Project chips (decision guard-health-projects-param).
+	// flow-health view's Project chips.
 	GuardHealthProjects(ctx context.Context, period store.Period) ([]store.ProjectGuardRuns, error)
 	// SelfReviewFindingsPage backs GET /api/v1/stats/self-review-findings: one page, never all rows.
 	SelfReviewFindingsPage(ctx context.Context, period store.Period, project *string, show, status string, limit, offset int) (store.SelfReviewPage, error)
 	// ReviewDynamics backs the "review-dynamics" view.
 	ReviewDynamics(ctx context.Context, period store.Period, project *string, kind string) (store.ReviewDynamics, error)
-	// AllRecordedRunsUnmeasured backs statsResponse's Unmeasured, below:
-	// the third arm between "not recorded" and "recorded as zero"
-	// (design.md, "the third arm of the absence distinction"). Called only
-	// when Recorded is already true -- a period predating any telemetry
-	// cannot also be "all unmeasured", so calling it there would spend a
-	// query answering a question that does not apply to that period.
+	// AllRecordedRunsUnmeasured backs statsResponse's Unmeasured. Called only
+	// when Recorded is true.
 	AllRecordedRunsUnmeasured(ctx context.Context, period store.Period, project *string) (bool, error)
-	// projectResolver backs resolveProjectParam, below: every "project"
-	// value this handler parses (view and listModels alike) goes through
-	// it before reaching any of the methods above. Embedded rather than
-	// spelling ProjectKeysByDisplayName's signature out a second time
-	// (panel round 1, F2): the contract lives once, in projectResolver
-	// itself, and this embedding is what states, in the type rather than
-	// only in prose, that StatsStore already satisfies it.
+	// projectResolver backs resolveProjectParam, which every "project" value
+	// goes through before reaching the methods above.
 	projectResolver
 }
 
@@ -112,8 +86,7 @@ type statsHandler struct {
 	commitBase string
 }
 
-// viewName is one of the statistics views' URL slugs, taken from
-// design.md's "The views" table.
+// viewName is one of the statistics views' URL slugs.
 type viewName string
 
 const (
@@ -147,12 +120,8 @@ func acceptedViewNames() string {
 	return strings.Join(names, ", ")
 }
 
-// statsQueryParams are every query parameter the view endpoint interprets
-// itself. Anything else present is rejected with 400 naming it -- never
-// silently ignored -- per this task's own non-negotiable requirement,
-// extended here from "an unknown query *field*" (store.Query's filter/sort
-// surface) to "an unknown query *parameter*" on a route that has no
-// filter/sort surface of its own to delegate that check to.
+// statsQueryParams are every query parameter the view endpoint interprets.
+// Anything else is rejected with 400 naming it, never silently ignored.
 var statsQueryParams = map[string]bool{
 	"from": true, "to": true, "project": true, "change": true,
 	// "projects=1" asks stage-leaderboard or weekly-costs for its
@@ -171,26 +140,11 @@ var statsQueryParams = map[string]bool{
 // parameter to the map cannot silently leave the error message stale.
 const acceptedStatsQueryParamNames = "from, to, project, change, kind"
 
-// statsResponse is the JSON envelope every view answers with: the request
-// that was actually served (never merely echoed -- From/To are the parsed
-// and reformatted instants, so a caller can see exactly what was applied),
-// the boundary convention stated once per this task's own requirement, and
-// Recorded, which is false when the requested period lies entirely before
-// this store's earliest recorded stage run (or, if no stage run has ever
-// been recorded in the requested scope, before anything at all) -- see
-// (*statsHandler).recorded's doc comment for exactly what this does and
-// does not claim.
-//
-// Unmeasured is task 5's third arm, added deliberately alongside Recorded
-// rather than folded into it: Recorded carries one fact ("this period is
-// not entirely before anything this store has ever held"), and Unmeasured
-// carries a different one ("stage runs exist for this period, and not one
-// of them carries a measurement"). Collapsing the two into one flag would
-// make a recording misconfiguration -- runs exist, attribution never
-// bound one to a session -- indistinguishable from a genuinely quiet
-// period, which is exactly the defect this task exists to close. It is
-// only ever true when Recorded is also true (see the handler): a period
-// that predates all telemetry is reported through Recorded alone.
+// statsResponse is the JSON envelope of every view: the request as served and
+// the boundary convention. Recorded is false when the period lies entirely
+// before the earliest recorded stage run in scope. Unmeasured means runs exist
+// for the period and none carries a measurement, so a recording fault never
+// reads as a quiet period; it is true only when Recorded is.
 type statsResponse struct {
 	View               viewName `json:"view"`
 	From               string   `json:"from"`
@@ -227,14 +181,8 @@ type projectSpendDTO struct {
 	TotalCostUSD float64 `json:"totalCostUsd"`
 }
 
-// parsePeriodAndProject parses the "from", "to" and "project" parameters
-// every view shares. "from" and "to" are both required -- a view with no
-// period is not a smaller request, it is a different, unbounded one this
-// endpoint deliberately does not offer (design.md: "every statistics view
-// is period-parameterised... rather than filtered in the client"). The
-// "project" value, if present, is resolved through resolveProjectParam --
-// see its own doc comment for what a display name, an exact key, an
-// ambiguous name and an unknown one each do.
+// parsePeriodAndProject parses "from", "to" and "project". "from" and "to"
+// are both required. "project", if present, goes through resolveProjectParam.
 func parsePeriodAndProject(ctx context.Context, resolver projectResolver, values map[string][]string) (store.Period, *string, error) {
 	fromRaw := firstValue(values, "from")
 	toRaw := firstValue(values, "to")
@@ -264,73 +212,30 @@ func parsePeriodAndProject(ctx context.Context, resolver projectResolver, values
 	return store.Period{From: from, To: to}, project, nil
 }
 
-// projectKeySuffixPattern matches the trailing "-" plus exactly eight
-// lowercase hexadecimal characters that stats/web/src/lib/projectLabel.ts
-// strips, client-side, to derive a project's display name. Built from
-// store.ProjectKeySuffixPattern (panel round 1, F1) rather than its own
-// literal, so this Go-side copy and internal/store/changes.go's SQL copy
-// cannot drift against each other -- see that constant's own doc comment
-// for why the TypeScript copy is the one duplicate that stays a duplicate.
-// A "project" query value already carrying that shape cannot itself be a
-// display name -- projectLabel.ts never leaves that suffix on -- so
-// looksLikeProjectKey treats it as an exact key already, letting
-// resolveProjectParam skip resolution (and its query) entirely for the
-// common case: a value read straight off a link or a bookmark that still
-// carries the full key.
+// projectKeySuffixPattern matches a project key's trailing "-" plus eight
+// lowercase hex characters, which stats/web/src/lib/projectLabel.ts strips to
+// derive the display name, so a value carrying it is already a key. Built from
+// store.ProjectKeySuffixPattern; the TypeScript copy is the one duplicate.
 var projectKeySuffixPattern = regexp.MustCompile(store.ProjectKeySuffixPattern)
 
 func looksLikeProjectKey(value string) bool {
 	return projectKeySuffixPattern.MatchString(value)
 }
 
-// projectResolver is the minimal store dependency resolveProjectParam
-// needs, defined at the consumer per go-interface-design. Both ChangeStore
-// (server.go) and StatsStore (above) embed projectResolver rather than
-// spelling its one method out a second time (panel round 1, F2), so
-// h.store already satisfies this interface at either call site below with
-// no adapter needed.
+// projectResolver is the store dependency resolveProjectParam needs.
+// ChangeStore and StatsStore both embed it.
 type projectResolver interface {
 	ProjectKeysByDisplayName(ctx context.Context, displayName string) ([]string, error)
 }
 
-// resolveProjectParam is the one place a "project" query parameter is
-// turned into the project key a store query actually filters on. It is
-// shared by parsePeriodAndProject (every stats view, plus GET
-// /api/v1/models) and the change heads route, so the stats-views requirement "The project
-// parameter accepts a display name" is applied identically at both call
-// sites rather than reimplemented at either.
+// resolveProjectParam turns a "project" query parameter into a project key. A
+// value with the key suffix is used unchanged, with no query; else one
+// display-name match resolves to its key, several are refused naming every
+// candidate (400), none passes through unchanged (no rows).
 //
-//   - A value already carrying the derivation suffix (looksLikeProjectKey)
-//     is used unchanged, with no query at all: a display name never
-//     carries that suffix, so a value that does can only be a key --
-//     exact or unknown -- and either way the caller's own store query
-//     already handles it (an unknown key matches zero rows, exactly as
-//     today).
-//   - Otherwise value is resolved against project display names: one
-//     match resolves to that project's key; several is refused with an
-//     error naming the ambiguity and every candidate key (mapped to 400
-//     by both callers); none passes value through unchanged, preserving
-//     "an unknown project yields no rows" rather than turning a filter
-//     that never errored before into one that suddenly can.
-//
-// projectResolverError wraps a failure resolveProjectParam propagates
-// straight from projectResolver.ProjectKeysByDisplayName -- a store
-// failure, not a caller mistake -- so it can be told apart from every
-// other error resolveProjectParam and its two callers (parsePeriodAndProject
-// above, the heads route) can return: a malformed period, a
-// missing "from"/"to", an ambiguous display name. All of those are genuine
-// client errors and stay 400; a *projectResolverError is a store call that
-// failed one line earlier than every other store call in these handlers,
-// and deserves the identical treatment: routed through mapStoreError via
-// writeParseOrStoreError below, for the same logged 500 and generic body.
-//
-// Before this existed, view() and listModels()
-// (stats.go) classified *any* error out of
-// parsePeriodAndProject as a 400, so a database failure here -- as opposed
-// to one line later, inside the store call each handler itself makes --
-// produced an unlogged 400 whose body carried the store's raw internal
-// text, instead of the logged 500 with a generic body every other store
-// failure in these handlers gets (post-commit review round 2, F4/F5).
+// projectResolverError wraps a store failure from that lookup, so it is a
+// logged 500 with a generic body through writeParseOrStoreError, never a 400
+// carrying the store's text.
 type projectResolverError struct {
 	err error
 }
@@ -413,7 +318,7 @@ func (h *statsHandler) view(w http.ResponseWriter, r *http.Request) {
 
 	// The trend view's rows are every project's finished changes, which its
 	// Flow changes landed figure needs: a project restriction is refused
-	// rather than silently ignored (decision trend-endpoint-refuses-filters).
+	// rather than silently ignored.
 	if name == viewTrend && project != nil {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf(
 			"view %q does not accept a project restriction: its rows span every project", name))
@@ -438,15 +343,9 @@ func (h *statsHandler) view(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Unmeasured is resolved only once Recorded is true (statsResponse's
-	// own doc comment and the StatsStore interface's doc comment on
-	// AllRecordedRunsUnmeasured): a period that predates any telemetry is
-	// already fully reported by Recorded=false, so asking "did none of its
-	// runs carry a measurement" would be a wasted query answering a
-	// question that period does not raise.
-	// The flow-health view counts guard runs, which carry no token
-	// measurement -- so "no run carried a measurement" says nothing about
-	// them, and would hide real rows.
+	// Unmeasured is resolved only when Recorded is true. The flow-health view
+	// counts guard runs, which carry no token measurement, so the flag would hide
+	// real rows.
 	var unmeasured bool
 	if recorded && !isHealthView(name) {
 		unmeasured, err = h.store.AllRecordedRunsUnmeasured(r.Context(), period, project)
@@ -619,22 +518,10 @@ func (h *statsHandler) rowsFor(ctx context.Context, name viewName, period store.
 	}
 }
 
-// recorded reports whether period could contain any recorded stage run --
-// that is, whether telemetry existed for at least part of it -- scoped to
-// project when given. It answers false only when period.To is at or before
-// the earliest started_at this store (within that scope) has ever recorded,
-// including the case where nothing has ever been recorded there at all.
-//
-// This is deliberately not "did this specific view return any rows for
-// this period": a genuinely quiet period *after* telemetry began (nobody
-// ran a stage that week) is a real, measured zero, and every view already
-// reports that correctly as an empty Rows slice. What Recorded distinguishes
-// is the different fact design.md's "Starting empty" and this task's
-// absence-is-not-a-value requirement both name: a period *before* the store
-// held anything is not a zero at all, and must not read as one.
-//
-// The earliest instant is the first row of QueryStageRuns, which orders by
-// started_at ascending.
+// recorded reports whether telemetry existed for any part of period, scoped to
+// project when given: false only when period.To is at or before the earliest
+// started_at, or nothing was ever recorded. A quiet period after that is a
+// measured zero. QueryStageRuns orders by started_at ascending.
 func (h *statsHandler) recorded(ctx context.Context, period store.Period, project *string) (bool, error) {
 	f := store.StageRunFilter{Limit: 1}
 	if project != nil {
@@ -652,13 +539,8 @@ func (h *statsHandler) recorded(ctx context.Context, period store.Period, projec
 
 // --- view row DTOs ---
 //
-// Every DTO below mirrors its store row one field at a time, with no
-// omitempty on a metric field: a nil pointer is encoded as an explicit JSON
-// null rather than an absent key, so a reader can tell "the server said
-// this metric was not measured" apart from "the server forgot to mention
-// this field", which omitempty could not do -- the same distinction
-// design.md's metrics bag draws between absence and a recorded zero,
-// carried through to the wire.
+// No omitempty on a metric field: a nil pointer is an explicit JSON null, so
+// "not measured" differs from a forgotten field and from a recorded zero.
 
 type stateBoardRowDTO struct {
 	ProjectKey  string `json:"projectKey"`
@@ -687,8 +569,8 @@ type stateBoardRowDTO struct {
 	Subagents []store.ActiveDispatch `json:"subagents,omitempty"`
 	// OpenStageDispatches counts the dispatches begun in the open stage.
 	OpenStageDispatches int `json:"openStageDispatches,omitempty"`
-	// Command is the command of the change's latest stage run (KAN-1061),
-	// omitted without one.
+	// Command is the command of the change's latest stage run, omitted without
+	// one.
 	Command string `json:"command,omitempty"`
 	// FixRounds, ReviewerRuns and their self-review twins are the change's
 	// review totals (store.LiveStateRow).
@@ -704,20 +586,9 @@ type stateBoardRowDTO struct {
 	Minor     int `json:"minor"`
 }
 
-// nextCommandFor maps a change's current pipeline state to the command that
-// runs next. The pipeline is ONE command: `/flow` creates a change, resumes it,
-// applies a fix and integrates it, choosing what to do from the state it finds.
-// So the answer is `/flow` at every state that has a next step, and the value
-// of this function is telling a dashboard reader that a step remains at all.
-//
-// It used to return the retired three-command pipeline's per-state
-// commands, and kept returning them after that pipeline was consolidated
-// into `/flow`. Those commands do not exist: a reader following the
-// dashboard's advice would have run nothing.
-//
-// This is forward-looking guidance computed from current state, unlike the
-// command names stored in `stage_runs` rows, which are history and are
-// never rewritten.
+// nextCommandFor maps a change's state to the command that runs next: `/flow`
+// at every state with a next step, "" for FINISHED. It is guidance from the
+// current state; command names in stage_runs rows are history.
 func nextCommandFor(s store.State) string {
 	switch s {
 	case store.StateStarted, store.StateInProgress:
@@ -743,10 +614,9 @@ type taskDTO struct {
 	DropReason string `json:"dropReason,omitempty"`
 }
 
-// requestTasks serves a change's requests as its board tasks (KAN-1061's
-// requests-served-as-tasks): an ended request is done with its outcome, a
-// started one in progress, a queued one pending; a landed request's commit
-// is cut to seven characters. Nil when the change has no requests.
+// requestTasks serves a change's requests as its board tasks: an ended request
+// is done with its outcome, a started one in progress, a queued one pending; a
+// landed request's commit is cut to seven characters. Nil without requests.
 func requestTasks(reqs []records.Request) []taskDTO {
 	var out []taskDTO
 	for _, r := range reqs {
@@ -765,13 +635,11 @@ func requestTasks(reqs []records.Request) []taskDTO {
 	return out
 }
 
-// planTasks reads a change's tasks.md from the first of its roots (its
-// worktrees, then its project's main checkout) that has one, else the copy
-// saved in flowd (readPlanFile). A finished change's plan is read only when
-// saved is set, the board scoped to that one change: the whole board lists
-// every finished change it ever held. A task is done when ticked or committed by an
-// implementer (a gated task's tick waits on its reviewer), in progress when a
-// running subagent works on it, pending otherwise. Nil when no tasks.md is found.
+// planTasks reads a change's tasks.md (readPlanFile). A finished change's plan
+// is read only when saved is set (a board scoped to one change). A task is
+// done when ticked or committed by an implementer (a gated task's tick waits
+// on its reviewer), in progress when a running subagent works on it, else
+// pending. Nil when no tasks.md is found.
 func planTasks(r store.LiveStateRow, saved savedFile) []taskDTO {
 	if r.State == store.StateFinished && saved == nil {
 		return nil
@@ -795,9 +663,9 @@ func planTasks(r store.LiveStateRow, saved savedFile) []taskDTO {
 	return out
 }
 
-// readPlanFile is planTasks' tasks.md: the first root's live copy, else
-// the copy saved in flowd at cleanup (KAN-1073) -- a finished change whose
-// worktrees are gone. saved is nil where no saved copy may be read.
+// readPlanFile is planTasks' tasks.md: the first root's live copy, else the
+// copy saved in flowd at cleanup, for a finished change whose worktrees are
+// gone. saved is nil where no saved copy may be read.
 func readPlanFile(r store.LiveStateRow, saved savedFile) ([]byte, bool) {
 	for _, root := range r.RepoRoots {
 		if b, err := os.ReadFile(filepath.Join(plans.ChangeDir(filepath.Join(root, ".flow", "changes"), r.Name), "tasks.md")); err == nil {
@@ -1071,16 +939,14 @@ type stageRunDTO struct {
 	EndedAt      *string         `json:"endedAt,omitempty"`
 	Outcome      *string         `json:"outcome,omitempty"`
 	Metrics      json.RawMessage `json:"metrics,omitempty"`
-	// ChangeName and ProjectKey are the owning change's public identity,
-	// read through the query's changes join (KAN-537), so a caller that
-	// can filter stage runs by session learns the change without a second
-	// lookup. ChangeName is nil -- omitted -- for a run of no change;
-	// ProjectKey falls back to the run's own project, the same COALESCE
+	// ChangeName and ProjectKey are the owning change's public identity, read
+	// through the query's changes join. ChangeName is omitted for a run of no
+	// change; ProjectKey falls back to the run's own project, the same COALESCE
 	// the allowlist's project_key filter entry maps.
 	ChangeName *string `json:"changeName,omitempty"`
 	ProjectKey *string `json:"projectKey,omitempty"`
-	// Request is the /flow-interactive request the run worked on
-	// (KAN-1061), omitted for a run of none.
+	// Request is the /flow-interactive request the run worked on, omitted for a
+	// run of none.
 	Request *int `json:"request,omitempty"`
 }
 

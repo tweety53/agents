@@ -1,30 +1,10 @@
-// metrics.ts reads the run-telemetry metrics bag (design.md, "The
-// metrics bag") out of a StageRunDTO's `metrics` field -- deliberately typed
-// `unknown` in api.ts, since the bag is an open JSONB document with no
-// closed schema, and typing it as an interface there would re-close what
-// the store went out of its way to leave open.
-//
-// **Every reader here returns `null` for a key the bag does not carry, for
-// a key whose value is JSON `null`, and for a key whose value has the
-// wrong JSON type -- never `0`, and never a coerced value.** This is the
-// absence-is-never-zero rule (tasks.md's own Global Constraints, this
-// task's single most important rule) at the last layer that can still
-// break it: a run with wall-clock time but no token metrics must read as
-// "unavailable" for every token figure, not as a measured zero.
-//
-// Token figures live under one nested `tokens` object (design.md: "every
-// token figure lives under one tokens object"); the top-level readers
-// (cost, model, effort, fast_mode) read the bag directly.
+// metrics.ts reads the run-telemetry metrics bag out of StageRunDTO.metrics.
+// **Every reader returns `null` for an absent key, a JSON `null` or a wrong
+// JSON type -- never `0` or a coerced value**: a run with wall-clock time but
+// no token metrics reads as "unavailable", not a measured zero.
+// Token figures live under one nested `tokens` object; other keys are top-level.
 
-/**
- * Narrows an arbitrary JSON value to a plain object, or null if it isn't
- * one. Exported (F10, pass 2 of this change's own review panel) so
- * StageRunTable.tsx's per-dispatch and per-model readers -- which narrow
- * a nested object one level down from the whole metrics bag this file's
- * own readers work on, not a different shape -- share this single
- * definition instead of carrying a byte-for-byte duplicate under a
- * second name.
- */
+/** Narrows an arbitrary JSON value to a plain object, or null if it isn't one. */
 export function asObject(value: unknown): Record<string, unknown> | null {
   if (value === null || value === undefined || typeof value !== "object" || Array.isArray(value)) {
     return null;
@@ -53,12 +33,9 @@ function tokensObject(bag: unknown): Record<string, unknown> | null {
 }
 
 /**
- * `tokens.<bucketKey>` (`main` or `sidechain`), narrowed to an object --
- * or null if the parent `tokens` object or the bucket itself is absent or
- * malformed. `internal/harvest.TokenDelta` (attribute.go) writes both
- * buckets as objects (`{input, output, cache_creation, cache_read,
- * thinking, ...}`), never as flat numbers -- there is no top-level
- * `tokens.main` or `tokens.input` scalar for any real bag.
+ * `tokens.<bucketKey>` as an object, or null if absent or malformed.
+ * `internal/harvest.TokenDelta` writes both buckets as objects, never flat
+ * numbers.
  */
 function bucketObject(bag: unknown, bucketKey: "main" | "sidechain"): Record<string, unknown> | null {
   const tokens = tokensObject(bag);
@@ -67,16 +44,8 @@ function bucketObject(bag: unknown, bucketKey: "main" | "sidechain"): Record<str
 }
 
 /**
- * Sums one field (`input`, `output`, `cache_read` or `cache_creation`)
- * across both the `main` and `sidechain` buckets -- `internal/harvest`'s
- * own per-field total, mirrored from `internal/store/aggregate.go`'s
- * `COALESCE(main->>key, 0) + COALESCE(sidechain->>key, 0)`. Absence is
- * never zero: if the field is present on neither bucket, this returns
- * null rather than 0 -- a run that recorded no input tokens at all reads
- * distinctly from a run whose input tokens were recorded and happened to
- * total zero. A field recorded on only one bucket sums to that bucket's
- * own value, since a bucket that never touched the run correctly
- * contributes nothing.
+ * Sums one field across the `main` and `sidechain` buckets. Null when neither
+ * carries it (absence is never zero); a field on one bucket sums to that value.
  */
 function readSummedBucketField(bag: unknown, key: string): number | null {
   const main = readNumberKey(bucketObject(bag, "main"), key);
@@ -85,22 +54,14 @@ function readSummedBucketField(bag: unknown, key: string): number | null {
   return (main ?? 0) + (sidechain ?? 0);
 }
 
-// BUCKET_TOTAL_FIELDS is every field readBucketTotal sums to produce one
-// bucket's own grand total -- internal/harvest.Bucket's shape (Input,
-// Output, CacheCreation, CacheRead, Thinking), matching
-// harvestshape_test.go's wantMain/wantSidechain exactly. CacheCreation5m,
-// CacheCreation1h and CacheCreationUnknown are deliberately excluded: the
-// collapsed CacheCreation total already includes their contribution
-// (Bucket's own doc comment, attribute.go), so summing both would
-// double-count.
+// The fields of internal/harvest.Bucket that make one bucket's grand total.
+// CacheCreation5m, CacheCreation1h and CacheCreationUnknown are excluded: the
+// collapsed CacheCreation already includes them, so adding them double-counts.
 const BUCKET_TOTAL_FIELDS = ["input", "output", "cache_creation", "cache_read", "thinking"];
 
 /**
- * Sums every one of a single bucket's (`main` or `sidechain`) own fields
- * into one grand total -- the bucket's whole contribution to the run,
- * regardless of which kind of token it was. Absence is never zero: a
- * present-but-empty bucket, or one whose fields never got past
- * `readNumberKey`, returns null rather than 0.
+ * One bucket's (`main` or `sidechain`) grand total across all token kinds, or
+ * null when it holds no number (absence is never zero).
  */
 function readBucketTotal(bag: unknown, bucketKey: "main" | "sidechain"): number | null {
   const bucket = bucketObject(bag, bucketKey);
@@ -123,17 +84,9 @@ export function readCostUsd(bag: unknown): number | null {
 }
 
 /**
- * The distinct models a stage run used, read from the `models` bucket
- * `internal/harvest/attribute.go`'s MetricsPatch actually writes
- * (`models.<model>.tokens`, one entry per model that touched the run) --
- * never the top-level scalar `model`, which task 22 retired and nothing
- * has written since. Returns every key, sorted, rather than one: a mixed-
- * model run (the common case for a review-panel stage) has more than one,
- * and reporting only one of them is the exact misattribution this round
- * exists to fix, resurfacing here if this reader picked a "first" or
- * "last" model instead. Returns null when the bucket is absent, present
- * with no keys, or the wrong JSON type -- never an empty array, so a
- * caller's null-check and empty-check cannot silently diverge.
+ * The distinct models a stage run used, sorted: the keys of the `models` bucket
+ * (`models.<model>.tokens`), not a top-level `model` scalar, since a run can use
+ * several. Null, never an empty array, when there is none.
  */
 export function readModels(bag: unknown): string[] | null {
   const obj = asObject(bag);
@@ -187,10 +140,8 @@ export function readServedModel(bucket: unknown): string | null {
 }
 
 /**
- * `input`, summed across `tokens.main` and `tokens.sidechain` --
- * `internal/harvest.TokenDelta` writes both as `Bucket` objects, never a
- * flat `tokens.input` scalar, so this must read the nested shape rather
- * than the top-level key its name might suggest.
+ * `input`, summed across `tokens.main` and `tokens.sidechain`, which are
+ * objects: there is no flat `tokens.input` scalar.
  */
 export function readInputTokens(bag: unknown): number | null {
   return readSummedBucketField(bag, "input");
@@ -214,11 +165,7 @@ export function readCacheCreationTokens(bag: unknown): number | null {
 }
 
 /**
- * `tokens.main`'s own grand total, from the transcript split on
- * `isSidechain` -- `internal/harvest.TokenDelta` writes `main` as a
- * `Bucket` object (`{input, output, cache_creation, cache_read,
- * thinking}`), never a flat number, so this sums the bucket's own fields
- * rather than reading a scalar that no real bag carries.
+ * `tokens.main`'s grand total over its fields (it is an object, not a number).
  */
 export function readMainTokens(bag: unknown): number | null {
   return readBucketTotal(bag, "main");

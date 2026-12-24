@@ -1,24 +1,11 @@
-// Package land is the landing code `/flow` and `/flow-interactive` share:
-// the landing lock and the push of a branch onto its base.
+// Package land is the landing code `/flow` and `/flow-interactive` share.
 //
-// Lock is the landing lock — an exclusive flock(2) on
-// `<git-common-dir>/flow-landing.lock`, the main checkout's
-// `.git/flow-landing.lock` for every worktree of the repository. A landing
-// holds it across its final fetch, re-sync and push, so two landings of one
-// repository never interleave those; a sync done before the lock was taken
-// is checked by the push itself, which a moved base rejects. The kernel
-// releases the lock when its holder exits, a crashed one included. (The
-// coordinator's landing grant is a different thing: a token one executor
-// holds.)
-//
-// PushToBase pushes HEAD onto origin/<base>, fetches, and proves HEAD is an
-// ancestor of the fetched origin/<base>. A push origin rejected as not a
-// fast-forward is ErrRejected, so a caller can re-sync once; any other
-// failure is an error naming the step.
-//
-// Landing.Run is the whole sequence both landings run — lock, sync, lint
-// check, push, one re-sync and retry on a rejection — each caller supplying
-// its own hooks.
+// Lock is an exclusive flock(2) on `<git-common-dir>/flow-landing.lock`, one per
+// repository, held across the final fetch, re-sync and push; the kernel releases
+// it when its holder exits. A sync done before the lock is checked by the push.
+// PushToBase proves HEAD is an ancestor of the fetched origin/<base>; a
+// non-fast-forward rejection is ErrRejected, so a caller can re-sync once.
+// Landing.Run is the sequence both landings run.
 package land
 
 import (

@@ -1,20 +1,7 @@
-// Package web embeds the built SPA (stats/web, built by Vite) into the
-// flowd binary and serves it: static assets as-is, and index.html for
-// any path the built app doesn't recognise as one of its own files, so
-// client-side routing can take over.
-//
-// The embed directive below is the whole mechanism behind this task's
-// "a build with no dist/ must fail loudly at compile time" requirement: a
-// //go:embed pattern that names a directory which does not exist -- or
-// exists but matches no files -- is a compile-time error ("pattern
-// all:dist: no matching files found"), not a runtime one. There is no
-// fallback path here that would let this package compile against a
-// missing or empty dist/ and serve an empty page instead; the compiler
-// refuses first. That is also why dist/ is Vite's own build.outDir
-// (stats/web/vite.config.ts), not a copy this package's build step makes:
-// a //go:embed pattern cannot climb above the directory holding the
-// directive with "../", so the only way to embed Vite's output from here
-// is to have Vite write it directly into this package.
+// Package web embeds the built SPA (stats/web, built by Vite) into the flowd
+// binary and serves it, falling back to index.html for client-side routing.
+// A missing or empty dist/ fails the build at the embed directive. Vite's
+// build.outDir is dist/ here because an embed pattern cannot climb with "../".
 package web
 
 import (
@@ -29,15 +16,9 @@ import (
 //go:embed all:dist
 var distFS embed.FS
 
-// FS returns the embedded SPA build, rooted so that "index.html" (not
-// "dist/index.html") names the app's entry point. It also verifies that
-// index.html is actually present: //go:embed's own compile-time check
-// guarantees dist/ existed and matched *some* file, but a build that
-// produced an empty or malformed dist/ (a stray .gitkeep, a partially
-// failed `vite build`) would still satisfy that and only fail at request
-// time, silently, as a 404 on "/" -- exactly the runtime failure mode
-// this task's requirement exists to rule out. Checking here, once, at
-// startup, turns that into a loud startup error instead.
+// FS returns the embedded SPA build, rooted so that "index.html" names the
+// app's entry point. It fails when index.html is absent: a partial dist/ passes
+// the embed check and would otherwise 404 on "/" only at request time.
 func FS() (fs.FS, error) {
 	sub, err := fs.Sub(distFS, "dist")
 	if err != nil {
@@ -49,20 +30,10 @@ func FS() (fs.FS, error) {
 	return sub, nil
 }
 
-// Handler serves fsys (as returned by FS) as the SPA: a request naming a
-// file that exists in fsys is served as that file; any other request --
-// "/", "/changes/kan-16-flow-stats-app", a path the client-side router
-// owns and the build never produced a file for -- is answered with
-// index.html so the SPA's own router can take over.
-//
-// Callers must never mount this handler under an API prefix. It has no
-// notion of "/api/" at all -- it will happily "serve" index.html for
-// "/api/v1/typo-ed-path" if asked to, which is precisely the swallowing
-// this task's own non-negotiable requirement forbids. Guarding that is
-// the caller's job: internal/api/server.go registers its own catch-all
-// for unmatched "/api/" routes, and Go's http.ServeMux resolves the more
-// specific "/api/" pattern before this handler (mounted at "/") is ever
-// reached for a request under that prefix.
+// Handler serves fsys (as returned by FS) as the SPA: an existing file is
+// served as itself, any other request is answered with index.html. It knows
+// nothing of "/api/": the caller must register its own catch-all for unmatched
+// API routes (internal/api/server.go), or they are answered with index.html.
 func Handler(fsys fs.FS) (http.Handler, error) {
 	indexHTML, err := fs.ReadFile(fsys, "index.html")
 	if err != nil {

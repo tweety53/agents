@@ -1,13 +1,6 @@
-// App is the shell every view mounts inside: a minimal hash router with no
-// added dependency (every view carries its own Period and Project chips) -- the
-// static routes plus a redirect are well inside what `window.location.hash`
-// can carry, and pulling in a router library for that would be exactly the
-// "config switch/registry with one implementation" KISS violation
-// for a change this size.
-//
-// The live state board is the default route (task 13's own requirement:
-// it is the view that replaces reading the record by hand, so it is what
-// opens first) -- an empty or unrecognised hash both resolve to it.
+// App is the shell every view mounts inside: a minimal hash router, with no
+// router dependency. The live state board is the default route: an empty or
+// unrecognised hash resolves to it.
 import { useEffect, useState, type ReactElement } from "react";
 import { VIEW_NAMES, type ViewName } from "./api";
 import { AgentRoles } from "./views/AgentRoles";
@@ -46,25 +39,18 @@ function isViewName(v: string): v is ViewName {
 }
 
 /**
- * The route this app can be on: one of the static statistics views, or
- * the parametrised run-detail route a state-board row links into
- * (task 18, "One change opens on its own dashboard"). A discriminated
- * union rather than another ViewName -- run detail's URL carries data
- * (project, change) no static view slug does, so it cannot be a member of
- * VIEW_NAMES without forcing every other view-name check in this file to
- * also handle a "name" that isn't really one.
+ * The current route: a static statistics view, or the run-detail route a
+ * state-board row links into, whose URL carries data (project, change) no
+ * view slug does.
  */
 type Route =
   | { kind: "view"; view: ViewName }
   | { kind: "run"; project: string; change: string };
 
 /**
- * Matches "run/<project>/<change>" against the hash (already stripped of
- * its leading "#/"). Both segments are percent-decoded here -- they were
- * percent-encoded by StateBoard's own link (encodeURIComponent per
- * segment), which is what lets a project key or change name containing a
- * URL-significant character (a literal "/", "#", "?", ...) survive the
- * round trip without being mistaken for a route separator.
+ * Matches "run/<project>/<change>" against the hash without its leading "#/".
+ * Both segments are percent-decoded, as StateBoard's link encodes each one, so a
+ * "/", "#" or "?" in a name is not taken for a separator.
  */
 function parseRunRoute(hash: string): { project: string; change: string } | null {
   const match = /^run\/([^/]+)\/([^/]+)$/.exec(hash);
@@ -72,14 +58,9 @@ function parseRunRoute(hash: string): { project: string; change: string } | null
   return { project: decodeURIComponent(match[1]), change: decodeURIComponent(match[2]) };
 }
 
-// The hash is split into path and query before either matcher below ever
-// sees it. `currentRoute()` used to match the *whole* hash, so appending
-// `?from=…&to=…` (task 2) broke both matchers silently:
-// `cost-per-change?from=…` is not a view name, so every static view fell
-// back to the default view; and `^run/([^/]+)/([^/]+)$` absorbed
-// `?from=…` into the change segment, so run detail opened on a change
-// that did not exist. Neither matcher is taught about query strings --
-// the point of the split is that they never see one.
+// The hash is split into path and query before either matcher sees it: a
+// `?from=…&to=…` left on it would defeat the view-name match and be absorbed
+// into the change segment.
 function splitHash(hash: string): { path: string; query: string } {
   const qIndex = hash.indexOf("?");
   return qIndex === -1 ? { path: hash, query: "" } : { path: hash.slice(0, qIndex), query: hash.slice(qIndex + 1) };

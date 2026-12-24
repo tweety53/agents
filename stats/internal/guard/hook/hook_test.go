@@ -265,11 +265,10 @@ func TestDispatchTrackerResumedSessionFallsBackToTheWorktreeChange(t *testing.T)
 	}
 }
 
-// A re-dispatch under a key whose open row (this session's) belongs to an agent the operator
-// stopped ends that row aborted on the stopped agent's id and instant, then begins the restart. An
-// agent not stopped, a stop older than the open row's begin, a stopped id another row already holds
-// (a retried PreToolUse after the restart began) leave the open row alone and begin nothing; a row
-// already ended needs no second end; another session's or another request's open row is not this
+// A re-dispatch under a key whose open row (this session's) belongs to a stopped agent ends that
+// row aborted on the agent's id and instant, then begins the restart. An agent not stopped, a stop
+// older than the row's begin, or a stopped id another row holds leaves the row open and begins
+// nothing; an ended row needs no second end; another session's or request's open row is not this
 // dispatch's.
 func TestDispatchTrackerRecordsARestartAfterAStoppedAgent(t *testing.T) {
 	t.Parallel()

@@ -57,18 +57,9 @@ func TestRecordDispatchReturnsTheRecordedRow(t *testing.T) {
 	}
 }
 
-// TestRecordFindingAcceptsBothCreatedAndUpdated pins that the daemon's two
-// success codes are both success to this client, and that the client says
-// which one it was. An upsert answers 201 when it inserted and 200 when it
-// replaced, and a client that recognised only one of them would send every
-// fix round's restated finding to the journal for a write that had already
-// landed.
-//
-// The created result is why the split exists at all: `flow record
-// finding` prints "recorded: F<n>" on an insert and "updated: F<n>" on a
-// replace, so a panel run can tell a new finding from a restated one. A
-// client that dropped the flag would make the store's own created result,
-// the handler's two status codes and the tests for both dead weight.
+// TestRecordFindingAcceptsBothCreatedAndUpdated pins that 201 (inserted) and 200 (replaced) are
+// both success, and that the client says which: `flow record finding` prints "recorded: F<n>" or
+// "updated: F<n>".
 func TestRecordFindingAcceptsBothCreatedAndUpdated(t *testing.T) {
 	for _, tc := range []struct {
 		status      int
@@ -161,12 +152,8 @@ func TestGetRunRecordReadsTheWholeRecord(t *testing.T) {
 	}
 }
 
-// TestRecordCallsFallBackWhenNothingTrustworthyAnswers pins the whole
-// never-block guarantee for the record verb, on every one of its four
-// calls at once: a refused connection and a look-alike 200 from something
-// that is not the daemon must both be ErrUnavailable, which is the error
-// the CLI journals on. A route that classified either of them as anything
-// else would either block the pipeline or silently drop the record.
+// TestRecordCallsFallBackWhenNothingTrustworthyAnswers: a refused connection and a look-alike 200
+// must both be ErrUnavailable, the error the CLI journals on, for all four record calls.
 func TestRecordCallsFallBackWhenNothingTrustworthyAnswers(t *testing.T) {
 	lookAlike := newInProc(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -206,16 +193,9 @@ func TestRecordCallsFallBackWhenNothingTrustworthyAnswers(t *testing.T) {
 	}
 }
 
-// TestEndDispatchReadsTheClosedRowAndDistinguishesAnUnknownKey pins both
-// halves of the closing call's contract.
-//
-// A 200 is success and the row comes back closed, so a caller can report
-// which dispatch it just ended. A 404 is ErrNotFound and NOT ErrUnavailable
-// -- the daemon answered -- which is the distinction the CLI's own handling
-// rests on: this one 404 is journalled rather than reported, because the
-// begin it closes may still be sitting in the same journal ahead of it, and
-// a client that read the answer as a transport failure would be indistinguishable
-// from a store that was never reached.
+// TestEndDispatchReadsTheClosedRowAndDistinguishesAnUnknownKey: a 200 returns the closed row. A
+// 404 is ErrNotFound, not ErrUnavailable: the CLI journals it, since the begin it closes may still
+// be ahead of it in the journal.
 func TestEndDispatchReadsTheClosedRowAndDistinguishesAnUnknownKey(t *testing.T) {
 	end := records.DispatchEnd{
 		SessionToken: "mf-client-end",

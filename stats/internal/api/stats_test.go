@@ -379,7 +379,7 @@ func TestStatsReviewersProjects(t *testing.T) {
 }
 
 // TestStageLeaderboardMainFields: the route's rows carry mainCostUsd and
-// mainSharePct, null when absent (decision leaderboard-main-columns).
+// mainSharePct, null when absent.
 func TestStageLeaderboardMainFields(t *testing.T) {
 	t.Parallel()
 	cost, share := 3.2, 45.6
@@ -406,9 +406,8 @@ func TestStageLeaderboardMainFields(t *testing.T) {
 }
 
 // TestStatsStageLeaderboardProjects: the stage-leaderboard response carries
-// every project's spend in the window, whatever project its rows narrow to
-// (decision leaderboard-project-chips-with-spend); no view but weekly-costs
-// gains it.
+// every project's spend in the window, whatever project its rows narrow to;
+// no view but weekly-costs gains it.
 func TestStatsStageLeaderboardProjects(t *testing.T) {
 	t.Parallel()
 	const key = "agents-a740d89c"
@@ -638,9 +637,9 @@ func TestPeriodReachesEveryStageRunView(t *testing.T) {
 	}
 }
 
-// TestStatsTrendRefusesFilters pins decision trend-endpoint-refuses-filters:
-// the trend rows are every project's whole-life change costs, so a model or
-// a project restriction answers 400 before the store is asked.
+// TestStatsTrendRefusesFilters: the trend rows are every project's whole-life
+// change costs, so a model or a project restriction answers 400 before the
+// store is asked.
 func TestStatsTrendRefusesFilters(t *testing.T) {
 	t.Parallel()
 	for _, param := range []string{"&model=claude-opus-5", "&project=agents-0a1b2c3d"} {
@@ -721,19 +720,13 @@ func TestLiveStateBoardMatchesStatusOutput(t *testing.T) {
 	if len(rows) != 3 {
 		t.Fatalf("rows = %d, want 3", len(rows))
 	}
-	// The run totals ride the wire beside updatedBy (design.md's
-	// board-filter-in-spa).
+	// The run totals ride the wire beside updatedBy.
 	if got := rows[0]; got.UpdatedBy != "alice" || got.RunCount != 3 || got.CostUsd != 4.25 {
 		t.Errorf("kan-1 = %+v, want updatedBy alice and run totals 3 / 4.25", got)
 	}
 
-	// The board's next command for each of the three states.
-	//
-	// The pipeline is ONE command, so STARTED and IN_PROGRESS both answer
-	// `/flow`; only FINISHED, which is terminal, answers with nothing. The
-	// earlier expectation here was the retired three-command pipeline's
-	// per-state commands, and it pinned a dashboard that told its reader to
-	// run commands that do not exist.
+	// The board's next command: the pipeline is one command, so STARTED and
+	// IN_PROGRESS answer `/flow`; FINISHED is terminal and answers nothing.
 	want := map[string]string{"kan-1": "/flow", "kan-2": "/flow", "kan-3": ""}
 	for _, r := range rows {
 		if r.NextCommand != want[r.Name] {
@@ -822,8 +815,8 @@ func (f *slowStatsFake) CostPerChange(ctx context.Context, _ store.Period, _, _ 
 	return nil, ctx.Err()
 }
 
-// The server runs on a 50ms stats timeout (export_test.go's
-// ServerConfig.StatsTimeout) instead of statsWriteTimeout's 20s: what is proven is
+// The server runs on a 50ms stats timeout
+// (ServerConfig.StatsTimeout) instead of statsWriteTimeout's 20s: what is proven is
 // the TimeoutHandler's clean, daemon-headed 503, not the 20s figure.
 func TestStatsViewTimesOutCleanly(t *testing.T) {
 	t.Parallel()
@@ -885,7 +878,7 @@ func TestCostPerChangeAcceptsChangeAlone(t *testing.T) {
 }
 
 // TestStatsWeeklyCostsCarriesVisualVerify pins visualVerifyUsd and otherUsd
-// on the weekly-costs row (visual-verify-category, other-category).
+// on the weekly-costs row.
 func TestStatsWeeklyCostsCarriesVisualVerify(t *testing.T) {
 	t.Parallel()
 	vv, other := 2.0, 1.0
@@ -905,8 +898,8 @@ func TestStatsWeeklyCostsCarriesVisualVerify(t *testing.T) {
 	}
 }
 
-// TestStatsWeeklyModelEffortCosts pins the weekly-model-effort-costs view
-// (model-effort-view): long rows from WeeklyModelEffortCosts.
+// TestStatsWeeklyModelEffortCosts pins the weekly-model-effort-costs view:
+// long rows from WeeklyModelEffortCosts.
 func TestStatsWeeklyModelEffortCosts(t *testing.T) {
 	t.Parallel()
 	week := time.Date(2026, 8, 12, 0, 0, 0, 0, time.UTC)
@@ -934,9 +927,8 @@ func TestStatsWeeklyModelEffortCosts(t *testing.T) {
 	}
 }
 
-// TestStatsWeeklyCostsAnswersProjects pins weekly-costs-answers-projects:
-// with projects=1 the weekly-costs response carries StageLeaderboardProjects'
-// list in its order; without it, no projects key.
+// TestStatsWeeklyCostsAnswersProjects: with projects=1 the weekly-costs response
+// carries StageLeaderboardProjects' list in its order; without it, no projects key.
 func TestStatsWeeklyCostsAnswersProjects(t *testing.T) {
 	t.Parallel()
 	sts := &statsFake{stageLeaderboardProjects: []store.ProjectSpend{

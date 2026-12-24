@@ -1,16 +1,10 @@
 import type { Decision } from "./components/DecisionsPanel";
 // api.ts is the typed client for flowd's HTTP surface (stats/internal/api).
-// It carries exactly the parameters the server actually accepts --
-// "from"/"to"/"project"/"breakdown"/"change"/"command"/"stage" on the
-// statistics views, and "limit"/"offset" plus the typed filter fields on
-// the two list endpoints -- and nothing more. It deliberately does not
-// filter, search or paginate anything client-side: the server already does
-// that work, and doing it twice is exactly what would make a paginated list
-// wrong.
+// It sends only parameters the server accepts and never filters, searches or
+// paginates client-side: the server already does, and doing it twice would
+// make a paginated list wrong.
 
-/** One of the four surviving statistics views' URL slugs (design.md's
- * `stats-ui-cut`: `CostPerChange`, `ModelComparison`, `PanelEconomics` and
- * `ReworkRate` were cut). */
+/** A navigable statistics view's URL slug. */
 export type ViewName =
   | "state-board"
   | "spend"
@@ -31,8 +25,7 @@ export const VIEW_NAMES: readonly ViewName[] = [
 ];
 
 /** The "cost-per-change" statistics endpoint slug -- not a navigable
- * `ViewName` (its standalone dashboard was cut, design.md's `stats-ui-cut`),
- * but still a server view that can be scoped to one change's own
+ * `ViewName`, but still a server view that can be scoped to one change's own
  * aggregate, so `fetchStatsView` keeps accepting it alongside `ViewName`. */
 type CostPerChangeViewSlug = "cost-per-change";
 
@@ -46,7 +39,7 @@ export type HealthViewSlug = "guard-health";
 export type SpendViewSlug = "weekly-costs" | "daily-costs" | "trend";
 
 /** The statistics endpoint Spend over time's model·effort chart reads
- * (decision model-effort-view) -- not a navigable view of its own. */
+ * -- not a navigable view of its own. */
 export type WeeklyModelEffortViewSlug = "weekly-model-effort-costs";
 
 /** The statistics endpoints the "spend-stages" view reads -- neither is a
@@ -69,11 +62,8 @@ export type StatsViewSlug =
   | WeeklyModelEffortViewSlug;
 
 /**
- * Parameters every statistics view accepts. "from" and "to" are both
- * required by the server (internal/api/stats.go's parsePeriodAndProject) --
- * a view with no period is not a smaller request, it is a different,
- * unbounded one the server does not offer -- so they are required here
- * too, rather than left optional and rejected only at the network hop.
+ * Parameters every statistics view accepts. The server requires both "from"
+ * and "to" (a view with no period is unbounded), so they are required here.
  */
 export type ReviewKind = "initial" | "rerun";
 
@@ -83,47 +73,27 @@ export interface StatsViewParams {
   /** Restrict to one project; omitted aggregates across every project. */
   project?: string;
   /**
-   * Per-repository breakdown. The server honours this only on
-   * "cost-per-change", and only together with "change", "command" and
-   * "stage" -- see design.md's API section ("The per-repository breakdown
-   * is available on cost-per-change alone"). Requesting it elsewhere is
-   * rejected by the server with 400; buildStatsViewQuery rejects the same
-   * shape client-side, before a request is even sent, since the rule is
-   * fixed and known here.
+   * Per-repository breakdown, honoured only on "cost-per-change" together with
+   * "change", "command" and "stage"; the server answers 400 elsewhere.
    */
   breakdown?: "repo";
   /**
-   * Scopes the view to one change. Required together with breakdown --
-   * see breakdown's own doc comment -- but also meaningful on its own on
-   * "cost-per-change": the server accepts "change" alone there, filtering
-   * to that one change's own rows server-side (internal/api/stats.go's
-   * rowsFor, task 21 step 5), instead of fetching every change in the
-   * project and filtering client-side. Sending "change" alone to a view other than
-   * cost-per-change is accepted by the server and simply has no effect,
-   * the same way "breakdown" itself does on every view but cost-per-change.
+   * Scopes the view to one change; required with breakdown. "change" alone
+   * filters cost-per-change server-side to that change's rows, and other views
+   * accept it with no effect.
    */
   change?: string;
   /** Restrict to one model's own stage runs; rejected by the server on
-   * "state-board", whose rows are changes rather than stage runs
-   * (the stats-views requirement "A model restriction on the live
-   * state board"). */
+   * "state-board", whose rows are changes rather than stage runs. */
   model?: string;
   /** Ask stage-leaderboard or weekly-costs for its per-project spend, reviewers for its per-project dispatch count, or guard-health for its per-project guard-run count (`projects=1`). */
   projects?: boolean;
   /** Restrict reviewers or review-dynamics to the panel's first round (`initial`) or its fix-round re-runs (`rerun`); omitted counts both. */
   kind?: ReviewKind;
   /**
-   * The command and stage naming the exact cost-per-change *row* to break
-   * down -- required together with breakdown and change, both of them,
-   * never one alone. cost-per-change's own rows are grouped by
-   * (project, change, command, stage) -- one row per stage
-   * (internal/api/stats.go's costPerChangeByRepo doc comment) -- and a
-   * request naming the change but not the row would sum every stage's
-   * runs together, which is exactly what let two differently-costed rows
-   * of the same change render the identical, unreconciling breakdown
-   * (post-commit review finding F1, reproduced live against a seeded
-   * database). Requiring both here, before a request is even sent, keeps
-   * that mistake from being reachable from this client at all.
+   * With breakdown and change, names the exact cost-per-change row (one per
+   * project, change, command and stage) to break down. Both are required:
+   * naming the change alone would sum every stage's runs together.
    */
   command?: string;
   stage?: string;
@@ -140,41 +110,26 @@ export interface StatsResponse<Row = unknown, Project = ProjectSpend> {
   model?: string;
   boundaryConvention: string;
   /**
-   * False when the requested period lies entirely before this store's
-   * earliest recorded stage run -- "not recorded", distinct from "recorded
-   * as zero" (design.md, "Starting empty"; the "absence of history"
-   * requirement in the stats-views requirement).
+   * False when the requested period lies entirely before this store's earliest
+   * recorded stage run -- "not recorded", distinct from "recorded as zero".
    */
   recorded: boolean;
   /**
-   * The third arm of the absence distinction (design.md, "the third arm
-   * of the absence distinction"): true when stage runs exist for this
-   * period and scope, but not one of them carries a measurement --
-   * distinct from `recorded: false` ("no runs exist for this period at
-   * all") and distinct from a view whose rows carry a real, measured
-   * zero. Only ever true when `recorded` is also true -- a period that
-   * predates any telemetry is reported through `recorded` alone. A UI
-   * must render this as its own state, never folding it into either
-   * neighbour: that collapse is exactly the defect task 5 exists to
-   * close (a recording misconfiguration read as a quiet week).
+   * True when stage runs exist for this period and scope but none carries a
+   * measurement, unlike `recorded: false` and a measured zero, so a UI must
+   * render it as its own state. Only ever true when `recorded` is also true.
    */
   unmeasured: boolean;
   /**
-   * How many stage runs in scope recorded no model at all, present only
-   * when a model restriction was applied -- absent means "no filter",
-   * never "zero were excluded" (task 21, step 3), so a UI reading this
-   * must check for the key's presence, not just truthiness (0 is a real,
-   * meaningful value here).
+   * Stage runs in scope that recorded no model, present only under a model
+   * restriction: absent means "no filter", so check for the key's presence
+   * (0 is a real value).
    */
   excludedNoModel?: number;
   /**
-   * Present on `stage-leaderboard` and `weekly-costs` only: each project with costed stage runs
-   * in the window and its spend, ordered by spend, computed ignoring the
-   * `project` parameter (decision leaderboard-project-chips-with-spend).
-   * On `reviewers`, each project with reviewer dispatches in the window and
-   * its dispatch count (`ReviewerProject`, decision reviewers-projects-dispatch-count).
-   * On `guard-health`, each project with guard runs in the window and its
-   * run count, helpers excluded (`GuardProject`, decision guard-health-projects-param).
+   * Each project's spend on `stage-leaderboard` and `weekly-costs` (ordered by
+   * spend), its dispatches on `reviewers` (`ReviewerProject`), its guard runs,
+   * helpers excluded, on `guard-health` (`GuardProject`). The spend list ignores `project`.
    */
   projects?: Project[];
   rows: Row;
@@ -201,20 +156,16 @@ export class ApiError extends Error {
 
 // --- statistics view row DTOs ---
 //
-// Every type below mirrors its Go counterpart in internal/api/stats.go
-// field-for-field, including nullability: a field typed `| null` there
-// carries an explicit JSON `null` when unmeasured (no `omitempty` on the Go
-// side, per that file's own header comment), and a UI reading it must
-// render that null as "unavailable" rather than coercing it to zero -- the
-// same absence-is-not-a-value rule the metrics bag draws, carried through
-// to the wire and now to the view layer.
+// Each mirrors its Go counterpart in internal/api/stats.go field-for-field: a
+// field typed `| null` is an explicit JSON `null` when unmeasured, and a UI
+// must render it as "unavailable", never zero.
 
 /** Mirrors stateBoardRowDTO. */
 export interface PlanTask {
   n: number;
   title: string;
   state: "done" | "in progress" | "pending";
-  /** A /flow-interactive request's outcome, short landed or pushed commit and brainstorm reason (KAN-1061); each absent when unset. */
+  /** A /flow-interactive request's outcome, short landed or pushed commit and brainstorm reason; each absent when unset. */
   outcome?: "landed" | "handed-off" | "answered" | "dropped";
   commit?: string;
   reason?: string;
@@ -309,7 +260,7 @@ export interface StageLeaderboardRow {
   p90CostUsd: number;
   totalCostUsd: number;
   /** Mirrors stageLeaderboardRowDTO's main figures: null when no run of the
-   * stage yields one (decision leaderboard-main-columns). */
+   * stage yields one. */
   mainCostUsd: number | null;
   mainSharePct: number | null;
 }
@@ -433,7 +384,7 @@ export interface DynamicsSummary {
   changes: number;
 }
 
-/** The "review-dynamics" view's rows: one object, not an array (KAN-1046). */
+/** The "review-dynamics" view's rows: one object, not an array. */
 export interface ReviewDynamicsRows {
   bucket: "day" | "week";
   series: DynamicsPoint[];
@@ -470,31 +421,16 @@ export interface ReviewerProject {
 }
 
 /**
- * Builds the query string for GET /api/v1/stats/{view} from params, exactly
- * the parameters internal/api/stats.go's statsQueryParams allowlist accepts
- * ("from", "to", "project", "breakdown", "change", "command", "stage") and
- * no others.
- *
- * Exported (not just used internally) so a caller -- and this file's own
- * tests -- can assert the constructed query directly, without needing a
- * network layer in the loop.
+ * Builds the query string for GET /api/v1/stats/{view} from params, sending only
+ * parameters internal/api/stats.go's statsQueryParams allowlist accepts.
  */
 export function buildStatsViewQuery(params: StatsViewParams): URLSearchParams {
   if (params.breakdown === "repo" && !params.change) {
     throw new Error('breakdown "repo" requires a "change" parameter naming the change to break down');
   }
-  // "change" alone (no breakdown) is meaningful too -- task 21, step 5:
-  // the server accepts it on cost-per-change to scope the view to one
-  // change, server-side. Only
-  // the breakdown=repo pairing rule below stays fixed: command and stage
-  // still require breakdown "repo" together with change, never change
-  // alone.
-  // command and stage name the exact row breakdown=repo scopes to
-  // (internal/api/stats.go requires both alongside change -- see
-  // StatsViewParams's own doc comment for why "change" alone is not
-  // enough). Both or neither: a request naming one but not the other is
-  // exactly the half-scoped shape the server now rejects with 400, so this
-  // client refuses it before ever sending it.
+  // "change" alone (no breakdown) is valid. command and stage come only with
+  // breakdown "repo" and change, both or neither: the server answers 400 to a
+  // half-scoped request, so it is refused before being sent.
   if (params.breakdown === "repo" && (!params.command || !params.stage)) {
     throw new Error('breakdown "repo" requires both a "command" and a "stage" parameter naming the row to break down');
   }
@@ -596,11 +532,8 @@ export async function fetchProjects(init?: RequestInit): Promise<string[]> {
 }
 
 /**
- * Mirrors internal/api/stats.go's stageRunDTO field for field. `metrics`
- * stays `unknown`, deliberately: it is the open JSONB bag design.md's
- * metrics-bag decision keeps flexible, and closing it into a typed
- * interface here would re-close in the client what the schema went out of
- * its way to leave open. metrics.ts reads it defensively, key by key.
+ * Mirrors internal/api/stats.go's stageRunDTO field for field. `metrics` stays
+ * `unknown`: it is an open JSONB bag, read defensively key by key in metrics.ts.
  */
 export interface StageRunDTO {
   stageRunId: number;
@@ -614,29 +547,14 @@ export interface StageRunDTO {
   endedAt?: string;
   outcome?: string;
   metrics?: unknown;
-  /** The /flow-interactive request the run worked on (KAN-1061). */
+  /** The /flow-interactive request the run worked on. */
   request?: number;
 }
 
 /**
- * One dispatch's contribution to a stage run, derived client-side
- * (RunDetail.tsx is the sole reader) from its metrics bag's
- * `dispatches.<agentId>` key -- internal/harvest.DispatchBucket's own
- * encoding (attribute.go, KAN-201). Every field but `agentId` is optional:
- * `agentType`/`description`/`model` are omitted, never `""`, when that
- * dispatch's meta sidecar was never found, and `tokens`/`costUsd` are
- * omitted, never `0`, when that dispatch (or its recorded model) carries
- * no priceable token figures -- the same absence-is-never-a-value rule
- * every other metrics reader in this SPA already holds
- * (the stats-views requirement "A stage run opens onto its own
- * dispatches").
- *
- * `costUsd` is read directly from that same `dispatches.<agentId>` key's
- * own `cost_usd` -- store.Store.Price (internal/store/pricing.go) prices
- * each dispatch bucket through the identical pricing path it already
- * uses for `models.<model>`, applied to the dispatch's own recorded
- * model and own tokens, never a second, derived calculation on this
- * client.
+ * One dispatch's share of a stage run: metrics bag key `dispatches.<agentId>`
+ * (internal/harvest.DispatchBucket). Unknown fields are omitted, never `""` or
+ * `0`. `costUsd` is that key's `cost_usd`, priced by the server.
  */
 export interface DispatchRow {
   agentId: string;
@@ -788,7 +706,7 @@ export function fetchGuards(init?: RequestInit): Promise<GuardMeta> {
 }
 
 /** One row of GET /api/v1/roles: a leading `main` entry, then every role of
- * the roles table with its pairs from flowd's store (kan-1103) -- base
+ * the roles table with its pairs from flowd's store -- base
  * (always admitted) and opt-in (on an operator grant). */
 export interface RoleEntry {
   role: string;

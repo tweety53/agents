@@ -15,22 +15,61 @@ import (
 	"github.com/tweety53/agents/stats/internal/guard/core"
 )
 
-// flow-guard integrate-change — the mechanical half of a bare /flow at IN_PROGRESS:
-// run 1 (integrate) and run 2 (cleanup), sequenced through the existing
-// guards.
+// flow-guard integrate-change — the mechanical half of a bare /flow at
+// IN_PROGRESS: run 1 (integrate) and run 2 (cleanup), sequenced through the
+// existing guards.
 //
 // Usage:
 //   flow-guard integrate-change prepare <main-checkout> <name>
 //   flow-guard integrate-change commit  <main-checkout> <name> [<worktree>=<impl subject>]...
 //   flow-guard integrate-change land    <main-checkout> <name> --route <route> [--pr-url <worktree>=<url|none>]...
 //   flow-guard integrate-change cleanup <main-checkout> <name>
+//
+// Every subcommand also takes --harness <harness> and --session-token <literal
+// token> (else $FLOW_SESSION_TOKEN, else the calling agent's token) for its
+// stage marks; a mark the store cannot take is a warning on stderr, never a stop.
+//
+// prepare  resolves the worktree set (the change record's `worktrees` map, else
+//          the porcelain scan) and stops at STOP: main-checkout on a dirty,
+//          off-branch or unreadable main checkout, after switching a clean
+//          off-branch one back to its default branch. Every worktree RUN2 means
+//          NEXT is `cleanup`. Otherwise it ends open dispatch rows as aborted,
+//          checks the base (STOP: base-mismatch) and unfinished work
+//          (OUTSTANDING: lines), rebases onto a moved base and runs `lint`,
+//          prints each worktree's reshape base and diffstat, and records the
+//          reshape base for `commit`. NEXT names `<worktree>=<impl subject>`
+//          only where the implementation commit would not be empty.
+// commit   reshapes and commits each worktree, keeping the folded Task-Id
+//          trailers, then force-with-lease pushes each branch in merge order.
+//          A missing subject stops `commit-two`, unless the worktree has
+//          nothing to commit.
+// land     takes --route, else STOP: landing-route. merge and push: branch push,
+//          then `push origin HEAD:<base>`, one re-sync and retry on rejection;
+//          pull request: branch push and `gh pr create --fill`, or --pr-url
+//          when gh is unusable; manual: branch push. Then writes IN_PROGRESS.
+//          It does not call `cleanup`: self-review runs after land.
+// cleanup  verifies the merge (gh reports the recorded PR MERGED, or
+//          `merge-base --is-ancestor` holds), saves the change, removes its
+//          worktrees and workspaces, writes FINISHED and refreshes each main
+//          checkout.
+//
+// Prints the guards' own lines and one verdict line per step of its own, ending
+// on exactly one of:
+//
+//	NEXT: <what the parent does next>          exit 0
+//	STOP: <kind> — <what the parent does>      exit 1
+//	JIRA: transition <KEY> to <status>         before NEXT, when an issue is linked
+//
+// Exit 0 the subcommand ran to its end; 1 a stop (a guard verdict, a refusal or
+// a failed git step needs the parent or operator), closing the open stage mark
+// `stopped` (`not-run-2` where run 2's contract names it) with
+// `-reason "STOP: <kind>"`; 2 usage, or the state record cannot be read.
 
 func init() {
 	core.Registry["integrate-change"] = integrateChange
 }
 
-// ic is the bash's global state: its flags, the worktree set load_set
-// reads, and run's OUT/RC.
+// ic is one run's state: its flags and the worktree set loadSet reads.
 type ic struct {
 	env            core.Env
 	prog           string // the guard name its own stderr lines open with
@@ -53,96 +92,9 @@ type ic struct {
 	base                string
 }
 
-// integrateChange is integrate-change.sh — the mechanical half of a bare /flow at IN_PROGRESS:
-// run 1 (integrate) and run 2 (cleanup), sequenced through the existing
-// guards so the parent agent does only what needs judgement — the commit
-// subjects, the self-review pass's dispatches and
-// filing prompt, the Jira calls, and every stop that needs the operator.
-//
-// This header is canonical for every step this script runs, and each guard's
-// own header is canonical for its verdicts: this script re-implements none of
-// them. It calls them in order, relays their lines unchanged, and stops where a
-// verdict needs a decision.
-//
-// Usage:
-//
-//	integrate-change.sh prepare <main-checkout> <name>
-//	integrate-change.sh commit  <main-checkout> <name> [<worktree>=<impl subject>]...
-//	integrate-change.sh land    <main-checkout> <name> --route <route> [--pr-url <worktree>=<url|none>]...
-//	integrate-change.sh cleanup <main-checkout> <name>
-//
-// Every subcommand also takes --harness <harness> and --session-token
-// <literal token> (else EnvHarness and EnvToken: $FLOW_SESSION_TOKEN, else the calling
-// agent's token, internal/caller) for its stage
-// marks; a mark the store cannot take is a warning on stderr, never a stop.
-//
-// prepare  resolves the worktree set (the change record's `worktrees` map, else
-//
-//	the porcelain scan of <main-checkout>), runs
-//	MainCheckoutDrift per distinct main checkout,
-//	switching a checkout whose only drift is DRIFT-BRANCH back to its
-//	default branch (switch_back below) and re-reading its drift; any
-//	DRIFT-DIRTY, unswitched DRIFT-BRANCH or unreadable checkout is
-//	STOP: main-checkout. Then FinishPreflight per worktree. Every
-//	worktree RUN2 -> NEXT is `cleanup`. Otherwise run 1, which first ends
-//	every open dispatch row as aborted (never a stop), then
-//	stops at STOP: base-mismatch when one worktree records a flowBase
-//	another resolves away from while that one's origin carries it, then
-//	the unfinished-work gate (land.Unfinished per worktree, each
-//	OUTSTANDING: line printed), git rebase origin/<base>
-//	when the base moved (then
-//	the rebased worktree's `lint` list — rebase_lint below). Prints
-//	per worktree its reshape base and the diffstat the commit subjects are written from,
-//	and records the reshape base in the worktree's own git dir
-//	(`git rev-parse --git-path flow-reshape-base`) for `commit`. Its
-//	NEXT names `<worktree>=<impl subject>` only for a worktree whose
-//	implementation commit would not be empty (implPaths below).
-//
-// commit   the reshape per worktree (`git reset --soft <reshape base>`,
-//
-//	the Task-Id trailers it folds carried into the implementation
-//	commit), commitTwo per worktree in the set's order, then the push of
-//	each reshaped branch. A
-//	worktree with nothing on the implementation side takes no
-//	subject; any other without one stops `commit-two`.
-//	Then the --force-with-lease branch push per worktree, in merge
-//	order, since the reshape rewrote the branch's history.
-//
-// land     the --route the operator named, else STOP: landing-route
-//
-//	(merge and push: the --force-with-lease branch push then
-//	`push origin HEAD:<base>` per worktree in merge order, one re-sync
-//	and retry after a rejection; pull request: the branch push and
-//	`gh pr create --fill`, or that worktree's --pr-url when there is
-//	no usable gh; manual: the branch push) and the IN_PROGRESS write.
-//	It does not call `cleanup`: the self-review pass runs after land.
-//
-// cleanup  run 2: verify the merge (merged when gh reports the recorded PR
-//
-//	MERGED or `merge-base --is-ancestor` holds), `flow change save` in the
-//	canonical worktree, gitops.RemoveChangeWorktrees
-//	per repository, the workspace `remove` row, the
-//	FINISHED write (clearing every worktree no longer on disk) and
-//	gitops.RefreshMainCheckout per repository (onto origin/HEAD's branch,
-//	or onto a worktree's resolved base when the main checkout has that
-//	base checked out).
-//
-// Prints the guards' own lines, one verdict line per step of its own, and
-// ends on exactly one machine-readable line:
-//
-//	NEXT: <what the parent does next>          exit 0
-//	STOP: <kind> — <what the parent does>      exit 1
-//	JIRA: transition <KEY> to <status>         before NEXT, when an issue is linked
-//
-// Exit 0 the subcommand ran to its end; 1 a stop — a guard verdict, a
-// refusal or a failed git step needs the parent or the operator, and the
-// stage mark open at that point is closed `stopped` (`not-run-2` where
-// run 2's contract names it), its end carrying
-// `-reason "STOP: <kind>"`; 2 usage or the state record cannot be read.
-//
-// Every guard below runs in process (core.Nested), recorded as its own guard
-// run. The process moves to `/` once its arguments are resolved, so it never
-// holds a worktree it removes; every sub-guard runs in `/` too.
+// integrateChange runs every guard below in process (core.Nested), each recorded
+// as its own guard run. It and every sub-guard run in `/`, so none holds a
+// worktree it removes.
 func integrateChange(args []string, env core.Env, stdout, stderr io.Writer) int {
 	c := &ic{env: env, stdout: stdout, stderr: stderr, prog: "integrate-change", stopOutcome: "stopped",
 		bases: map[int]string{}, rb: map[int]string{}, squashed: map[int][]string{}}
@@ -241,7 +193,7 @@ func (c *ic) parse(args []string) error {
 	return nil
 }
 
-// icPairArg is the bash's `?*=?*`: an `=` with a character either side.
+// icPairArg: an `=` with a character either side.
 func icPairArg(s string) bool {
 	for j := 1; j < len(s)-1; j++ {
 		if s[j] == '=' {
@@ -251,7 +203,7 @@ func icPairArg(s string) bool {
 	return false
 }
 
-// changeNamePlain is the bash's `case "$NAME" in *[!a-z0-9._-]*|-*|”)`.
+// changeNamePlain: non-empty, only a-z, 0-9, `.`, `_` and `-`, not starting with `-`.
 func changeNamePlain(n string) bool {
 	if n == "" || n[0] == '-' {
 		return false
@@ -284,7 +236,7 @@ func icPhys(dir, p string) (string, bool) {
 }
 
 // run is a run-to-completion child process through env.Exec: name found
-// over env's PATH (127, bash's "command not found", when it is not), run
+// over env's PATH (127, as a shell reports it, when it is not), run
 // in dir with the child environment. Its stderr is
 // returned, not passed through; see out and pass.
 func (c *ic) run(dir, name string, args ...string) core.Result {
@@ -614,7 +566,7 @@ func (c *ic) mergeOrder() {
 	}
 }
 
-// baseOf: c.base the worktree's base branch, resolve-base-branch.sh's
+// baseOf: c.base the worktree's base branch, the resolve-base-branch guard's
 // answer.
 func (c *ic) baseOf(i int) error {
 	var rc int
@@ -703,18 +655,10 @@ func (c *ic) writeState(state string, keep []string, pr string) bool {
 	return rc == 0
 }
 
-// rebaseLint: a textually clean rebase can still break the build — one
-// dropped a Go import no exit code caught (KAN-900) — so the rebased tree
-// runs its project's `lint` list (run-verify-list) with its workspace's
-// variables (prepare-workspace). A failure of either stops with the list's report above the stop
-// line; a project declaring no list (exit 3) has nothing to run. A passing
-// list that rewrote tracked files (a formatter pre-step) stops too: the
-// rewrite would otherwise ride into the reshape unreviewed or be left
-// behind a push. What the list rewrote is the tracked diff's change across
-// it, never the diff itself: the rebase sets the planning paths aside and
-// restores them, so an uncommitted narrative edit is already there
-// (kan-1010's self-review). The prefix leads the stop text — land passes
-// what it already pushed.
+// rebaseLint runs the rebased tree's `lint` list, since a textually clean rebase
+// can still break the build. A failure stops, and so does a list that rewrote
+// tracked files (compare the diff before and after: the tree may already be
+// edited). No list (exit 3) is nothing to run. prefix leads the stop text.
 func (c *ic) rebaseLint(w, prefix string) error {
 	before, _ := c.git("-C", w, "diff", "--no-renames", "HEAD")
 	env := c.env

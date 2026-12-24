@@ -1,10 +1,7 @@
 // @vitest-environment jsdom
-// A stage run's row names what its own dispatches did, each with its model and
-// effort, and leads with its stage only when its session runs more than one;
-// its outcome is the last dispatch's in plain words; its cost splits agents +
-// main session on hover; two or more own dispatches open beneath it in time
-// order, one is the row itself, and a dispatch's tail from an earlier run is
-// never a row of its own.
+// A stage run's row names its own dispatches with model and effort, leading with its stage only when the session runs more than one.
+// Outcome is the last dispatch's; cost splits agents + main session on hover.
+// Two or more own dispatches open beneath it in time order, one is the row itself, and an earlier run's tail is never its own row.
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";

@@ -27,25 +27,11 @@ func LocaleSort(env Env, lines []string, unique bool) ([]string, error) {
 	return crSortSep(env, lines, "\n")
 }
 
-// Sanitize is sanitize_display: every C0 byte but the newline that ends a
-// line, DEL and backslash rendered visibly; bytes 0x80-0xFF pass through.
-//
-// A line an operator reads and acts on can carry text from outside the
-// guard printing it — git output, a path, a `.flow/project.yaml` value — and a
-// control byte in it can rewrite what the terminal shows (`\r\033[2K` clears
-// the line). ESCAPED, NOT STRIPPED: stripping silently rewrites a name, so
-// the operator is sent to something that does not exist.
-//
-// THE ENCODING IS INJECTIVE, which is why `\` is escaped alongside the
-// controls: otherwise a name containing the four literal characters `\x1b`
-// and a name containing a real ESC byte print identically.
-//
-// C0 AND DEL, AND NOTHING ABOVE 0x7F. Bytes 0x80-0xFF are the lead and
-// continuation bytes of ordinary UTF-8, so a bucket named `café-bücket` is
-// reported by its real name; a UTF-8 terminal acts on none of them, so
-// escaping them would mangle every non-ASCII report and buy nothing. The bash
-// guard needed a non-exported `LC_ALL=C` prefix to make that byte test hold;
-// a byte loop has no locale to pin.
+// Sanitize renders every C0 byte but the line-ending newline, DEL and
+// backslash visibly, since a control byte in quoted text can rewrite what the
+// terminal shows. Escaped, not stripped, so a name stays findable; `\` is
+// escaped too, keeping the encoding injective. Bytes 0x80-0xFF pass through,
+// so UTF-8 names print as they are.
 func Sanitize(s string) string {
 	var b strings.Builder
 	for i := 0; i < len(s); i++ {

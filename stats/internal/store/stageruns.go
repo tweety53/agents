@@ -17,50 +17,25 @@ import (
 // no stage run exists for the given id.
 var ErrStageRunNotFound = errors.New("store: stage run not found")
 
-// ErrNilMetricsPatch is returned by MergeMetrics when patch is nil. A nil
-// json.RawMessage marshals to SQL NULL, and jsonb_deep_merge(a, NULL)
-// returns NULL, which the metrics column's NOT NULL constraint would then
-// reject -- a caller mistake surfaced as a raw Postgres error rather than
-// a typed one. No current caller passes a nil patch, but MergeMetrics
-// refuses it explicitly rather than leaving that guarantee to chance.
+// ErrNilMetricsPatch is returned by MergeMetrics for a nil patch, which would
+// become SQL NULL and violate metrics' NOT NULL constraint.
 var ErrNilMetricsPatch = errors.New("store: metrics patch must not be nil")
 
-// ErrTooManyAttemptCollisions is returned by BeginStage when it could not
-// allocate an attempt number after retrying past every concurrent
-// collision it was willing to absorb. It signals contention so extreme
-// that the caller, not the store, should decide what to do next -- it is
-// never returned for an ordinary single collision, which BeginStage
-// resolves itself by retrying.
+// ErrTooManyAttemptCollisions is returned by BeginStage when retries are
+// exhausted, never for an ordinary single collision.
 var ErrTooManyAttemptCollisions = errors.New("store: too many concurrent attempt collisions allocating a stage run")
 
-// ErrStageRunAlreadyClosed is returned by EndStage when the row exists but
-// is already closed -- distinct from ErrStageRunNotFound, which means no
-// row exists at all. design.md's end-mark-cannot-resurrect: a run a
-// supersede has already closed must not be reopened, or have its outcome
-// replaced, by a late end mark that resolved the row before the supersede
-// landed.
+// ErrStageRunAlreadyClosed is returned by EndStage for an existing closed row: a
+// late end mark never reopens a run or replaces its outcome.
 var ErrStageRunAlreadyClosed = errors.New("store: stage run already closed")
 
-// stageRunsAttemptConstraint is the name given, explicitly, to the
-// UNIQUE (change_id, command, stage, attempt) constraint in
-// 0001_schema.sql. BeginStage checks for this exact constraint name
-// rather than any unique-violation, so it never mistakes an unrelated
-// conflict (for example on the stage_runs_repo_root_fk foreign key, which
-// pgx also reports through the same error type) for the attempt race it
-// knows how to retry.
+// stageRunsAttemptConstraint names UNIQUE (change_id, command, stage, attempt),
+// so BeginStage retries only the attempt race, never another violation such as
+// stage_runs_repo_root_fk.
 const stageRunsAttemptConstraint = "stage_runs_attempt_key"
 
-// maxAttemptRetries bounds how many times BeginStage retries after losing
-// an attempt-number race before giving up with
-// ErrTooManyAttemptCollisions. It is set well above
-// TestConcurrentBeginStageDoesNotCollide's 30 concurrent writers -- every
-// one of those 30 can lose a race at most once each (the 31st write to
-// land always succeeds, since only one writer can still be contending once
-// 29 have already committed their distinct attempt numbers), so 30 writers
-// need at most 29 retries in the worst case. This bound leaves real margin
-// above that worst case rather than sitting exactly on it, so raising the
-// test's concurrency slightly does not require raising this constant in
-// lockstep.
+// maxAttemptRetries bounds BeginStage's retries: N concurrent writers need at
+// most N-1, and this is well above TestConcurrentBeginStageDoesNotCollide's 30.
 const maxAttemptRetries = 100
 
 // SupersededRun identifies one still-open stage run a begin mark closed
@@ -75,18 +50,9 @@ type SupersededRun struct {
 	Attempt int
 }
 
-// stageRunSupersedeLockNamespace is the first key of the two-argument
-// pg_advisory_xact_lock(key1, key2) insertStageRunAndSupersede takes to
-// serialise concurrent begins for one session token. Its only requirement,
-// like migrationsLockKey's (migrations.go), is to be a value this package
-// has chosen for this one purpose -- unlike migrationsLockKey, though,
-// this lock uses the two-argument form specifically so that requirement
-// is enforced by Postgres itself rather than by convention: a
-// two-argument advisory lock's (key1, key2) pair lives in a keyspace
-// Postgres never compares against a single-argument lock's key, so this
-// value cannot collide with migrationsLockKey, or with any other
-// single-bigint key this database ever takes, regardless of what either
-// value is (fix round 5, finding F17).
+// stageRunSupersedeLockNamespace is the first key of the two-argument advisory
+// lock serialising begins per session token. The two-argument keyspace can never
+// collide with single-bigint keys such as migrationsLockKey.
 const stageRunSupersedeLockNamespace = 185_004
 
 // StageRun is one recorded attempt at one stage of one command, for one
@@ -100,22 +66,15 @@ type StageRun struct {
 	ChangeID int64
 	RepoRoot *string
 	Harness  string
-	// ChangeName and ProjectKey are the owning change's public identity,
-	// read back by QueryStageRuns through its changes join.
-	// ProjectKey is the shared projectKeyExpr the allowlist's "project_key"
-	// filter entry maps too, so a run of no change reports its own
-	// project. Both are nil from any read that does not join changes --
-	// GetStageRun today -- and ChangeName from a run of no change.
+	// ChangeName and ProjectKey are the owning change's identity, read by
+	// QueryStageRuns through its changes join; a run of no change still reports its
+	// project. Both are nil from reads that do not join (GetStageRun).
 	ChangeName *string
 	ProjectKey *string
 	SessionID  *string
-	// SessionToken is the literal, unique correlator `stage begin` wrote
-	// -- present whenever SessionID is not yet resolved,
-	// and left in place, unused, once binding has happened, since binding
-	// is one-way (design.md's kan-172 "unbinding never happens"). A nil
-	// value means this run predates the sessionToken column (the store's own
-	// no-backfill rows) or, in principle, was marked by a harness build
-	// that never sent one.
+	// SessionToken is the unique correlator `stage begin` wrote, kept after SessionID
+	// binds (binding is one-way). Nil means the run predates the column or the
+	// harness sent none.
 	SessionToken *string
 	Command      string
 	Stage        string
@@ -164,26 +123,10 @@ type BeginStageInput struct {
 	RequestN *int
 }
 
-// BeginStage records the start of one stage run and allocates its attempt
-// number for the (change, command, stage) triple, so that a fix re-run is
-// recorded as a new attempt rather than overwriting the one before it. It
-// also closes every still-open run sharing this call's own session token
-// and request that started no later than the new one, recording that run's outcome as
-// "superseded" -- the only caller-visible surface of design.md's
-// begin-supersedes-open-runs decision; insertStageRunAndSupersede's own
-// doc comment carries the reasoning for why and how, not repeated here.
-//
-// The change lookup and the attempt allocation both happen inside one
-// INSERT ... SELECT statement -- there is no separate read of the current
-// maximum attempt followed by a gated insert. Two concurrent callers for
-// the same triple can still both compute the same next attempt before
-// either commits; when that happens, the loser's insert collides with
-// stage_runs' UNIQUE (change_id, command, stage, attempt) constraint, and
-// BeginStage retries -- recomputing the maximum from what is now committed
-// -- rather than the caller ever observing a torn or duplicated attempt
-// number. This is the same shape changes.go already uses for the project
-// bootstrap: let the database detect the race and report it as a typed,
-// retryable condition, instead of a client-side check-then-act.
+// BeginStage records a stage run's start, allocating its attempt for (change,
+// command, stage) so a re-run never overwrites, and marks as "superseded" the
+// open runs of its session token and request. The attempt is computed inside one
+// INSERT ... SELECT; a concurrent collision on the unique constraint is retried.
 func (s *Store) BeginStage(ctx context.Context, in BeginStageInput) (StageRun, error) {
 	for range maxAttemptRetries {
 		run, err := s.insertStageRunAndSupersede(ctx, in)
@@ -201,110 +144,25 @@ func (s *Store) BeginStage(ctx context.Context, in BeginStageInput) (StageRun, e
 	return StageRun{}, fmt.Errorf("%w: %s/%s %s/%s", ErrTooManyAttemptCollisions, in.ProjectKey, in.ChangeName, in.Command, in.Stage)
 }
 
-// insertStageRunAndSupersede inserts one stage run and closes what its
-// begin mark supersedes, as one transaction: either both effects land or
-// neither does (design.md's begin-supersedes-open-runs). A separate call
-// after the insert would leave a gap in which a crash or a lost
-// connection closes the insert without the supersede, or the reverse --
-// either way leaving the session with two runs open, the exact state
-// this rule exists to eliminate. The insert's own retry loop (BeginStage)
-// still works unchanged: a losing attempt's transaction rolls back on
-// the unique-violation error before Commit is ever called, so a retried
-// insertStageRunAndSupersede call starts the whole transaction,
-// supersede included, fresh.
+// insertStageRunAndSupersede inserts one run and closes what it supersedes in one
+// transaction. session_id is the caller's, else one already bound to the token.
+// Supersede rules:
+//   - Match on session_token, never session_id (bound later, often NULL); a NULL
+//     token matches and closes nothing.
+//   - Close only runs started no later than this one (a late mark must not close
+//     the live stage), with the same request, or both none.
+//   - A run whose request has ended is closed too, ending at the earlier of that
+//     end and this begin, never before its start. Runs with no request or an
+//     open one are untouched; a request's end alone closes nothing.
+//   - Otherwise ended_at is this run's started_at; outcome is "superseded", not
+//     "abandoned", which means a silent session.
 //
-// The insert's session_id is computed inside the same INSERT ... SELECT
-// as the attempt number: the caller-supplied SessionID ($5) wins when
-// given, otherwise this looks for a session already bound to the same
-// session_token by an earlier run -- one run's own token is shared, unchanged,
-// by every mark that run makes (design.md's "one token per session, not
-// one per mark"), so a second or later mark for a run whose token the
-// harvester has already resolved gets its session_id at insert time and
-// never enters the unresolved-session-token pool at all. A session_token
-// of NULL naturally matches no row in the subquery, so no separate NULL
-// guard is needed.
-//
-// The supersede UPDATE that follows closes every still-open run sharing
-// this run's own session_token that started no later than it. It matches
-// on session_token, never session_id: a session's marks are sequential,
-// so a begin is proof that whatever that session had open before it is
-// over, and session_id is bound after the fact -- routinely
-// NULL at begin time, so matching on it would silently do nothing on
-// exactly the marks that need this rule. As with the insert's own
-// subquery above, a NULL session_token matches no row through SQL's `=`,
-// so a run recorded without one is never touched, and a begin mark
-// carrying no token closes nothing either. A run of the session's token is
-// closed only when it carries this begin's own /flow-interactive request, or
-// both carry none: two executors in flight on one change work different
-// requests, and one's begin is no proof the other's stage is over.
-// A run of the token whose request has already ended is closed too, whatever
-// this begin's request: the session has moved on to a new stage, so that
-// run's end mark was dropped, and the request's end is the latest instant
-// it can have run to. It ends at the earlier of the request's end and this
-// begin (never before its own start). A request's end itself closes nothing:
-// a stage's own end mark may still follow it. A run with no
-// request is not touched by that rule, and neither is one of an open request.
-//
-// ended_at is set to this run's own started_at, not now(): it is the
-// truthful boundary (the superseded stage ended no later than the moment
-// this one began) and it leaves the two windows non-overlapping, unlike
-// SweepAbandoned's now() fallback, which is the sweeper's best guess at a
-// stale run's end rather than a known instant.
-//
-// The started_at <= guard exists for a begin mark that reaches the store
-// later than it was first issued: it carries its original, older start
-// instant, and without the guard it would close a run that
-// genuinely started after it -- the live stage the session is actually
-// in, the same class of damage this rule exists to stop.
-//
-// The outcome is "superseded", not "abandoned": abandoned means the
-// daemon closed a run because its session went silent, and folding a
-// dropped end mark into that outcome would corrupt a caller's count of
-// genuinely silent runs. A superseded run is neither rework nor silence --
-// its own next mark is exactly what discovered it was still open.
-//
-// Atomicity is not serialisability (design.md's
-// supersede-serialised-per-session): under READ COMMITTED, the pool's
-// default, two of these transactions racing for the same session token
-// can each fail to see the other's still-uncommitted insert when their
-// own supersede UPDATE runs, so neither closes the other and both stay
-// open -- two sessions' executors beginning at once on one token produce
-// exactly this. The first statement this
-// transaction runs, when the mark carries a token, is
-// pg_advisory_xact_lock(stageRunSupersedeLockNamespace, hashtext(token)):
-// every begin for one session token is thereby fully serialised against
-// every other, so the second to acquire the lock always sees the first's
-// already-committed row. The lock is transaction-scoped, so it releases
-// on commit or rollback with no unlock call to forget -- unlike
-// migrations.go's pg_advisory_lock, which is session-scoped and
-// explicitly unlocked, because that lock spans more than one statement
-// across the whole migration run. A mark with no token supersedes nothing
-// and has nothing to serialise against, so it takes no lock and never
-// queues behind an unrelated session's.
-//
-// The two-argument form, not pg_advisory_xact_lock(hashtext(token))
-// alone, is deliberate (fix round 5, finding F17): Postgres keeps a
-// two-argument advisory lock's (key1, key2) pair in a keyspace entirely
-// separate from a single-argument lock's key, never comparing one form
-// against the other. migrations.go's pg_advisory_lock(migrationsLockKey)
-// takes a single-bigint key in that other keyspace; using the
-// single-argument form here with an arbitrary hashtext(token) key could
-// in principle land on that same key (or any other single-bigint key this
-// database ever takes) by chance collision. The two-argument form, keyed
-// on stageRunSupersedeLockNamespace, makes the collision impossible
-// outright rather than merely unlikely.
+// Under READ COMMITTED racing begins miss each other's inserts, so the first
+// statement takes a transaction-scoped two-argument advisory lock on the token
+// (stageRunSupersedeLockNamespace, so it cannot collide with other lock keys).
 func (s *Store) insertStageRunAndSupersede(ctx context.Context, in BeginStageInput) (StageRun, error) {
-	// An empty-string token is not a token: normalise it to NULL up front,
-	// so the lock guard below and the supersede UPDATE's own
-	// session_token = $1 match can never disagree about what counts as one
-	// (fix round 5, finding F16). SQL `=` matches '' against another
-	// empty-string row same as any other value, so a caller passing a
-	// non-nil empty string -- taking the lock guard's *in.SessionToken !=
-	// "" branch below to skip the lock while the UPDATE still matched --
-	// would supersede unserialised, exactly the race the lock exists to
-	// close. No shipped path can do this today
-	// (validateSessionTokenShape rejects "" on the HTTP path), but the store carries no such invariant of its own, so it is
-	// enforced here rather than trusted to every caller.
+	// Normalise "" to NULL: otherwise the lock would be skipped while the supersede
+	// UPDATE still matched other empty tokens, unserialised.
 	if in.SessionToken != nil && *in.SessionToken == "" {
 		in.SessionToken = nil
 	}
@@ -320,12 +178,8 @@ func (s *Store) insertStageRunAndSupersede(ctx context.Context, in BeginStageInp
 	if err != nil {
 		return StageRun{}, err
 	}
-	// Rollback after a successful Commit is a documented no-op in pgx; its
-	// error carries nothing actionable here, so it is discarded explicitly
-	// rather than checked -- the same pattern CommitHarvestBatch
-	// (harvest.go) already uses. It is also what discards the insert's
-	// tentative row on any error path below Commit, including a lost
-	// attempt-number race.
+	// The deferred rollback discards the tentative row on any error path, a lost
+	// attempt race included; after Commit it is a no-op.
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	if in.SessionToken != nil {
@@ -368,13 +222,8 @@ func (s *Store) insertStageRunAndSupersede(ctx context.Context, in BeginStageInp
 		return StageRun{}, err
 	}
 
-	// The UPDATE's RETURNING clause reports exactly which open rows it
-	// closed: a supersession is a marking slip -- this session
-	// opened a stage while an earlier one of its own was still open -- and
-	// handing the closed runs back is what lets the daemon warn at write
-	// time instead of leaving superseded rows for a deferred pass to
-	// explain. Rows are collected and closed before Commit, as pgx
-	// requires of a transaction that still holds an open rows handle.
+	// RETURNING hands back the closed runs so the daemon can warn at write time.
+	// Rows must be drained and closed before Commit.
 	rows, err := tx.Query(ctx, `
 		UPDATE stage_runs sr
 		SET ended_at = CASE WHEN sr.request_n IS NOT DISTINCT FROM $4 THEN $2
@@ -428,24 +277,10 @@ func isUniqueViolation(err error, constraint string) bool {
 	return constraint == "" || pgErr.ConstraintName == constraint
 }
 
-// EndStage records the end of a stage run: its end instant and outcome.
-// Metrics are not touched here -- MergeMetrics is the only path that writes
-// them, whether called before or after EndStage, so the harvester's token
-// keys and this call's outcome keys never race to overwrite each other.
-//
-// The UPDATE only ever touches a row that is still open, per design.md's
-// end-mark-cannot-resurrect: a run insertStageRunAndSupersede has already
-// closed -- or that an earlier EndStage call already closed -- must not be
-// reopened, or have its outcome silently replaced, by a call that
-// resolved the row before that close landed. A row matching stageRunID
-// that is already closed is a distinct condition from no such row
-// existing at all, so when the guarded UPDATE affects nothing, a
-// follow-up read (run only on that path, never on the ordinary success
-// path) tells the two apart: ErrStageRunAlreadyClosed for a row that
-// exists but is closed, ErrStageRunNotFound for no row at all.
-// ApplyEndStageMark (internal/api) translates the former into the
-// definitive refusal it already returns for the latter's own caller-facing
-// case, ErrNoOpenStageRun.
+// EndStage records a run's end and outcome; only MergeMetrics writes metrics.
+// It updates open rows only, so a closed run is never reopened or re-outcomed.
+// When nothing is updated a follow-up read distinguishes
+// ErrStageRunAlreadyClosed from ErrStageRunNotFound.
 func (s *Store) EndStage(ctx context.Context, stageRunID int64, endedAt time.Time, outcome string) error {
 	tag, err := s.pool.Exec(ctx, `
 		UPDATE stage_runs SET ended_at = $2, outcome = $3 WHERE id = $1 AND ended_at IS NULL
@@ -466,38 +301,11 @@ func (s *Store) EndStage(ctx context.Context, stageRunID int64, endedAt time.Tim
 	return nil
 }
 
-// MergeMetrics merges patch into a stage run's metrics bag and never
-// replaces it. The merge is recursive (jsonb_deep_merge, defined in
-// 0001_schema.sql), not a top-level JSONB concatenation: the bag is
-// nested -- every token figure lives under one "tokens" object -- so a
-// shallow `metrics || patch` would replace "tokens" wholesale on any write
-// that touches it, discarding sibling keys an earlier, unrelated write
-// already recorded there. With the recursive merge, a key already stored
-// but absent from patch is left untouched at every level, not just the
-// top one, and a key present in both -- at any depth -- takes patch's
-// value; only a non-object value ever replaces what was there. This is how
-// the harvester's token keys and a stage-end mark's outcome keys, or two
-// separate token sub-keys written by different calls, coexist in the same
-// bag without either call erasing what the other wrote. The merge runs as
-// one atomic UPDATE, so no caller has to read the bag first to avoid
-// clobbering a sibling it doesn't know about -- doing so in Go would
-// reintroduce the same lost-update race BeginStage's attempt allocation
-// was written to avoid.
-//
-// An explicit JSON null in patch overwrites the key with null rather than
-// deleting it -- null is a non-object value, so it follows the same
-// replace rule as any other scalar. This is deliberately not RFC 7396
-// JSON Merge Patch semantics, where null means "delete this key": there is
-// no delete operation here at all, only merge. Returns ErrNilMetricsPatch
-// if patch itself is nil (Go nil, not the JSON literal null).
-//
-// Unlike EndStage, this UPDATE carries no `ended_at IS NULL` guard, and
-// that omission is deliberate rather than an oversight matching EndStage's:
-// a metrics patch is additive telemetry about work that really happened,
-// so landing it on a run that has since closed -- superseded or otherwise
-// -- still records the truth, where refusing it would discard measured
-// usage for no benefit. Only the fields that say whether a run's window is
-// open (ended_at, outcome) need the guard; a run's metrics never do.
+// MergeMetrics merges patch into a run's metrics with jsonb_deep_merge, one
+// atomic UPDATE: sibling keys at every depth survive, and patch wins on shared
+// keys. A JSON null overwrites rather than deletes (not RFC 7396). A nil patch is
+// ErrNilMetricsPatch. No `ended_at IS NULL` guard, deliberately: late telemetry
+// about a closed run is still true.
 func (s *Store) MergeMetrics(ctx context.Context, stageRunID int64, patch json.RawMessage) error {
 	if patch == nil {
 		return ErrNilMetricsPatch
@@ -544,12 +352,9 @@ func (s *Store) GetStageRun(ctx context.Context, id int64) (StageRun, error) {
 	return run, nil
 }
 
-// QueryStageRuns returns the page of stage runs matching f, ordered by
-// start time then id (descending when f.Newest), with the total count of matching rows (ignoring f's
-// page). Each run is joined to its owning change, so ChangeName and
-// ProjectKey resolve against that join. The count and the page are read in
-// one transaction (queryTxOptions) so total agrees with the page; an
-// unpaged query (Limit 0) skips the count, its total being the rows read.
+// QueryStageRuns returns the page matching f, ordered by start then id
+// (descending when f.Newest), with the total matching count, read in one
+// transaction. An unpaged query (Limit 0) skips the count.
 func (s *Store) QueryStageRuns(ctx context.Context, f StageRunFilter) ([]StageRun, int, error) {
 	where, args := f.where()
 
@@ -603,20 +408,10 @@ func (s *Store) QueryStageRuns(ctx context.Context, f StageRunFilter) ([]StageRu
 	return out, total, nil
 }
 
-// StageCompleted reports whether any stage run of the named stage for the
-// (projectKey, change) pair has ended with the completed outcome. The
-// self-review bundle reads it to tell a records-source loss from a panel
-// that never ran: a change whose review-panel stage demonstrably completed
-// while the store holds no dispatch rows for it has lost those rows, not
-// skipped its panel. The outcome value is stages.OutcomeCompleted,
-// the same constant `flow stage end` writes -- one spelling, or a writer
-// and a reader could drift apart and silence this predicate (F5).
-//
-// An unknown (projectKey, change) pair is (false, nil), not
-// ErrChangeNotFound: no stage run of any stage can have completed for a
-// change the store has never heard of, so false is the honest answer and
-// the bundle's caller treats every change alike. A real read failure is
-// wrapped and returned.
+// StageCompleted reports whether any run of stage for the change ended completed;
+// the self-review bundle uses it to tell lost records from a panel that never
+// ran. It must match stages.OutcomeCompleted, which `flow stage end` writes. An
+// unknown change is (false, nil).
 func (s *Store) StageCompleted(ctx context.Context, projectKey, change, stage string) (bool, error) {
 	var completed bool
 	err := s.pool.QueryRow(ctx, `
@@ -633,22 +428,11 @@ func (s *Store) StageCompleted(ctx context.Context, projectKey, change, stage st
 	return completed, nil
 }
 
-// SweepAbandoned closes every stage run that is still open (no end mark)
-// and whose change has gone silent: the latest of the run's own started_at,
-// every other stage run of the same change's started_at and ended_at, and
-// the change's dispatches' started_at and ended_at is before silentBefore.
-// A stage that began long ago but whose change is still dispatching
-// subagents or starting and ending sibling stages is live and is left open.
-// A run with no change has no activity to consult and falls back to its own
-// started_at. It sets outcome to "abandoned" and ended_at to the earliest
-// start of another stage run of the same change that began after this one --
-// the stage ended no later than that -- or, when none did, to now; it
-// returns how many rows it closed. Ending at now regardless overlapped the
-// change's later stages (kan-1024's self-review).
-//
-// An abandoned stage is a statistic worth having, not an error to
-// suppress: the outcome column records it exactly like any other outcome,
-// available to whichever aggregation later wants to read it.
+// SweepAbandoned marks "abandoned" every open run whose change has been silent
+// since silentBefore: the run's start and every stage run and dispatch instant of
+// the change are older. It ends at the next later-started run's start, else now,
+// so it does not overlap later stages. A run with no change uses its own start.
+// It returns how many rows it closed.
 func (s *Store) SweepAbandoned(ctx context.Context, silentBefore time.Time) (int64, error) {
 	tag, err := s.pool.Exec(ctx, `
 		UPDATE stage_runs

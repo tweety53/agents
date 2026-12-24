@@ -17,12 +17,9 @@ import (
 	"github.com/tweety53/agents/stats/internal/store"
 )
 
-// StageStore is the store dependency the stage-mark endpoints need,
-// defined here at the consumer per go-interface-design -- exactly the
-// methods stageHandler calls, so a test needs no database. PutChange is
-// part of this surface for exactly one reason: bootstrapping the synthetic
-// change row a mark for an unknown change is stored against (see begin's
-// own doc comment), not for anything else a stage mark does.
+// StageStore is the store dependency the stage-mark endpoints need, defined
+// at the consumer. PutChange is here only to bootstrap the synthetic change
+// row a mark for an unknown change is stored against.
 type StageStore interface {
 	BeginStage(ctx context.Context, in store.BeginStageInput) (store.StageRun, error)
 	EndStage(ctx context.Context, stageRunID int64, endedAt time.Time, outcome string) error
@@ -57,21 +54,19 @@ type stageBeginRequest struct {
 	Harness          string  `json:"harness"`
 	SessionID        *string `json:"sessionId,omitempty"`
 	// SessionToken is the literal, unique correlator `stage begin` wrote into its
-	// own command text (KAN-172, task 1) -- required, exactly as Harness
-	// is, so the daemon always has something a later harvest cycle
-	// (task 2) can look for in a transcript.
+	// own command text, required so a later harvest cycle can find it in a
+	// transcript.
 	SessionToken string `json:"sessionToken"`
 	Command      string `json:"command"`
 	Stage        string `json:"stage"`
 	StartedAt    string `json:"startedAt"`
-	// Request tags the run with the /flow-interactive request it works on
-	// (KAN-1061) -- refused with any other command (ApplyBeginStageMark).
+	// Request tags the run with the /flow-interactive request it works on,
+	// refused with any other command (ApplyBeginStageMark).
 	Request *int `json:"request,omitempty"`
 }
 
 // stageEndRequest is the wire shape POST /api/v1/stages/end accepts. It
-// deliberately carries no numeric stage run id -- see end's own doc
-// comment for why the daemon resolves the open run itself.
+// carries no stage run id: the daemon resolves the open run itself.
 type stageEndRequest struct {
 	ProjectKey string          `json:"projectKey"`
 	ChangeName string          `json:"changeName"`
@@ -94,15 +89,14 @@ type stageEndRequest struct {
 type stageRunResponse struct {
 	StageRunID int64 `json:"stageRunId"`
 	Attempt    int   `json:"attempt"`
-	// Superseded, on a begin success only, names the still-open runs the
-	// begin closed as superseded (KAN-618), so the CLI can warn at write
-	// time; an end never sets it.
+	// Superseded, on a begin success only, names the still-open runs the begin
+	// closed as superseded, so the CLI can warn at write time; an end never sets
+	// it.
 	Superseded []supersededRunJSON `json:"superseded,omitempty"`
 }
 
-// supersededRunJSON is the wire shape of one superseded run KAN-618's
-// begin response carries -- the store's SupersededRun restated for the
-// wire, the way stageBeginRequest restates BeginStageInput.
+// supersededRunJSON is the wire shape of one superseded run of the begin
+// response: the store's SupersededRun restated for the wire.
 type supersededRunJSON struct {
 	ID      int64  `json:"id"`
 	Command string `json:"command"`
@@ -144,21 +138,17 @@ type BeginStageMark struct {
 	RepoRoot         *string
 	Harness          string
 	SessionID        *string
-	// SessionToken is the literal correlator `stage begin` recorded. See
-	// stageBeginRequest.SessionToken's doc comment for what it is and why it is
-	// required; ApplyBeginStageMark validates its shape
-	// (validateSessionTokenShape) before it ever reaches the store.
+	// SessionToken is the literal correlator `stage begin` recorded;
+	// ApplyBeginStageMark validates its shape before it reaches the store.
 	SessionToken string
 	Command      string
 	Stage        string
 	StartedAt    time.Time
-	// Request is the /flow-interactive request the run works on -- see
-	// stageBeginRequest.Request's doc comment.
+	// Request is the /flow-interactive request the run works on.
 	Request *int
 }
 
-// EndStageMark is the typed, transport-agnostic shape of an end mark. See
-// BeginStageMark's doc comment.
+// EndStageMark is the typed, transport-agnostic shape of an end mark.
 type EndStageMark struct {
 	ProjectKey string
 	ChangeName string
@@ -175,40 +165,24 @@ type EndStageMark struct {
 	Request *int
 }
 
-// harvestedHarnesses is the set of harness values whose sessions write a
-// machine-readable transcript for internal/harvest to read -- design.md's
-// "Harvesting" section. The harvester reads both harnesses' transcripts;
-// any other harness degrades honestly.
-//
-// ApplyEndStageMark reads this against the stage run's own recorded
-// Harness -- the value BeginStage stored at `stage begin`, immutable
-// afterwards -- rather than anything an end mark supplies, because an end
-// mark carries no harness at all (see ApplyEndStageMark's own doc comment
-// on this: task 10's post-commit review, finding F1). A field whose only
-// job is honesty about whether a metric was measurable must not be
-// derived from a value the caller can simply omit or re-resolve
-// differently on every call.
+// harvestedHarnesses are the harness values whose transcripts
+// internal/harvest reads. ApplyEndStageMark checks the harness BeginStage
+// recorded on the run, never one from the end mark, which could be omitted or
+// resolve differently on each call.
 var harvestedHarnesses = map[string]bool{
 	"claude-code": true,
 	"antigravity": true,
 }
 
-// stages.SyntheticChangeUpdatedBy marks a change row PutChange creates
-// only to give an otherwise-unknown mark somewhere to attach -- never a
-// value a real `state set` writes, so a record carrying it is immediately
-// recognisable as "nobody ever ran /flow for this", exactly the
-// defect design.md says a mark for an unknown change is worth seeing. It
-// lives in internal/stages, the one package both this daemon-side file and
-// cmd/flow/state.go already import, so the two sides test the same
-// constant rather than two copies of its literal.
+// stages.SyntheticChangeUpdatedBy marks a change row created only to give an
+// otherwise-unknown mark somewhere to attach, never a value a real
+// `state set` writes. It lives in internal/stages so this file and
+// cmd/flow/state.go test the same constant.
 
-// ErrInvalidSessionToken is returned by ApplyBeginStageMark when mark.SessionToken is
-// empty, or contains a shape that a shell would expand before the
-// transcript ever saw it (validateSessionTokenShape). Like ErrUnknownStage, this
-// is a caller mistake, never a store failure: the handler answers 400
-// carrying the reason (never mapStoreError's generic 500 fallback), and
-// internal/client classifies it as ErrStageMarkRejected, never
-// ErrUnavailable.
+// ErrInvalidSessionToken is returned by ApplyBeginStageMark for an empty
+// sessionToken or one holding a shell-substitution shape. A caller mistake:
+// the handler answers 400 with the reason, and internal/client classifies it
+// as ErrStageMarkRejected, never ErrUnavailable.
 var ErrInvalidSessionToken = errors.New("api: invalid sessionToken")
 
 // ErrInvalidMark is returned by ApplyBeginStageMark when the mark's request
@@ -217,33 +191,16 @@ var ErrInvalidSessionToken = errors.New("api: invalid sessionToken")
 // caller mistake, never a store failure: mapped to 400 in both handlers.
 var ErrInvalidMark = errors.New("api: invalid stage mark")
 
-// sessionTokenShellVarPattern matches a "$" immediately followed by a shell
-// variable-name character ($VAR, $HOME, $_x) -- one of the three
-// substitution shapes design.md's "the sessionToken is a literal, never a shell
-// substitution" names. It deliberately does not match bare "$" or "$$"
-// (a PID expansion) on their own: the task names exactly three shapes
-// ("$(", a backtick, and "$" followed by a name), and this is the pattern
-// for the third.
+// sessionTokenShellVarPattern matches "$" followed by a shell variable name.
+// A bare "$" or "$$" is deliberately not matched: the rejected shapes are
+// "$(", a backtick, and "$name".
 var sessionTokenShellVarPattern = regexp.MustCompile(`\$[A-Za-z_]`)
 
-// validateSessionTokenShape rejects a sessionToken that cannot identify anything: one
-// that is empty, or that carries a shell-substitution shape a caller's own
-// shell would expand before the transcript is ever written --
-// cmd/flow/stage.go's runStageBegin runs the identical check, client
-// side, before the store is ever contacted, for the same reason
-// stages.Validate is checked in both places (defence in depth: any HTTP
-// caller, not only the CLI, reaches ApplyBeginStageMark). The two copies
-// are not shared code -- cmd/flow knows only HTTP, never this package
-// (design.md, "Boundaries") -- so a change to one must be mirrored in the
-// other; each has its own test file pinning the same three shapes and the
-// same reasoning in its message.
-//
-// Why each shape is rejected: `tool_use.input.command`, which the
-// harvester later reads a transcript for (KAN-172, task 2), records the
-// command text exactly as it was handed to the tool -- before the shell
-// ever expands it. A sessionToken built from `$(...)`, a backtick, or `$VAR`
-// therefore lands in every calling session's transcript as the identical,
-// unexpanded literal, and discriminates nothing between them.
+// validateSessionTokenShape rejects an empty sessionToken or one with a
+// shell-substitution shape: the transcript records the command text before
+// the shell expands it, so every caller would record the identical literal.
+// cmd/flow/stage.go's runStageBegin runs the identical check (cmd/flow knows
+// only HTTP); a change to one must be mirrored in the other.
 func validateSessionTokenShape(sessionToken string) error {
 	switch {
 	case sessionToken == "":
@@ -364,28 +321,10 @@ func (h *stageHandler) begin(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, stageRunResponse{StageRunID: result.StageRunID, Attempt: result.Attempt, Superseded: supersededRunJSONList(result.Superseded)})
 }
 
-// ApplyBeginStageMark records the start of one stage run against ss.
-//
-// It validates mark.Stage against internal/stages' documented table before
-// touching the store -- defence in depth alongside the CLI's own identical
-// check (cmd/flow/stage.go), since design.md's non-negotiable
-// requirement is that no undocumented stage name is ever recorded, not
-// merely that the CLI happens to be the only caller today.
-//
-// mark.SessionToken is validated the same way, by validateSessionTokenShape: empty, or
-// carrying a shell-substitution shape, is rejected as ErrInvalidSessionToken
-// before the store is ever touched -- again mirroring the CLI's own
-// identical check.
-//
-// A mark for a change the store has never heard of is not dropped: when
-// BeginStage reports store.ErrChangeNotFound, this bootstraps a synthetic
-// change row -- state STARTED, updated by stages.SyntheticChangeUpdatedBy -- and
-// retries once. This is deliberately the same PutChange bootstrap path a
-// genuine `state set` uses for a brand-new project (store.PutChange's own
-// doc comment), so a synthetic row and a real one are indistinguishable to
-// every other query except by UpdatedBy -- exactly what makes "a defect
-// worth seeing in the data" (design.md) visible rather than a special
-// case a reader has to know to look for.
+// ApplyBeginStageMark records the start of one stage run against ss, checking
+// the stage name (internal/stages) and sessionToken shape before the store. A
+// mark for an unknown change bootstraps a synthetic STARTED row
+// (stages.SyntheticChangeUpdatedBy) and retries once; a -request mark does not.
 func ApplyBeginStageMark(ctx context.Context, ss StageStore, logger *slog.Logger, mark BeginStageMark) (StageMarkResult, error) {
 	if err := stages.Validate(stages.Command(mark.Command), mark.Stage); err != nil {
 		return StageMarkResult{}, err
@@ -462,10 +401,8 @@ func ApplyBeginStageMark(ctx context.Context, ss StageStore, logger *slog.Logger
 		return StageMarkResult{}, err
 	}
 	if len(run.SupersededRuns) > 0 && logger != nil {
-		// KAN-618: a supersession is a marking slip -- this session opened
-		// a stage while an earlier one of its own was still open. Warn at
-		// write time so the slip is caught here instead of left for a
-		// deferred pass to explain from superseded rows.
+		// A supersession is a marking slip: this session opened a stage while an
+		// earlier one of its own was still open. Warn at write time.
 		logger.Warn("api: stage begin superseded still-open run(s) of the same session",
 			"project", mark.ProjectKey, "change", mark.ChangeName,
 			"command", mark.Command, "stage", mark.Stage,
@@ -531,58 +468,13 @@ func (h *stageHandler) end(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, stageRunResponse{StageRunID: result.StageRunID, Attempt: result.Attempt})
 }
 
-// ApplyEndStageMark records the end of the currently open stage run
-// matching mark's identity.
+// ApplyEndStageMark records the end of the open stage run matching mark's
+// identity; mark carries no run id and no harness (the run's recorded one
+// decides tokens_available).
 //
-// mark carries no harness -- deliberately. An earlier version of this
-// task (task 10's own first commit) had `stage end` re-resolve
-// $FLOW_HARNESS/-harness itself and send tokens_available: false
-// whenever that value was not "claude-code". Post-commit review (finding
-// F1) found this unsound: nothing ties an end mark's own harness
-// resolution to the harness BeginStage actually recorded for this run, so
-// design.md's own canonical example --
-// `flow stage end --change ... --outcome completed`, no -harness given
-// -- would mark a genuine claude-code run's tokens unavailable the moment
-// $FLOW_HARNESS was unset in the ending shell, producing exactly the
-// false-negative this task exists to prevent: an internally inconsistent
-// row carrying both real, harvested tokens.* figures and a flag claiming
-// they don't exist.
-//
-// The fix is to never ask the end mark at all: this reads openRun.Harness
-// below -- the value recorded once, at `stage begin`, and never
-// afterwards mutated -- and merges tokens_available: false only when that
-// recorded harness is not in harvestedHarnesses. There is therefore no
-// "contradicting harness" case for an end mark to resolve: the row's own
-// history is the only source consulted, and an end mark has no field left
-// that could disagree with it.
-//
-// Unlike EndStage/MergeMetrics in internal/store, this never learns a
-// stage run id from its caller -- design.md's own example (`flow stage
-// end --change ... --outcome completed`) names none either -- so it
-// resolves the run itself: the most recent (highest attempt) stage run
-// for mark's project, change, command and stage that has no end mark yet,
-// via store's own typed query surface (QueryStageRuns), never a query
-// this package assembles itself. See findOpenStageRun's own doc comment
-// for why at most one such run can exist for the triple this resolves
-// against, so "highest attempt, limit 1" never has to arbitrate between
-// two genuinely open candidates.
-//
-// If no such run exists -- already ended by an earlier `stage end`
-// (including a re-run of this exact end), or closed by the sweeper
-// (task 10) as abandoned in the meantime -- this returns ErrNoOpenStageRun,
-// a definitive refusal: retrying the identical end can never make a closed
-// run open again.
-//
-// The same refusal covers a narrower race findOpenStageRun cannot see:
-// its own lookup and the EndStage write below are two separate calls, and
-// a concurrent begin's supersede (store.insertStageRunAndSupersede) can
-// close openRun in the gap between them -- design.md's
-// end-mark-cannot-resurrect. store.EndStage reports that as
-// store.ErrStageRunAlreadyClosed, which is translated into
-// ErrNoOpenStageRun here rather than left to fall through mapStoreError's
-// generic 500: the run this mark was trying to close is, by the time this
-// runs, exactly as unreachable as if findOpenStageRun had found nothing
-// at all.
+// It returns ErrNoOpenStageRun when no run is open: already ended, swept as
+// abandoned, or closed by a concurrent begin's supersede between the lookup
+// and the write (store.ErrStageRunAlreadyClosed). Retrying cannot reopen it.
 func ApplyEndStageMark(ctx context.Context, ss StageStore, mark EndStageMark) (StageMarkResult, error) {
 	if err := stages.Validate(stages.Command(mark.Command), mark.Stage); err != nil {
 		return StageMarkResult{}, err
@@ -642,24 +534,15 @@ func ApplyEndStageMark(ctx context.Context, ss StageStore, mark EndStageMark) (S
 	return StageMarkResult{StageRunID: openRun.ID, Attempt: openRun.Attempt}, nil
 }
 
-// noOpenStageRunErr builds the ErrNoOpenStageRun wrap ApplyEndStageMark
-// returns for both of its two distinct not-found paths -- no run ever
-// found by findOpenStageRun, and one EndStage reports
-// store.ErrStageRunAlreadyClosed for, resolved between the lookup and the
-// write. Both are the same caller-facing refusal, so this is the one
-// place that spells out mark's identity into it (fix round 5, finding
-// F19).
+// noOpenStageRunErr wraps ErrNoOpenStageRun with mark's identity, for both
+// not-found paths of ApplyEndStageMark.
 func noOpenStageRunErr(mark EndStageMark) error {
 	return fmt.Errorf("%w: %s/%s %s/%s", ErrNoOpenStageRun, mark.ProjectKey, mark.ChangeName, mark.Command, mark.Stage)
 }
 
-// withTokensUnavailable adds "tokens_available": false to metrics -- a
-// caller-supplied patch, possibly nil/empty -- as a JSON boolean, never a
-// numeric 0: design.md's absence-is-not-a-value rule applies to this flag
-// exactly as it does to every other metric. The two are merged here, in
-// Go, before either reaches the store, so ApplyEndStageMark still issues
-// at most one MergeMetrics call per end mark, rather than one for the
-// caller's own metrics and a second, separately racing one for this flag.
+// withTokensUnavailable adds "tokens_available": false, a JSON boolean and
+// never 0, to the caller's metrics patch (possibly empty). Merged here so an
+// end mark issues at most one MergeMetrics call.
 func withTokensUnavailable(metrics json.RawMessage) (json.RawMessage, error) {
 	patch := map[string]json.RawMessage{}
 	if len(metrics) > 0 {
@@ -682,63 +565,14 @@ func withTokensUnavailable(metrics json.RawMessage) (json.RawMessage, error) {
 	return out, nil
 }
 
-// findOpenStageRun returns the most recent (highest attempt) stage run
-// matching projectKey/changeName/command/stage with no end mark yet, or
-// nil if none is open.
+// findOpenStageRun returns the highest-attempt open stage run matching the
+// identity, or nil. More than one can be open: a begin retried after a lost
+// response supersedes the earlier attempt, and two sessions of one
+// /flow-interactive change can share a stage.
 //
-// In the ordinary calling pattern -- one `stage begin` per stage per
-// pipeline run, and a fix re-run only starting after the previous
-// attempt's `stage end` has already landed (task 15 wires that sequence
-// into each skill) -- at most one attempt for a given triple is open at
-// once, so "highest attempt, limit 1" is really "the only open one".
-//
-// That invariant is *not* enforced anywhere, though, and it can be broken
-// by exactly one path: BeginStage always allocates a fresh attempt on
-// every call (store/stageruns.go's own doc comment -- it retries on a
-// concurrent *attempt-number* collision, but has no concept of "a begin
-// for this triple is already open" to de-duplicate against). If a live
-// `stage begin` HTTP call times out on the client side *after* the store
-// has already committed the insert -- a real, if narrow, race, the same
-// shape as any "write succeeded, ack lost" timeout -- the CLI reports the
-// outcome unknown, and a re-run of the same begin reaches this same
-// ApplyBeginStageMark, which opens a *second* attempt for the triple,
-// because BeginStage has no way to recognise the first one as "this
-// already happened".
-//
-// When that has occurred, "highest attempt, limit 1" is deterministic and
-// always picks a real, currently-open row -- ORDER BY attempt DESC is a
-// total order over a UNIQUE column, so there is never an ambiguous tie to
-// arbitrate -- and it picks the *newer* attempt, which is the one a
-// `stage end` issued after the re-run is actually describing. It does not
-// pick wrong, and it never blocks or errors because more than one row
-// matched. It does not even need to reconcile the two attempts itself:
-// the re-run's own begin already closed the earlier, now-orphaned one as
-// "superseded" (store.insertStageRunAndSupersede), the instant the second
-// attempt was inserted -- not left open for a sweeper to find later. That
-// still produces one spurious extra attempt in the data -- a
-// statistics-accuracy cost (an inflated attempt/rework count for that
-// stage, caused by network flakiness rather than a genuine re-run), not a
-// correctness hazard: no data is lost, no state moves backwards, and no
-// request ever fails because of it, and the two windows this leaves never
-// overlap for internal/harvest's attribution to arbitrate between
-// (attribute.go's bestWindow doc comment). De-duplicating begin marks (an
-// idempotency key BeginStage could check) would close this remaining gap
-// properly, avoiding the spurious attempt rather than merely superseding
-// it; it is not attempted here -- it needs its own schema and tests, and
-// is a candidate for a future task rather than this one.
-//
-// That invariant breaks for good once two sessions -- two request executors
-// of one /flow-interactive change -- are inside the same stage at once: each
-// begin supersedes only its own token's runs, so both stay open, and
-// "highest attempt" would close the other session's run. A non-empty
-// sessionToken therefore picks the highest open attempt begun under that
-// token first; with no token, or none of its runs open (a caller whose
-// begin carried an explicit -session-token), it falls back to
-// the highest open attempt, as above.
-//
-// A non-nil request narrows every one of those lookups to that
-// /flow-interactive request's runs, so two executors sharing one token never
-// close each other's run; with none of its runs open, nothing is closed.
+// So a non-empty sessionToken picks among that token's open runs first,
+// falling back to any open run when it has none. A non-nil request narrows
+// every lookup to that request's runs; with none open, nothing is closed.
 func findOpenStageRun(ctx context.Context, ss StageStore, projectKey, changeName, command, stage, sessionToken string, request *int) (*store.StageRun, error) {
 	f := store.StageRunFilter{
 		ProjectKey: projectKey,

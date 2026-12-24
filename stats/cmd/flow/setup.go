@@ -1,13 +1,8 @@
 package main
 
-// `flow setup <global|antigravity> [--register-hooks]` — the installer behind setup.sh, which only
-// builds this binary from its own checkout and execs it (FLOW_SETUP_REPO_ROOT names that checkout,
-// FLOW_SETUP_ARGV0 the path setup.sh was invoked as).
-//
-//	./setup.sh global                         # user-level install (~/.claude + ~/.gemini/config)
-//	./setup.sh global --register-hooks        # …and merge Claude Code hook registrations into settings.json
-//	./setup.sh antigravity                    # Antigravity CLI user-level install only (~/.gemini/config)
-//
+// `flow setup <global|antigravity> [--register-hooks]` is the installer behind setup.sh, which only
+// builds this binary and execs it (FLOW_SETUP_REPO_ROOT: its checkout, FLOW_SETUP_ARGV0: its path).
+// global is the user-level install, antigravity the Antigravity CLI half alone.
 // Exit 0 is a complete install; 1 is a refusal (an "ERROR:" line) or a run that skipped a build.
 
 import (
@@ -32,7 +27,7 @@ const (
 	claudeMDEnd   = "<!-- flow:end -->"
 )
 
-// setupDie is a refusal: runSetup prints it as an ERROR line and exits 1, as setup.sh's die did.
+// setupDie is a refusal: runSetup prints it as an ERROR line and exits 1.
 type setupDie string
 
 type installer struct {
@@ -718,14 +713,10 @@ func (s *installer) installHooks(claudeDir string, register bool) {
 	}
 }
 
-// goBuild builds pkg from this checkout's stats/ to dest — cmd/flow-guard-hook, the binary every
-// registration runs directly as `"<dest>" hook <name> || true`, and cmd/flow, the `flow` on PATH
-// that `flow-guard` links to. Each is built only from the main checkout this installer runs in, and every
-// landing there is followed by this reinstall, so it needs no staleness check. The build goes to a
-// pid-named file renamed into place, so nothing execs a half-written binary; GOOS, GOARCH and
-// GOFLAGS are removed, so a cross-compiling shell never installs a foreign binary. A failed build
-// warns with lost, what its absence costs, and leaves any earlier binary; it reports whether dest
-// was built.
+// goBuild builds pkg from this checkout's stats/ to dest; every landing is followed by a reinstall, so it needs
+// no staleness check. It builds to a pid-named file renamed into place, so nothing execs a half-written binary,
+// and removes GOOS, GOARCH and GOFLAGS so a cross-compiling shell never installs a foreign binary. A failed
+// build warns with lost and leaves any earlier binary; it reports whether dest was built.
 func (s *installer) goBuild(dest, pkg, lost string) bool {
 	if _, err := exec.LookPath("go"); err != nil {
 		s.warn("no go on PATH — %s not built, so %s", dest, lost)
@@ -857,11 +848,9 @@ func settingsRoot(b []byte) (map[string]any, error) {
 	return root, nil
 }
 
-// registerHooks merges every registration of hookChecks into the settings file at path, printing
-// one line per registration. A hook entry counts as present when an object under its event names
-// the hook in its "command" (its timeout is set when the registration pins one it lacks); the
-// permission when permissions.allow holds it. Everything else in the file — every foreign key,
-// hook and matcher, every array in its order, every number as written — is kept; object keys are
+// registerHooks merges hookChecks' registrations into the settings file at path, one line printed per
+// registration. An entry is present when its event's object names the hook in "command" (a pinned timeout
+// is added if lacking). Every foreign key, hook, matcher, array order and number is kept; object keys are
 // written sorted. Nothing changed: nothing written.
 func registerHooks(path string, out io.Writer) error {
 	b, err := os.ReadFile(path)

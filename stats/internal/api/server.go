@@ -1,8 +1,6 @@
-// Package api implements flowd's HTTP surface: today, task 4's change
-// endpoints over internal/store; later tasks add the stage-mark and
-// statistics endpoints beside them, through the same Server and the same
-// error mapping. internal/store remains the only package that builds SQL --
-// this package calls typed repository methods and never assembles a query.
+// Package api implements flowd's HTTP surface over internal/store, with one
+// Server and one error mapping. internal/store remains the only package that
+// builds SQL: this package calls typed repository methods.
 package api
 
 import (
@@ -22,60 +20,19 @@ import (
 	"github.com/tweety53/agents/stats/internal/store"
 )
 
-// HTTP server timeouts and the request body cap. This daemon serves a
-// local CLI and a local SPA over loopback only -- never a public API and
-// never a link a stranger's browser could open -- so these are not tuned
-// for internet-facing traffic; they exist as default hygiene
-// (go-api-design, go-security-audit both name an http.Server with no
-// timeouts as a defect regardless of exposure) and to bound a stuck local
-// client, not to defend against a hostile one:
-//   - readHeaderTimeout is the one that matters most even on loopback: a
-//     client that opens a connection and sends its headers one byte at a
-//     time (reproduced with `nc`) would otherwise hold a goroutine and a
-//     connection open indefinitely, with no relation to how fast the
-//     handler itself runs. 5s is generous for a loopback client that is
-//     genuinely trying.
-//   - readTimeout covers the body too, so a PUT with a slow-trickling body
-//     (the case maxRequestBodyBytes alone does not bound) cannot hang
-//     forever either. 10s is enough for even a very large change record
-//     over loopback, with headroom.
-//   - writeTimeout bounds how long a response, including a statistics
-//     aggregation, is allowed to take to write. 30s leans generous on
-//     purpose: task 11's views compute over an arbitrary period and this
-//     is not the place to make that call tight. Go's WriteTimeout covers
-//     handler execution plus the write, not the write alone -- it is
-//     really one shared per-request budget across every route on this
-//     mux, state and stats alike, and it does not return a clean error
-//     status when it fires: the connection is cut mid-write, so the
-//     client sees a truncated body.
-//   - idleTimeout bounds a keep-alive connection sitting idle between
-//     requests, e.g. the SPA's tab left open. 120s matches the
-//     go-api-design example default; there is nothing about this daemon
-//     that argues for shorter.
-//
-// Task 11's decision on the above, made deliberately rather than left to
-// this shared budget by default: GET /api/v1/stats/{view} is wrapped in its
-// own http.TimeoutHandler (statsWriteTimeout, below) rather than trusting
-// writeTimeout alone. writeTimeout's truncated-body failure mode is
-// tolerable for the small, fast state and stage-mark routes it was sized
-// for, but it is the wrong failure mode for an aggregation query: a client
-// cannot tell a truncated JSON body apart from a mid-response network
-// blip, and flow's CLI-facing routes need that distinction. statsWriteTimeout
-// sits comfortably inside writeTimeout so the TimeoutHandler itself always
-// gets to write its own clean response before the shared budget could cut
-// it off too.
+// HTTP server timeouts. readHeaderTimeout stops a client trickling its headers,
+// readTimeout covers a slow body too. writeTimeout is one budget for handler
+// plus write on every route, and on expiry the connection is cut mid-body, so
+// the statistics routes get their own http.TimeoutHandler (statsWriteTimeout),
+// inside writeTimeout, to answer with a clean error instead.
 const (
 	readHeaderTimeout = 5 * time.Second
 	readTimeout       = 10 * time.Second
 	writeTimeout      = 30 * time.Second
 	idleTimeout       = 120 * time.Second
 
-	// statsWriteTimeout bounds a single GET /api/v1/stats/{view} request.
-	// See this const block's own doc comment above for why this route gets
-	// its own timeout instead of sharing writeTimeout's truncate-on-expiry
-	// behaviour. 20s leaves several seconds of headroom under writeTimeout
-	// even accounting for header/body read time already spent before the
-	// handler starts.
+	// statsWriteTimeout bounds a single GET /api/v1/stats/{view} request; it
+	// leaves headroom under writeTimeout.
 	statsWriteTimeout = 20 * time.Second
 
 	// statsTimeoutMessage is the plain-text body http.TimeoutHandler writes,
@@ -84,11 +41,8 @@ const (
 	statsTimeoutMessage = "flowd: statistics query timed out"
 )
 
-// ChangeStore is the store dependency the change endpoints need, defined
-// here at the consumer rather than alongside store.Store, per
-// go-interface-design's "define interfaces at the consumer": exactly the
-// methods changeHandler calls, nothing more, so a fake implementing it for
-// a test needs no database at all.
+// ChangeStore is the store dependency the change endpoints need, defined at
+// the consumer.
 type ChangeStore interface {
 	GetChange(ctx context.Context, projectKey, name string) (store.Change, error)
 	PutChange(ctx context.Context, c store.Change) error
@@ -101,12 +55,8 @@ type ChangeStore interface {
 	// ListChangeHeads backs GET /api/v1/changes/heads: one project's open
 	// changes, or every change under a name prefix, names and states only.
 	ListChangeHeads(ctx context.Context, projectKey, prefix string) ([]store.ChangeHead, error)
-	// projectResolver backs resolveProjectParam (stats.go), which
-	// resolves the heads route's "project" parameter -- the same rule every
-	// stats view applies to its own "project" parameter. Embedded rather than spelling
-	// ProjectKeysByDisplayName's signature out a second time (panel round
-	// 1, F2) -- see StatsStore's own embedding (stats.go) for the same
-	// reasoning.
+	// projectResolver backs resolveProjectParam, which resolves the heads
+	// route's "project" parameter by the same rule every stats view applies.
 	projectResolver
 }
 
@@ -115,26 +65,10 @@ type ChangeStore interface {
 var _ ChangeStore = (*store.Store)(nil)
 
 // DaemonHeader is set, to DaemonHeaderValue, on every response this daemon
-// writes -- success and error alike -- so a caller can tell "flowd
-// answered" apart from "some other process is listening on this port and
-// happened to also return a 409 or a 404".
-//
-// This exists for the CLI: its every verdict rests on telling a genuine
-// store refusal (409) or a genuine not-found (404) apart from the store
-// being unreachable, and both of those status codes are
-// exactly the ones a foreign process on the port is likely to produce by
-// accident -- a generic API gateway's default error page, a stale service
-// left listening after a restart, a test fixture like Python's
-// http.server. Trusting status codes alone made a bare 409 or 404 from
-// anything squatting the port stop the pipeline with no store, and no
-// database, involved at all. The CLI (internal/client) refuses to treat a
-// response as a store answer unless this header is present with this
-// value; see its own doc comment for the client-side half of the contract.
-//
-// The value is a fixed protocol marker, not a full semantic version: this
-// header exists to answer "is this flowd" for the fallback decision, not
-// to support version negotiation between daemon and CLI generations, so it
-// changes only on a deliberate wire-format break, not on every release.
+// writes, errors included. internal/client treats a response as a store answer
+// only with it: a foreign process on the port can easily answer 409 or 404.
+// The value is a fixed protocol marker, not a version: it changes only on a
+// deliberate wire-format break.
 const (
 	DaemonHeader      = "Flow-Daemon"
 	DaemonHeaderValue = "flowd/1"
@@ -217,66 +151,17 @@ type ServerConfig struct {
 	StatsTimeout time.Duration
 }
 
-// apiPathPrefix is the prefix every route this daemon's API owns falls
-// under. It is registered on the mux in its own right (see New, below) so
-// that a request under it which matches none of the specific routes above
-// -- a typo'd path, a retired one, a method the route doesn't support --
-// is answered as an API request (a JSON 404 naming the path) rather than
-// falling through to the SPA route mounted at "/" and being "answered"
-// with index.html. Go's http.ServeMux resolves the most specific
-// registered pattern for a given request, so this prefix loses to every
-// exact route above it and wins over the catch-all "/" ServerConfig.SPA mounts --
-// which is exactly the ordering task 12's "API paths must never be
-// swallowed by that fallback" requirement needs, achieved by mux
-// specificity rather than by handler order or by extra logic in the SPA
-// handler itself, which has no notion of "/api/" at all (see
-// internal/web.Handler's own doc comment).
-//
-// That specificity argument holds only for an ordinarily-escaped path. It
-// does NOT hold for a path containing a percent-encoded slash: Go's
-// enhanced ServeMux (1.22+) matches patterns against r.URL.EscapedPath(),
-// which keeps "%2F"/"%2f" as three literal characters rather than the "/"
-// it decodes to in r.URL.Path. "/api%2Fv1/changes" therefore has no
-// literal "/" where "/api/" needs one to match -- its only real path
-// separators are the leading "/" and the one before "changes" -- so it
-// matches neither the exact route nor this prefix, and falls through to
-// "/", the SPA. rejectEncodedSlash (below), wrapped around the whole mux
-// rather than folded into this one prefix, is what actually closes that
-// gap: it refuses the request before routing sees it at all, so no
-// pattern here needs to account for what a percent-encoded segment
-// separator might mean.
+// apiPathPrefix is the prefix of every API route, registered on the mux so an
+// unmatched request under it is a JSON 404 rather than falling through to the
+// SPA at "/" and being answered with index.html. A percent-encoded slash
+// escapes this prefix; rejectEncodedSlash closes that.
 const apiPathPrefix = "/api/"
 
-// rejectEncodedSlash guards every route this daemon serves -- API and SPA
-// alike -- against a request whose path contains a percent-encoded slash
-// or a percent-encoded percent sign. See apiPathPrefix's own doc comment
-// for the mechanism this closes: such a request can fail to match either
-// an exact API route or the "/api/" catch-all (because ServeMux's pattern
-// matching operates on r.URL.EscapedPath(), which does not decode "%2F"
-// to "/"), and fall through to the SPA route instead -- answered with
-// index.html, HTML with no DaemonHeader, which internal/client's fallback
-// logic reads as "store unreachable" and silently routes around on a
-// perfectly healthy daemon. internal/client.go builds change URLs with
-// url.PathEscape(project) / url.PathEscape(name), and PathEscape encodes a
-// literal "/" as exactly "%2F" -- so a project key or change name
-// containing a slash produces exactly the request this guards against, in
-// ordinary use, not only as a crafted attack.
-//
-// This is enforced by outright refusal, not by re-routing the request to
-// what its decoded path "really means": no path segment this API ever
-// reads -- project key, change name, view name, command, stage -- has any
-// legitimate use for an encoded slash, so refusing it here, once, before
-// any handler sees the request, is preferred over decoding and
-// re-dispatching, which would just relocate the same "whose decoding is
-// authoritative" question instead of removing it. Checking is done
-// against EscapedPath() (what ServeMux itself keys off) for the direct
-// "%2f"/"%2F" case, and against "%25" (a percent-encoded percent sign) to
-// catch a double-encoded slash such as "%252F" -- which, per Go's single
-// decode pass, never becomes a literal "/" in EscapedPath() and so is
-// merely garbled rather than routing-ambiguous, but is refused anyway
-// because there is likewise no legitimate use for an encoded "%" in any
-// path segment this API reads, and it is the only way a client could ever
-// construct a multiply-encoded slash in the first place.
+// rejectEncodedSlash refuses (400), before routing, a path holding "%2F" or
+// "%25". ServeMux matches against EscapedPath(), so "%2F" misses the "/api/"
+// routes and reaches the SPA, which internal/client reads as "store
+// unreachable"; url.PathEscape of a name holding "/" produces exactly that.
+// No path segment this API reads has a use for either.
 func rejectEncodedSlash(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		escaped := strings.ToLower(r.URL.EscapedPath())
@@ -289,21 +174,9 @@ func rejectEncodedSlash(next http.Handler) http.Handler {
 }
 
 // New builds a Server bound to cfg.Addr(), or refuses with a wrapped
-// config.ErrNonLoopbackHost when cfg.Host is not loopback. This validation
-// happens here, before any listener is opened -- New itself never calls
-// net.Listen -- so a non-loopback configuration is a startup error the
-// caller (cmd/flowd's main) can exit on immediately, never a runtime
-// option a request could trip over later.
-//
-// logger may be nil, in which case slog.Default() is used.
-//
-// cs, ss, sts, rs and sets are accepted as five separate interfaces, per
-// go-interface-design (each handler depends on exactly the methods it
-// calls), even though every real caller passes the same *store.Store for
-// all five -- it satisfies ChangeStore, StageStore, StatsStore,
-// RecordStore and SettingsStore alike.
-//
-// sc's zero value builds the API-only mux; see ServerConfig.
+// config.ErrNonLoopbackHost when cfg.Host is not loopback, before any listener
+// is opened. logger may be nil (slog.Default()). sc's zero value builds the
+// API-only mux.
 func New(cfg config.Config, cs ChangeStore, ss StageStore, sts StatsStore, rs RecordStore, logger *slog.Logger, sc ServerConfig) (*Server, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, fmt.Errorf("api: %w", err)
@@ -393,12 +266,8 @@ func New(cfg config.Config, cs ChangeStore, ss StageStore, sts StatsStore, rs Re
 	return &Server{
 		httpServer: &http.Server{
 			Addr: cfg.Addr(),
-			// rejectEncodedSlash sits inside withDaemonHeader (never
-			// outside it): a request it refuses is still a request this
-			// daemon reached and answered, per DaemonHeader's own
-			// contract, and internal/client's fallback decision depends
-			// on that header being present on exactly that class of
-			// response -- a deliberate 400, not an unreachable store.
+			// rejectEncodedSlash sits inside withDaemonHeader: its 400 is still this
+			// daemon's answer, and internal/client needs the header to see that.
 			Handler:           withDaemonHeader(withGzip(rejectEncodedSlash(mux))),
 			ReadHeaderTimeout: readHeaderTimeout,
 			ReadTimeout:       readTimeout,
@@ -439,41 +308,24 @@ func (s *Server) ListenAndServe() error {
 	return s.Serve(ln)
 }
 
-// Shutdown gracefully shuts the server down: requests already in flight
-// are allowed to complete, no new connection is accepted, and Shutdown
-// returns once every in-flight request has finished (or ctx expires
-// first, whichever comes first). The caller closes the store's connection
-// pool only after Shutdown returns, so a request that reaches the store
-// mid-shutdown is never cut off underneath it.
+// Shutdown gracefully shuts the server down, waiting for in-flight requests
+// until ctx expires. The caller closes the store's connection pool only after
+// Shutdown returns.
 func (s *Server) Shutdown(ctx context.Context) error {
 	return s.httpServer.Shutdown(ctx)
 }
 
-// errorResponse is the JSON body every non-2xx response carries. Code is
-// omitted by default -- most callers of writeError have nothing more
-// specific to say than the status and the message -- and set only where a
-// caller needs the *reason* a 400 was raised to be machine-distinguishable
-// from every other 400, not merely human-readable. CodeUndocumentedStage
-// is the one code this daemon defines today; see its own doc comment for
-// why status alone is not enough here, the same lesson DaemonHeader
-// already teaches for a different ambiguity.
+// errorResponse is the JSON body every non-2xx response carries. Code is set
+// only where a caller must tell the reason for a 400 apart from every other.
 type errorResponse struct {
 	Error string `json:"error"`
 	Code  string `json:"code,omitempty"`
 }
 
-// CodeUndocumentedStage is errorResponse.Code's value on the one 400 that
-// internal/client's BeginStage/EndStage must react to differently from
-// every other 400: a stage name internal/stages.Validate rejected. Before
-// this code existed, both methods mapped *any* 400 -- a missing required
-// field, a malformed body, an undocumented stage, anything else this
-// handler might one day reject with 400 -- to the same
-// client.ErrUndocumentedStage, so an operator whose request was rejected
-// for an unrelated reason was told "undocumented stage", a confidently
-// wrong diagnosis. internal/client keeps its own literal copy of this
-// string (client.go's undocumentedStageErrorCode), for the same reason it
-// keeps its own copy of DaemonHeader/DaemonHeaderValue: the CLI's
-// boundary rule is that it knows only HTTP, never this package.
+// CodeUndocumentedStage is the Code of the 400 for a stage name
+// internal/stages.Validate rejected, which internal/client must tell apart
+// from every other 400. internal/client keeps its own literal copy
+// (undocumentedStageErrorCode): the CLI knows only HTTP, never this package.
 const CodeUndocumentedStage = "undocumented_stage"
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -486,55 +338,16 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, errorResponse{Error: msg})
 }
 
-// writeErrorWithCode is writeError plus a machine-readable Code -- see
-// errorResponse.Code's own doc comment for why this exists as a distinct
-// function rather than an optional parameter on writeError: every other
-// call site has nothing more specific to say, and a "" default would be
-// easy to pass by accident where a real code was meant.
+// writeErrorWithCode is writeError plus a machine-readable Code; separate so
+// an empty code cannot be passed by accident.
 func writeErrorWithCode(w http.ResponseWriter, status int, code, msg string) {
 	writeJSON(w, status, errorResponse{Error: msg, Code: code})
 }
 
-// mapStoreError turns a typed store error into the HTTP status and message
-// this daemon reports for it. Every typed error this task's requirements
-// name is covered explicitly; anything else -- an unwrapped driver error,
-// a context cancellation, a bug -- is reported as a generic 500 with no
-// internal detail leaked to the caller, and logged here since nothing else
-// will see it.
-//
-// ErrMonotonicViolation's status (409) is the one this mapping exists to
-// keep distinguishable above all others: the CLI decides "the store
-// answered correctly, report it" versus "the store is unreachable, the
-// outcome is unknown" on exactly whether the response carried this
-// status. A 5xx (ErrTooManyAttemptCollisions, or the unmapped-error
-// default) is deliberately grouped with "unreachable" in that decision --
-// it signals the store could not complete the request, which is the same
-// fact a dead connection signals -- while every 4xx here, monotonic
-// refusal included, signals the store was reached and answered. That is
-// why 409 rather than, say, 503 was chosen for the refusal: it must never
-// share a status class with the failures the CLI reports as unreachable.
-// ErrDeferredNotMinor shares that same status and the same reasoning: a
-// `deferred <reason>` write against a Critical or Important finding is the
-// store having been reached and having correctly refused, never a reason to
-// report the store unreachable and invite a re-run refused identically.
-// ErrWithdrawnReasonMissing (KAN-791) is of that family: a bare `withdrawn`
-// refuses for the same "reached and correctly refused" reason, 409.
-//
-// Every other typed error below gets its own deliberate status rather than
-// folding into a blanket 500, chosen by what kind of failure it actually
-// is:
-//   - 404 Not Found: the named change does not exist (ErrChangeNotFound).
-//   - 400 Bad Request: the caller's request was malformed -- an invalid
-//     state, an unresolvable project bootstrap, a duplicate repository, or
-//     an unrecognised query field or operator. Every one of these is
-//     something a different request would have avoided.
-//   - 422 Unprocessable Entity: the request was well-formed and the named
-//     resource exists, but the data needed to fulfil it is not there
-//     (ErrTokensUnavailable, ErrPricingNotFound) -- distinct from 400
-//     because the caller did nothing wrong.
-//   - 503 Service Unavailable: transient contention inside the store
-//     itself (ErrTooManyAttemptCollisions) that a retry, not a different
-//     request, might resolve.
+// mapStoreError maps a typed store error to status and message; unmapped is a
+// logged 500 with no internal detail. The CLI reads 5xx as store unreachable,
+// so a correct refusal is 409. 404: not found. 400: a different request would
+// avoid it. 422: the data needed is not there. 503: retryable contention.
 func mapStoreError(logger *slog.Logger, action string, err error) (status int, msg string) {
 	switch {
 	case errors.Is(err, store.ErrChangeNotFound):
@@ -556,10 +369,7 @@ func mapStoreError(logger *slog.Logger, action string, err error) (status int, m
 	case errors.Is(err, store.ErrDeferredNotMinor):
 		return http.StatusConflict, err.Error()
 	case errors.Is(err, store.ErrWithdrawnReasonMissing):
-		// KAN-791: a bare `withdrawn` is the same contradiction class as a
-		// bare word -- the store reached and correctly refused
-		// a status the contract forbids -- so 409 here too, never a 5xx a
-		// client would report as the store unreachable.
+		// A bare `withdrawn` is refused by a reached store: 409, never a 5xx.
 		return http.StatusConflict, err.Error()
 	case errors.Is(err, store.ErrSelfReviewFindingInvalid):
 		return http.StatusBadRequest, err.Error()
@@ -584,15 +394,12 @@ func mapStoreError(logger *slog.Logger, action string, err error) (status int, m
 // The body caps are vars only so a test can lower them (export_test.go);
 // nothing else assigns them.
 var (
-	// maxRequestBodyBytes caps every JSON request body -- a change record
-	// PUT and a change file save. The largest is the self-review bundle of a
-	// large change, which runs past 2 MiB (1,913,933 bytes observed); 16 MiB
-	// matches the client's response cap's order and still bounds the read.
+	// maxRequestBodyBytes caps every JSON request body. A large change's
+	// self-review bundle runs to about 2 MiB.
 	maxRequestBodyBytes int64 = 16 << 20 // 16 MiB
 
-	// maxChangeFileBytes caps one change-file save alone: a saved dispatch
-	// report or measure manifest of a large change (kan-1160) ran past
-	// maxRequestBodyBytes. It matches the client's response cap, so a saved
-	// file is always readable back.
+	// maxChangeFileBytes caps one change-file save, which can run past
+	// maxRequestBodyBytes. It matches the client's response cap, so a saved file
+	// is always readable back.
 	maxChangeFileBytes int64 = 128 << 20 // 128 MiB
 )

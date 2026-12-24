@@ -1,4 +1,4 @@
-// One of the run view's work panels, Main or Self-review, and the stage grouping of its role lines.
+// One of the run view's work panels (Main or Self-review) and the stage grouping of its role lines.
 import { Fragment, createContext, useContext, type ReactNode } from "react";
 import type { PanelCost, StageRunDTO } from "../../api";
 import { formatSpan, formatUsd } from "../../format";
@@ -26,10 +26,9 @@ export function groupedRows(rows: { role: string; node: ReactNode }[], groups: R
 type Progress = { label: string; state: ProgressState }[];
 
 /**
- * One of the run view's two work panels, Main or Self-review: a header with
- * its status, active time, cost and summary; a Now line and its progress on
- * one line; a line per role of its dispatches. A collapsible panel -- one
- * given onToggle -- shows its header alone while closed.
+ * One of the run view's two work panels: a header with status, active time,
+ * cost and summary; a Now line and progress; a line per role of its
+ * dispatches. A panel given onToggle shows its header alone while closed.
  */
 export function WorkPanel({
   title,

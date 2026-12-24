@@ -50,18 +50,9 @@ func TestStageKeysFollowNamingConvention(t *testing.T) {
 	}
 }
 
-// maxPlausibleStageNameLen bounds a documented stage's Name. It is picked
-// from the longest legitimate name in stages.Table (62 characters, "Ask
-// planning effort, models & panel roster (creating run only)") plus
-// generous headroom for reasonable rewording -- not from any inherent
-// limit on prose. This guards against the specific defect this task
-// exists to fix: a stage "name" that is really a 400-character sentence
-// describing an entire command's run, which is what let the pipeline's
-// former composite command record one giant "stage" per invocation
-// instead of several real ones
-// (tasks.md, "Step 4: The test that would catch the next one"). A name
-// anywhere near this bound is a description standing in for a stage list,
-// not a stage name, whichever command it was written for.
+// maxPlausibleStageNameLen bounds a documented stage's Name: generous headroom over
+// the longest legitimate one. A name near it is a sentence describing a whole run
+// standing in for a list of stages.
 const maxPlausibleStageNameLen = 90
 
 // TestNoDocumentedStageNameIsImplausiblyLong is the guard tasks.md's step 4

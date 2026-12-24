@@ -1,17 +1,8 @@
-// Package caller is the identity of the agent making a `flow` or `flow-guard` call, and the
-// session token derived from it.
-//
-// Subagents run under their parent's CLAUDE_CODE_SESSION_ID, so the session id alone cannot
-// tell a coordinator from its executor; the store closes a token's still-open stage run as
-// `superseded` on its next begin, so two agents sharing a token close each other's runs. A
-// subagent names itself with a leading `-caller-agent <id>` (`flow -caller-agent <id> …`,
-// `flow-guard <name> -caller-agent <id> …`); each binary strips it (Strip) and exports it as
-// AgentEnv, so every `flow` a guard runs inherits it. A call that names no agent is the main
-// thread's.
-//
-// The token is derived, never stored: cc-<session id>-<agent id, or main>. Every call of one
-// agent carries the same token, two agents of one session carry two, and an explicit
-// -session-token always wins. With no harness session id there is no token to derive.
+// Package caller is the identity of the agent making a `flow` or `flow-guard` call, and the session
+// token derived from it: cc-<session id>-<agent id, or main>, never stored; an explicit -session-token wins.
+// Subagents share their parent's session id, and the store closes a token's open stage run as
+// `superseded` on its next begin, so a subagent passes a leading `-caller-agent <id>`, which each
+// binary strips (Strip) and exports as AgentEnv to its children. No harness session id, no token.
 package caller
 
 import (

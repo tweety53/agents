@@ -289,12 +289,9 @@ func TestBundleElidesMatrixRowsAndPNGStatLines(t *testing.T) {
 	}
 }
 
-// TestBundleAssemblyGitLogFallsBackToChangeBranch pins the KAN-583
-// fallback: a change with no change directory — a /flow-fast change — still
-// gets its git-log source, derived from the main checkout the caller
-// passes as the change branch's own commits against the remote default
-// branch. The branch's commits exist and there is no change directory;
-// absent must not be the answer.
+// TestBundleAssemblyGitLogFallsBackToChangeBranch: a change with no change
+// directory still gets its git-log source, the change branch's own commits
+// against the remote default branch.
 func TestBundleAssemblyGitLogFallsBackToChangeBranch(t *testing.T) {
 	t.Parallel()
 	repo := t.TempDir()
@@ -528,12 +525,10 @@ func TestBundleNamesTheServingBuild(t *testing.T) {
 	}
 }
 
-// TestBundleRendersRequests pins a /flow-interactive session's git-log
-// source (KAN-1061, the flow-interactive skill's Explicit stop step 2): each request in n
-// order under `### Request <n>: <title> — <outcome>`, a landed one followed
-// by its base..commit range's `git log --stat`, in place of the session
-// branch's own log, which is empty by stop time; with no requests the
-// section is the change branch's log as before.
+// TestBundleRendersRequests pins a /flow-interactive session's git-log source: each
+// request in n order under `### Request <n>: <title> — <outcome>`, a landed one with
+// its base..commit `git log --stat`, in place of the session branch's log (empty by
+// stop time); with no requests the section is the change branch's log.
 func TestBundleRendersRequests(t *testing.T) {
 	t.Parallel()
 	repo := t.TempDir()
@@ -588,11 +583,9 @@ func TestBundleRendersRequests(t *testing.T) {
 	}
 }
 
-// TestRequestsLogPrintsEachCommitOnce pins requestsLog's de-duplication
-// (kan-1081 self-review, F6): two requests whose ranges share commits, landed or
-// handed off, print each commit's --stat block once, under the first request,
-// and the second names it as listed under that request; an empty title renders
-// (untitled).
+// TestRequestsLogPrintsEachCommitOnce: commits shared by two requests' ranges print
+// once, under the first request, and the second names it as listed there; an empty
+// title renders (untitled).
 func TestRequestsLogPrintsEachCommitOnce(t *testing.T) {
 	t.Parallel()
 	repo := t.TempDir()

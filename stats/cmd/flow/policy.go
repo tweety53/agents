@@ -66,8 +66,7 @@ func runPolicy(ctx context.Context, deps cmdDeps, args []string, getenv func(str
 }
 
 // runPolicyGet prints the store's pairs and caches them; with the store
-// unreachable it prints the cache instead (decision policy-cache), and with
-// neither it exits 1 naming both.
+// unreachable it prints the cache instead, and with neither it exits 1 naming both.
 func runPolicyGet(ctx context.Context, deps cmdDeps, f storeConnFlags, stdout, stderr io.Writer, getenv func(string) string) int {
 	cache := policyCachePath(getenv)
 	p, err := withFlowdClient(ctx, deps, f, func(ctx context.Context, cl *client.Client) (json.RawMessage, error) {

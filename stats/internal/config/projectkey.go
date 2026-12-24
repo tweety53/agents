@@ -1,7 +1,6 @@
-// Package fallback holds the project-key resolution every flow CLI call,
-// guard and flowd use to address a project's records from a worktree and
-// from its main checkout alike, and the state root they share. Nothing
-// here talks HTTP -- internal/client owns that.
+// The project-key resolution every flow CLI call, guard and flowd use to
+// address a project's records from a worktree and from its main checkout alike,
+// and the state root they share. Nothing here talks HTTP.
 package config
 
 import (
@@ -22,7 +21,7 @@ const DefaultStateRoot = records.DefaultStateRoot
 // StateRoot returns the root of every project's state directory:
 // FLOW_STATE_DIR when getenv answers it (a test's own isolated root),
 // DefaultStateRoot otherwise. The caller hands in its environment, so a
-// parallel test's root is its own (decision getenv-explicit-param).
+// parallel test's root is its own.
 func StateRoot(getenv func(string) string) string {
 	if v := getenv("FLOW_STATE_DIR"); v != "" {
 		return v
@@ -30,38 +29,11 @@ func StateRoot(getenv func(string) string) string {
 	return DefaultStateRoot
 }
 
-// ProjectKey resolves the project key and the main checkout's absolute path
-// for the git repository containing dir, using exactly the algorithm
-// the change-record format specifies:
-//
-//	MAIN_CHECKOUT="$(cd "$(dirname "$(git rev-parse --git-common-dir)")" && pwd -P)"
-//	PROJECT_KEY="$(basename "$MAIN_CHECKOUT")-$(printf '%s' "$MAIN_CHECKOUT" | shasum | cut -c1-8)"
-//
-// `--git-common-dir` (never `--show-toplevel`) is what makes this resolve
-// to the *main* checkout from inside a worktree too -- show-toplevel would
-// return the worktree's own root, giving a worktree and its main checkout
-// two different records for the same change. git-common-dir's output is
-// relative to dir when dir is itself the main checkout (git prints ".git"),
-// and absolute when dir is a worktree (git prints the main repo's .git
-// path directly) -- both cases are handled by joining a relative result
-// onto dir before taking its parent.
-//
-// The result is then resolved through EvalSymlinks -- the Go-side
-// equivalent of the contract's own `pwd -P` (physical, symlink-resolved)
-// rather than a bare `pwd`. This matters in practice, not just in theory:
-// git itself stores a worktree's gitdir pointer as an already-symlink-
-// resolved absolute path, while the main checkout side of this function
-// only ever gets as far as filepath.Abs on whatever path dir was called
-// with. On a machine where the relevant directory is reached through a
-// symlink (macOS's /var -> /private/var is the everyday example -- it is
-// exactly what a t.TempDir() path crosses), the two sides would otherwise
-// disagree on spelling for the identical directory, and two different
-// project keys would result for one project. EvalSymlinks makes both
-// sides agree on the same canonical spelling, exactly as `pwd -P` does for
-// the shell recipe above. A path that cannot be resolved (already removed,
-// or a permissions error) falls back to the unresolved, cleaned path
-// rather than failing the whole call -- callers need a key even when this
-// best-effort canonicalisation cannot run.
+// ProjectKey resolves the project key and main checkout path of the repository
+// containing dir, as the change-record format does: <basename>-<shasum, 8 hex>.
+// It uses --git-common-dir, never --show-toplevel, so a worktree keys its main
+// checkout, and resolves symlinks like `pwd -P`, so both spell the path alike.
+// A path that cannot be resolved is used unresolved rather than failing.
 func ProjectKey(dir string) (key, mainCheckout string, err error) {
 	return ProjectKeyFrom(dir, gitCommonDir)
 }

@@ -5,12 +5,8 @@ import (
 	"time"
 )
 
-// The agent-file attribution pass's own tests. One resumed agent shares
-// its agentId across several dispatch rows, and attributeAgentFileRecords
-// splits that agent's transcript usage among its own rows by
-// (started_at, id) order — never across agents, which is the error the
-// refuse-to-guess rule exists to prevent (kan-357, design.md's
-// resumed-split-by-started-at).
+// The agent-file attribution pass's tests. A resumed agent's usage is split
+// among its own dispatch rows by (started_at, id) order, never across agents.
 
 func TestAgentFileRecordsCreditOneRowWhole(t *testing.T) {
 	t.Parallel()

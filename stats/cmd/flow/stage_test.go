@@ -37,13 +37,10 @@ func at(body map[string]any, path string) any {
 	return cur
 }
 
-// TestStageBeginBody pins what `stage begin` sends the store: the identity a
-// begin mark needs (project derived from the repo, change, command, stage,
-// harness, session id and token), a harness that is never empty
-// (stage_runs.harness is NOT NULL), the session id taken from the flag, else
-// CLAUDE_CODE_SESSION_ID, else omitted rather than sent empty, a default
-// session token, the change given as a flag or ahead of later flags, and
-// -request on /flow-interactive.
+// TestStageBeginBody pins what `stage begin` sends: project, change, command,
+// stage, harness (never empty: stage_runs.harness is NOT NULL), session id
+// (flag, else CLAUDE_CODE_SESSION_ID, else omitted), a default session token,
+// the change as a flag or ahead of flags, and -request on /flow-interactive.
 func TestStageBeginBody(t *testing.T) {
 	t.Parallel()
 	repo := gitRepo(t)
@@ -111,13 +108,11 @@ func TestStageBeginBody(t *testing.T) {
 	}
 }
 
-// TestStageBeginRefusals pins each caller mistake `stage begin` refuses as a
-// usage error (exit 2) before the store is contacted -- were it contacted, the
-// fallback would swallow the mistake as if it were a store outage: an
-// undocumented stage key, a session token that is a shell substitution (the
-// transcript records it unexpanded, so it could bind nothing), a Jira key
-// beside a change name, a change given twice, and a -request that is not a
-// positive number on /flow-interactive.
+// TestStageBeginRefusals: each caller mistake is exit 2 before the store, so
+// no fallback takes it for an outage: an undocumented stage key, a
+// shell-substitution session token (it could bind nothing), a Jira key beside
+// a change name, a change given twice, a non-positive /flow-interactive
+// -request.
 func TestStageBeginRefusals(t *testing.T) {
 	t.Parallel()
 	repo := gitRepo(t)

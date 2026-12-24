@@ -82,14 +82,11 @@ func icReadTrimmed(f string) string {
 	return strings.TrimRight(string(b), "\n")
 }
 
-// commitTwo is the guarded commit chain in wt, refused (false, its verdict printed) where wt is a main checkout or
-// not on flow/<name>: it stages everything and commits it under subj — skipped, not
-// failed, when nothing is staged — with `Flow-Key: flow.commit-two` and each
-// trailer (a squashed commit's `Task-Id: <n>`) in its trailer block. The
-// change directory is not in it: `<spec root>/changes/` must be gitignored (false,
-// named, otherwise), and `<spec root>/changes/<name>/` is first untracked,
-// kept on disk, where an older tooling committed it. False on any git
-// failure, its own lines passed through.
+// commitTwo stages and commits wt under subj with `Flow-Key: flow.commit-two` and
+// the trailers; nothing staged is not a failure. It is false, naming why, in a
+// main checkout or off flow/<name>, where `.flow/changes/` is not gitignored, or
+// on a git failure. It first untracks a committed `.flow/changes/<name>/`,
+// keeping it on disk.
 func (c *ic) commitTwo(wt, subj string, trailers []string) bool {
 	if checkChangeWorktreeLocation([]string{wt, c.name}, c.env, c.stdout, c.stderr) != 0 {
 		return false

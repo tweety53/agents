@@ -1,10 +1,8 @@
-// ReviewDynamics -- Reviewers' "Dynamics" section: findings weighted score per
-// dispatch for each review slot × model · effort, against the range just
-// before it of the same length, over the view's Period and Project
-// (GET /api/v1/stats/review-dynamics). The heatmap is drawn twice over that
-// range: initial review dispatches only, then fix-round re-runs only. The
-// slots it shows are GET /api/v1/slots', retired ones included, so only an
-// invented slot is not drawn.
+// ReviewDynamics is Reviewers' "Dynamics" section: weighted findings score per
+// dispatch by review slot × model · effort, against the preceding range of the
+// same length. Initial review dispatches and fix-round re-runs are drawn as
+// separate heatmaps. Slots are GET /api/v1/slots', retired ones included, so
+// only an invented slot is not drawn.
 import { useEffect, useState } from "react";
 import { fetchSlots, type HeatCell, type ReviewDynamicsRows } from "../api";
 import { FINDING_WEIGHTS_TEXT, weightedOf } from "../format";
@@ -26,7 +24,7 @@ function Heatmap({ title, cells, previous }: { title: string; cells: HeatCell[];
   const rate = (c: HeatCell) => (c.dispatches === 0 ? 0 : weightedOf(c) / c.dispatches);
   const key = (c: { slot: string; model: string; effort: string }) => `${c.slot}|${c.model}|${c.effort}`;
   // Rows run busiest slot first, as the panel roster does; columns run by
-  // model, then effort low → high (heatmap-order).
+  // model, then effort low → high.
   const dispatches = new Map<string, number>();
   for (const c of cells) dispatches.set(c.slot, (dispatches.get(c.slot) ?? 0) + c.dispatches);
   const slots = [...dispatches.keys()].sort((a, b) => dispatches.get(b)! - dispatches.get(a)! || a.localeCompare(b));

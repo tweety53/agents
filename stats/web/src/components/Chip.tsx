@@ -1,8 +1,6 @@
-// Chip is the KAN-1048 filter chip: a toggle button styled by `lb-fchip`,
-// pressed when its value is the group's selection. Shared by the live state
-// board and Spend by stage (decision leaderboard-shared-chip).
-// ChipGroup is the labelled `lb-fgroup` a row of chips sits in, shared by the
-// chip-bar views (decision shared-chip-group-and-week-window).
+// Chip is the filter chip: a toggle button styled by `lb-fchip`, pressed when
+// its value is the group's selection. ChipGroup is the labelled `lb-fgroup`
+// a row of chips sits in.
 import type { ReactNode } from "react";
 
 export function Chip({ on, onClick, title, disabled, children }: { on: boolean; onClick: () => void; title?: string; disabled?: boolean; children: ReactNode }) {

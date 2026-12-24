@@ -2,19 +2,11 @@ package core
 
 import "strings"
 
-// SanitizeDisplay is the bash libraries' display sanitizer: text (stdin) to
-// stdout, one line at a time, with every C0 control byte, DEL and backslash rendered as visible
-// text, and every line — the last one included — ending in "\n". Every line a
-// caller prints through it quotes text a pull request can edit, so text
-// holding an escape sequence would otherwise write that sequence to the
-// operator's terminal — a forged-verdict hazard. ESCAPED, NOT STRIPPED AND NOT
-// REFUSED: stripping rewrites the text the operator is sent to go and fix,
-// and refusing hands whoever edited the file a way to suppress a real
-// finding.
-//
-// Not Sanitize: the bash's awk ends a line at a NUL byte (its escape table
-// starts at 1, and the one-true-awk's strings are NUL-terminated), where
-// Sanitize escapes the NUL and keeps the rest.
+// SanitizeDisplay renders each line's C0 bytes, DEL and backslash as visible
+// text, every line ending in "\n": callers quote text a pull request can edit,
+// which could otherwise forge a verdict on the terminal. Escaped, never
+// stripped or refused, so an edit cannot hide a real finding.
+// Unlike Sanitize, a line ends at its first NUL byte.
 func SanitizeDisplay(text string) string {
 	var b strings.Builder
 	for _, line := range AwkRecords(text) {

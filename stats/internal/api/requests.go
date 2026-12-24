@@ -1,7 +1,7 @@
 package api
 
-// requests.go — the /flow-interactive request routes (KAN-1061): a begin
-// and an end, each an upsert by (change, n) in the store, and the list.
+// requests.go — the /flow-interactive request routes: a begin and an end,
+// each an upsert by (change, n) in the store, and the list.
 
 import (
 	"context"
@@ -21,7 +21,8 @@ func ApplyRequestBegin(ctx context.Context, rw RecordStore, projectKey, change s
 	return out, invalidRequestAsRecord(err)
 }
 
-// ApplyRequestEnd records a request's end against rw. See ApplyRequestBegin.
+// ApplyRequestEnd records a request's end against rw, reporting the store's
+// ErrInvalidRequest as ErrInvalidRecord.
 func ApplyRequestEnd(ctx context.Context, rw RecordStore, projectKey, change string, in records.RequestEnd) (records.Request, error) {
 	out, err := rw.EndRequest(ctx, projectKey, change, in)
 	return out, invalidRequestAsRecord(err)

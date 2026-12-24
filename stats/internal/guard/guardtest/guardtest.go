@@ -48,10 +48,9 @@ func Exists(p string) bool {
 	return err == nil
 }
 
-// TestPolicy is `flow policy get` as 0001_schema.sql seeds it: the
-// Allowed pairs table as it stood when the pairs moved into flowd
-// (testdata/policy.json, which cmd/flow's and internal/api's tests read too).
-// Embedded, not read off the working directory, so it needs no locating.
+// TestPolicy is `flow policy get` as 0001_schema.sql seeds it
+// (testdata/policy.json, which cmd/flow's and internal/api's tests read too),
+// embedded so it needs no locating.
 //
 //go:embed testdata/policy.json
 var testPolicyJSON string

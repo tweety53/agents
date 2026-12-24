@@ -10,18 +10,10 @@ import (
 	"github.com/tweety53/agents/stats/internal/records"
 )
 
-// telemetry.go records every guard this binary dispatches into flowd's
-// guard_runs table, so the flow-health dashboard can answer which guards ever
-// fire -- see stats/internal/store/migrations/0001_schema.sql. It appends
-// the run as one JSON line to records.GuardRunsPath with
-// records.AppendJSONLine, and spawns nothing on exit: no git call, no flowd round trip. flowd
-// ingests the file (cmd/flowd/ingest.go's ingestGuardRuns), resolving each
-// line's project from its worktree.
-//
-// It is strictly best-effort and never changes a guard's answer: a file that
-// cannot be written is ignored, and a line whose worktree names no project
-// the store holds (a guard run inside a test fixture's throwaway repository)
-// is dropped at ingestion.
+// guard_telemetry.go records every guard this binary dispatches by appending one JSON line to
+// records.GuardRunsPath, which flowd ingests into guard_runs; no git call or flowd round trip on exit.
+// Strictly best-effort, never changing a guard's answer: an unwritable file is ignored, and a line whose
+// worktree names no project in the store is dropped at ingestion.
 
 // telemetryOff names FLOW_GUARD_TELEMETRY's opt-out values.
 var telemetryOff = map[string]bool{"0": true, "off": true, "false": true, "no": true}
@@ -113,8 +105,7 @@ func workingDir() string {
 	return d
 }
 
-// guardWorktree is the worktree a guard run is recorded against (decision
-// guard-run-worktree-arg): the first of args[1:] that is an existing
+// guardWorktree is the worktree a guard run is recorded against: the first of args[1:] that is an existing
 // directory whose cleaned absolute path carries a `-worktrees/<change>`
 // segment -- a guard driven from the main checkout at a change's worktree --
 // else cwd, the directory the guard ran in.

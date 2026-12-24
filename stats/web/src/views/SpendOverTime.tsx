@@ -1,9 +1,7 @@
-// Spend over time -- one view over what flow spent, by week or by day. Grain
-// Week splits by Phase, Model · effort or Per change (cost per finished
-// change); Grain Day is by phase only, with the quota each day used. Grain,
-// Split, Period, Command and Project live in the hash query, so a link opens
-// the same view and each survives a Grain or Split switch. A missing or
-// unknown value reads as its default, and Day forces Phase.
+// Spend over time -- what flow spent, by week or by day. Grain Week splits by Phase, Model · effort
+// or Per change (cost per finished change); Grain Day is by phase only, with the quota each day used.
+// Grain, Split, Period, Command and Project live in the hash query, so a link opens the same view.
+// A missing or unknown value reads as its default, and Day forces Phase.
 import { useEffect, useMemo, useState } from "react";
 import { DailySpend } from "../components/spend/DailySpend";
 import { PerChangeSpend } from "../components/spend/PerChangeSpend";

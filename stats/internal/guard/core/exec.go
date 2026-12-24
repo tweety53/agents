@@ -15,14 +15,11 @@ import (
 	"time"
 )
 
-// Call is one run-to-completion command: Name resolved as exec.Command
-// does, Env nil to inherit the process environment (non-nil replaces it),
-// Stdin nil for no input, Combined to fold stderr into stdout as `2>&1`,
-// and Timeout, when non-zero, the run's deadline: a timed run gets its own
-// process group, the whole group is SIGTERMed once the deadline passes and
-// SIGKILLed after termGrace, or as soon as the leader is reaped (so no
-// helper it spawned is orphaned), and its Result.Err is
-// context.DeadlineExceeded. An untimed run waits for its pipes to close.
+// Call is one run-to-completion command: Env nil inherits the process
+// environment, Stdin nil is no input, Combined folds stderr into stdout.
+// A non-zero Timeout gives the run its own process group, SIGTERMed at the
+// deadline and SIGKILLed after termGrace or once the leader is reaped, with
+// Err context.DeadlineExceeded. An untimed run waits for its pipes to close.
 type Call struct {
 	Name     string
 	Args     []string
@@ -147,9 +144,9 @@ func GitOut(env Env, args ...string) (string, bool) {
 	return out, true
 }
 
-// ResolveGit is panel_resolve_git: the git binary's path, found by a
-// real search of env's PATH (`type -P git`), so every later call runs that
-// binary by path. False, with a message on stderr, when PATH has no git.
+// ResolveGit is the git binary's path, found by a real search of env's PATH,
+// so every later call runs that binary by path. False, with a message on
+// stderr, when PATH has no git.
 func ResolveGit(env Env, prog string, stderr io.Writer) (string, bool) {
 	p, ok := LookPath(env, "git")
 	if !ok {

@@ -12,24 +12,18 @@ import (
 	"github.com/tweety53/agents/stats/internal/records"
 )
 
-// Period bounds an aggregation by a stage run's start instant:
-// [From, To). A stage run that starts before the period and ends inside it
-// is attributed to whichever period contains its start -- never the one
-// that contains its end -- and every aggregation method below applies that
-// same convention, so a run is never double-counted across two adjacent
-// periods and never silently dropped from both.
+// Period bounds an aggregation by a stage run's start instant: [From, To).
+// Every aggregation method attributes a run to the period containing its
+// start, never its end, so adjacent periods neither double-count nor drop it.
 type Period struct {
 	From time.Time
 	To   time.Time
 }
 
-// LiveStateRow is one row of the live state board: one change, its current
-// state, and when it was last updated.
-//
-// RunCount and CostUsd total the change's runs over its whole life, never
-// bounded by the board's period: a run is the stage rows sharing a session
-// token, a token-less stage row is a run of its own; cost sums each row's
-// numeric cost_usd.
+// LiveStateRow is one change's row on the live state board.
+// RunCount and CostUsd cover the change's whole life, never the board's period:
+// a run is the stage rows sharing a session token, a token-less row its own run;
+// cost sums each row's numeric cost_usd.
 type LiveStateRow struct {
 	ProjectKey string
 	Name       string
@@ -54,12 +48,10 @@ type LiveStateRow struct {
 	// LastStageEndedAt is nil while that run is open.
 	LastStage        *string
 	LastStageEndedAt *time.Time
-	// Subagents are the change's dispatches begun and not yet ended, oldest
-	// first -- less those of an ended stage run, which never got their end,
-	// unless bound to a /flow-interactive request still open, whose executor
-	// outlives the stage run open when it began; RepoRoots are where its tasks.md lives: its recorded worktrees,
-	// then its project's main checkout, which keeps the archived plan once
-	// cleanup removed the worktrees.
+	// Subagents are the change's dispatches begun and not ended, oldest first,
+	// less those of an ended stage run unless bound to a still-open /flow-interactive
+	// request, whose executor outlives that run. RepoRoots are where tasks.md lives:
+	// recorded worktrees, then the main checkout, which keeps the archived plan.
 	Subagents []ActiveDispatch
 	RepoRoots []string
 	// CommittedTasks are the task ids an implementer dispatch committed.
@@ -74,12 +66,11 @@ type LiveStateRow struct {
 	// State derived by requestState.
 	Command  *string
 	Requests []records.Request
-	// FixRounds is main's highest review-panel round, plus its highest old
-	// verify fix round (one In-run fix round, counted across lint, tests and
-	// the visual check), plus each other fix dispatch outside the panel.
-	// ReviewerRuns counts main's reviewer dispatches. SelfReviewFixRounds is
-	// the self-review's highest round, SelfReviewReviewerRuns its reviewer
-	// dispatches bar the analysis pass; only old rows carry either.
+	// FixRounds is main's highest review-panel round, plus its highest old verify fix
+	// round, plus each other fix dispatch outside the panel. ReviewerRuns counts
+	// main's reviewer dispatches. SelfReviewFixRounds is the self-review's highest
+	// round, SelfReviewReviewerRuns its reviewer dispatches bar the analysis pass;
+	// only old rows carry either.
 	FixRounds, ReviewerRuns, SelfReviewFixRounds, SelfReviewReviewerRuns int
 	// PanelRuns counts main's review-panel rounds, FullPanelRuns
 	// those whose reviewers covered as many slots as its widest round did.
@@ -399,18 +390,11 @@ func boardRequests(list []byte) ([]records.Request, error) {
 	return out, nil
 }
 
-// CostPerChangeRow is one change's cost, broken down by command and stage,
-// for one period. RunCount is every stage run in the group; MeasuredRuns
-// is how many of them carried a "tokens" key at all -- the rest are
-// excluded from every token figure below rather than averaged in as zero,
-// per the metrics bag's absence-is-not-a-value rule. MainTokens and
-// SidechainTokens total the metrics bag's tokens.main and tokens.sidechain
-// buckets' own fields (internal/harvest.Bucket's shape) separately, so a
-// dispatching command's own cost stays distinguishable from what it
-// dispatched. A bucket that was never written (no "main" or "sidechain"
-// key at all) contributes nothing to its side's total rather than a
-// recorded zero -- distinct from a bucket that was written with every
-// field at zero, which is a real, measured absence-of-usage.
+// CostPerChangeRow is one change's cost by command and stage for one period.
+// RunCount is every stage run in the group; MeasuredRuns those with a "tokens"
+// key. The rest are excluded from token figures, never averaged in as zero.
+// MainTokens and SidechainTokens total tokens.main and tokens.sidechain
+// separately; a bucket never written adds nothing, unlike one measured at zero.
 type CostPerChangeRow struct {
 	ProjectKey string
 	ChangeName string
@@ -529,19 +513,17 @@ type StageLeaderboardRow struct {
 	P90CostUSD    float64
 	TotalCostUSD  float64
 
-	// MainCostUSD is the summed main-session cost of the stage's runs: each
-	// run's cost minus its own dispatch buckets' cost_usd, floored at zero;
-	// a run with any bucket lacking cost_usd is left out, never priced as
-	// zero. MainSharePct divides it by the total cost of the same runs,
-	// times 100. Both are nil when no run yields a main figure (decision
-	// leaderboard-main-columns).
+	// MainCostUSD is the summed main-session cost of the stage's runs: each run's
+	// cost minus its dispatch buckets' cost_usd, floored at zero; a run with any
+	// bucket lacking cost_usd is left out, never priced as zero. MainSharePct is its
+	// percentage of those runs' total cost. Both are nil when no run yields a figure.
 	MainCostUSD  *float64
 	MainSharePct *float64
 }
 
-// StageLeaderboard ranks every costed command/stage pair by total cost
-// across period, optionally restricted to one project, uncapped (design.md's
-// leaderboard-transport-uncapped); each row also carries mean, median and p90.
+// StageLeaderboard ranks every costed command/stage pair by total cost across
+// period, optionally restricted to one project, uncapped; each row also carries
+// mean, median and p90.
 func (s *Store) StageLeaderboard(ctx context.Context, period Period, project *string) ([]StageLeaderboardRow, error) {
 	rows, err := s.pool.Query(ctx, `
 		WITH costed AS (
@@ -602,11 +584,9 @@ type ProjectSpend struct {
 	TotalCostUSD float64
 }
 
-// StageLeaderboardProjects sums each project's costed stage runs within
-// period, spend descending -- the same window and costed-run filter
-// StageLeaderboard applies with no model, and no project restriction, so a
-// project with no costed run in the window is absent (design.md's
-// leaderboard-project-spend-method).
+// StageLeaderboardProjects sums each project's costed stage runs within period,
+// spend descending, over StageLeaderboard's window and costed-run filter; a
+// project with no costed run in the window is absent.
 func (s *Store) StageLeaderboardProjects(ctx context.Context, period Period) ([]ProjectSpend, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT c.project_key, SUM((sr.metrics->>'cost_usd')::numeric)::float8
@@ -646,16 +626,11 @@ type TrendChange struct {
 	CostUSD    float64
 }
 
-// TrendFinishedChanges returns one row per change finished in period
-// (decision trend-endpoint-per-change-rows), ordered by finish instant, so
-// the view computes every filter and aggregate client-side from one
-// request. Everything derives from existing rows (decision
-// trend-derived-no-column): a finished change is state FINISHED and not
-// withdrawn, finishing at updated_at; its cost is
-// the sum of stageRunCostExpr over its stage runs, and a change with no
-// costed run is absent, never $0; its week is WeeklyCosts' Wednesday
-// bucket; its command is that of its first stage run by started_at. A
-// pipeline-fix-<k> tooling change is never a row of its own.
+// TrendFinishedChanges returns one row per change finished in period, ordered by
+// finish instant (updated_at of a FINISHED, not withdrawn change), so the view
+// filters and aggregates client-side. A change with no costed run is absent,
+// never $0; its week is WeeklyCosts' Wednesday bucket and its command that of its
+// first stage run. A pipeline-fix-<k> tooling change is never a row of its own.
 func (s *Store) TrendFinishedChanges(ctx context.Context, period Period) ([]TrendChange, error) {
 	rows, err := s.pool.Query(ctx, `
 		WITH costed AS (
@@ -713,10 +688,9 @@ var weeklyCostStages = struct {
 	review:         "flow.review",
 }
 
-// WeeklyCostPoint is one Wednesday-to-Wednesday week's cost totals: overall,
-// the five pipeline categories, and Other -- every run in none of them, so
-// the categories and Other add up to overall (decision other-category). A
-// category with no costed run that week is nil, never 0.
+// WeeklyCostPoint is one Wednesday-to-Wednesday week's cost totals: overall, the
+// five pipeline categories, and Other (every run in none of them), so categories
+// plus Other equal overall. A category with no costed run is nil, never 0.
 type WeeklyCostPoint struct {
 	Week          time.Time
 	OverallUSD    *float64
@@ -730,11 +704,9 @@ type WeeklyCostPoint struct {
 }
 
 // WeeklyCosts buckets cost by week starting Wednesday 00:00 UTC, split by
-// category from the run's stage. A self-review or pipeline-fix loop change
-// is classified first, so its stages never count as planning or
-// implementation; flow.visual-verify is classified after it (decision
-// visual-verify-category); a stage outside every category counts in Other.
-// project restricts to one project.
+// category from the run's stage. A self-review or pipeline-fix loop change is
+// classified first, so its stages never count as planning or implementation;
+// flow.visual-verify next; any other stage is Other. project restricts to one.
 func (s *Store) WeeklyCosts(ctx context.Context, period Period, project *string) ([]WeeklyCostPoint, error) {
 	return s.costBuckets(ctx, period, project, `date_trunc('week', sr.started_at - interval '2 days', 'UTC') + interval '2 days'`)
 }
@@ -828,15 +800,11 @@ type WeeklyModelEffortPoint struct {
 	CostUSD float64
 }
 
-// WeeklyModelEffortCosts buckets cost by week (WeeklyCosts' Wednesday
-// weeks) and model·effort across every project, or the one project names. A priced dispatch counts
-// under its most-turns served model (dispatch-served-model) and most-turns
-// served effort, else "default" (dispatch-served-effort); each stage run's
-// priced model bucket, less the dispatch costs served by that model and
-// floored at 0, counts as that model's "session" (session-line). Ties in
-// most-turns break by key name. Rows summing to 0 are dropped; rows are
-// ordered by week, model, effort. Only runs attached to a change count,
-// as in WeeklyCosts.
+// WeeklyModelEffortCosts buckets cost by WeeklyCosts' week and model·effort,
+// over runs attached to a change. A priced dispatch counts under its most-turns
+// served model and effort (else "default"); each run's model bucket less those
+// dispatch costs, floored at 0, counts as the model's "session". Ties break by
+// key name, zero rows are dropped, rows are ordered by week, model, effort.
 func (s *Store) WeeklyModelEffortCosts(ctx context.Context, period Period, project *string) ([]WeeklyModelEffortPoint, error) {
 	rows, err := s.pool.Query(ctx, `
 		WITH sr AS (
@@ -897,12 +865,9 @@ func (s *Store) WeeklyModelEffortCosts(ctx context.Context, period Period, proje
 	return out, nil
 }
 
-// ReviewerRow is one review-panel slot's record across a period: how often
-// it was dispatched, across how many changes, and what it found by
-// severity. Experimental is true for a slot whose id carries the "exp-" prefix (design.md's
-// exp-slot-prefix decision -- no schema flag, the id itself is the fact);
-// Description is slotDescription of the slot, empty when
-// it has none.
+// ReviewerRow is one review-panel slot's record across a period. Experimental is
+// true for a slot id with the "exp-" prefix (the id itself is the fact, no schema
+// flag); Description is slotDescription of the slot, empty when it has none.
 type ReviewerRow struct {
 	Slot         string
 	Experimental bool
@@ -928,17 +893,11 @@ type ProjectDispatches struct {
 	Dispatches int
 }
 
-// reviewerScopeSQL is the CTE chain Reviewers and ReviewerProjects share,
-// so a project's dispatch count covers exactly the dispatches the rows count:
-// $1/$2 the period, $3 the project (NULL for all), and $4 the review kind
-// (reviewKindSQL; "" for both).
-//
-// scoped_dispatches unnests a bundle once per role. It carries no cost:
-// pricing is reviewerPricingSQL's, appended by Reviewers alone, so
-// ReviewerProjects never reads stage_runs.
-//
-// finding_agg counts the stored severities; a finding whose status begins "withdrawn" (case-insensitive)
-// counts under withdrawn only.
+// reviewerScopeSQL is the CTE chain Reviewers and ReviewerProjects share, so
+// their dispatch counts cover the same rows: $1/$2 period, $3 project (NULL for
+// all), $4 review kind ("" for both). scoped_dispatches unnests a bundle once per
+// role and carries no cost, so ReviewerProjects never reads stage_runs.
+// A finding whose status begins "withdrawn" (any case) counts only as withdrawn.
 var reviewerScopeSQL = `
 		WITH scoped_dispatches AS (
 			SELECT d.id, d.change_id, d.agent_id, c.project_key, s.slot
@@ -984,14 +943,10 @@ func reviewKindSQL(arg string) string {
 	return `(` + arg + `::text = '' OR (` + reviewerRoleSQL + ` AND (` + arg + `::text = 'rerun') = (d.role = 'panel-rerun')))`
 }
 
-// reviewerPricingSQL continues reviewerScopeSQL for Reviewers: it prices
-// each scoped row by summing stage_runs.metrics.dispatches.<agent_id>.cost_usd
-// over every stage run of the row's own change carrying that key -- the
-// harvester may split one agent across the stage runs it spanned -- divided
-// evenly among the scoped rows sharing that (change, agent id), so a bundle's
-// roles, and several dispatch rows recorded under one agent, split the one
-// bucket instead of each claiming all of it. A row with no such bucket has a
-// NULL cost and is unpriced.
+// reviewerPricingSQL prices each scoped row by summing
+// stage_runs.metrics.dispatches.<agent_id>.cost_usd over every stage run of the
+// row's change, divided evenly among rows sharing that (change, agent id), so one
+// bucket is never claimed twice. A row with no bucket is NULL: unpriced.
 const reviewerPricingSQL = `,
 		agent_cost AS (
 			SELECT sr.change_id, e.key AS agent_id, SUM((e.value->>'cost_usd')::numeric) AS cost
@@ -1047,39 +1002,15 @@ func (s *Store) ReviewerProjects(ctx context.Context, period Period) ([]ProjectD
 	return out, nil
 }
 
-// Reviewers reports one row per role -- design.md's "Stats views ›
-// reviewers" -- for every dispatch whose slot is set and whose own
-// started_at falls within period (and, when project is non-nil,
-// belongs to it). It scopes on the dispatch's start, never through
-// stage_run_id: that column is nullable -- old rows no stage run held
-// are unlinked -- so a join on it drops those rows.
-//
-// A bundle is one dispatches row whose slot carries several roles
-// "+"-joined (design.md's compound-slot-one-row-per-bundle); scoped_dispatches
-// unnests that column so the bundle counts once for each role it carried,
-// never once under the compound string. findings.dispatch_id (the row the
-// -dispatch-seq option resolves to, 0001_schema.sql) is what
-// scoped_findings joins on, not (change_id, slot) -- a bundle's slot column
-// never equals any one role's name, so a raw-slot join would drop every
-// bundled finding. A finding recorded with no dispatch seq (dispatch_id
-// NULL) joins nothing and is not counted.
-//
-// dispatch_agg reduces scoped_dispatches to one row per slot before
-// findings ever enter the query, so a slot dispatched more than once in the
-// same change cannot fan a finding out into being counted twice --
-// scoped_findings then joins findings to that same scope and DISTINCTs on
-// the finding's own identity for the same reason. Severities are the stored
-// critical, important and minor, and a finding whose status begins "withdrawn" counts under Withdrawn only.
-// Cost and pricing are reviewerPricingSQL's. kind (KindInitial, KindRerun, or "" for both)
-// keeps the dispatches of that kind and, through the join, only their findings.
-//
-// roster_slots is also the view's membership test: a slot is a row only
-// when it is a records.PanelSlots slot or some recorded decision's panel names
-// it (panel[].slots), as an experimental one is; /flow-interactive records no
-// decision, so a decision alone never admits a slot only it runs. Dispatches
-// of other roles (panel-fix, runner) and one-off reviewers sometimes carry
-// an invented -slot, and without this join each surfaced as a zero-findings
-// row. Decisions of the retired shape name none.
+// Reviewers reports one row per role for dispatches with a slot whose own
+// started_at falls within period (and project). Invariants:
+//   - Scope on the dispatch's start, never stage_run_id, which is nullable.
+//   - A "+"-joined bundle slot counts once for each role it carries.
+//   - Findings join on dispatch_id, not (change_id, slot); with no dispatch a
+//     finding is not counted. Both sides are deduplicated to avoid fan-out.
+//   - kind (KindInitial, KindRerun, "") keeps those dispatches and findings.
+//   - A slot is a row only if in records.PanelSlots or named by a recorded
+//     decision's panel[].slots, so invented slots never surface as rows.
 func (s *Store) Reviewers(ctx context.Context, period Period, project *string, kind string) ([]ReviewerRow, error) {
 	rows, err := s.pool.Query(ctx, reviewerScopeSQL+reviewerPricingSQL+`
 		SELECT
@@ -1143,23 +1074,9 @@ var slotDescriptions = map[string]string{
 	"mutation":      "Mutation — sabotage-proofing: breaks the code on purpose to prove the tests notice",
 }
 
-// AllRecordedRunsUnmeasured reports the third arm of the absence
-// distinction (design.md, "the third arm of the absence distinction"):
-// whether stage runs exist for period (and, when project is non-nil,
-// belong to that project) and *none* of them carry a measurement. It is
-// deliberately not "is the period empty" -- a period with zero runs is a
-// different, already-handled case (this store's own empty-slice returns
-// from every aggregation method, and (*statsHandler).recorded in
-// internal/api) -- this method only ever contributes a true when it has
-// first confirmed at least one run exists; a period with no runs at all
-// returns false here, same as a period where every run was measured.
-//
-// "Measured" mirrors CostPerChangeRow.MeasuredRuns' own convention: a run
-// counts as measured when its metrics bag carries a "tokens" key at all,
-// regardless of that key's value -- the same absence-is-not-a-value rule
-// this file applies everywhere else. A run priced at a real, measured
-// zero still has "tokens", so it is never mistaken here for one that was
-// never attributed.
+// AllRecordedRunsUnmeasured reports whether stage runs exist for period (and
+// project) and none carries a "tokens" key, whatever its value: a run priced at a
+// real zero is measured. A period with no runs at all returns false.
 func (s *Store) AllRecordedRunsUnmeasured(ctx context.Context, period Period, project *string) (bool, error) {
 	var total, measured int
 	err := s.pool.QueryRow(ctx, `

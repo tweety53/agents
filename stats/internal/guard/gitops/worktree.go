@@ -24,23 +24,13 @@ var (
 	swpGetpgid = syscall.Getpgid
 )
 
-// StopProcesses stops every process whose working directory lies inside one of the worktrees,
-// before the worktree is removed: a dev stack, a Gradle daemon, a dev server or a test worker
-// started from a change's worktree has that worktree as its cwd; nothing else names it as theirs.
+// StopProcesses stops every process whose working directory lies inside one of the worktrees
+// (SIGTERM, then SIGKILL after swpGrace), printing `STOPPED: <pid> <worktree> — <command>` for each.
+// The caller, its ancestors and its process group are never touched. It returns how many it
+// stopped, or why it could not look; a missing `lsof` never blocks a cleanup.
 //
-// Each is sent SIGTERM; one still alive after swpGrace is sent SIGKILL. The caller's own process,
-// every ancestor of it (the shell running the cleanup) and every member of its process group (a
-// sibling of its pipeline, `| tail -1`) are never touched.
-//
-// ponytail: a process the invoking shell itself backgrounded shares that group too and is spared;
-// a caller stopping its own background job kills it by pid.
-//
-// Prints one line per process, `STOPPED: <pid> <worktree> — <command>`. It returns how many it
-// stopped, or why it could not look (`lsof` missing: nothing can be found, and a cleanup is never
-// blocked by this).
-//
-// ponytail: a Gradle daemon is reused across projects, so one started from a finished worktree
-// and now serving another build dies under it; the client of that build starts a new daemon.
+// ponytail: a process the invoking shell itself backgrounded shares that group and is spared.
+// ponytail: a Gradle daemon reused across projects dies even while serving another build.
 func StopProcesses(env core.Env, worktrees []string, stdout io.Writer) (int, string) {
 	lsof, ok := core.LookPath(env, "lsof")
 	if !ok {
@@ -161,29 +151,25 @@ func cut(s string, n int) string {
 // flow-guard kickoff-worktree [-C <dir>] [--create-base] <project> <name> [<base>] — /flow's
 // kickoff worktree step, in order, in one call.
 //
-// <base> is a bare branch name the change is cut from and lands on instead of origin/HEAD's;
-// it is written as `branch.flow/<name>.flowBase` for resolve-base-branch. A name failing
-// resolve-base-branch's validation, or starting with a configured remote's name and `/`, is
-// exit 2. An origin/<base> this origin lacks is exit 2, unless --create-base (the operator asked
-// for it) first pushes it from the default branch (one stderr line).
+// <base> is a bare branch name the change is cut from and lands on instead of origin/HEAD's,
+// recorded as `branch.flow/<name>.flowBase`. A name failing resolve-base-branch's validation, or
+// starting with a configured remote's name and `/`, is exit 2; so is an origin/<base> this origin
+// lacks, unless --create-base first pushes it from the default branch (one stderr line).
 //
-// -C <dir> names the change's project as `flow state` resolves it (default <project>), so a
-// worktree of another repository joins the change's existing record; with <base> omitted it
-// is cut from the base recorded on the change's own worktree branch (an explicit <base> wins).
+// -C <dir> names the change's project as `flow state` resolves it (default <project>); with
+// <base> omitted the worktree is cut from the base recorded on the change's own branch.
 //
-//  0. `flow` must be on PATH: a worktree step 2 could not persist is never created.
-//  2. `git fetch origin`; `git worktree add <project>-worktrees/<name>` on flow/<name>,
-//     tracking origin/flow/<name> when it exists (which must descend from origin/<base>),
-//     else `-b --no-track` from origin/<base> or origin/HEAD's branch, never HEAD. The merge base is the
-//     new worktree's HEAD, persisted at once by `flow state add-worktree` (its failure,
-//     or the flowBase write's, removes the worktree and any branch this run created); then
-//     `flow-guard ignore-scratch <worktree>` (its exit 1 stops the run).
-//  3. `worktree_setup`'s lines run in order from the worktree root (KickoffSetup).
-//  4. `git -C <worktree> push -u origin flow/<name>`.
+// In order: require `flow` on PATH; `git fetch origin`; `git worktree add
+// <project>-worktrees/<name>` on flow/<name>, tracking origin/flow/<name> when it exists (which
+// must descend from origin/<base>), else `-b --no-track` from origin/<base> or origin/HEAD's
+// branch, never HEAD; persist the merge base (the new HEAD) by `flow state add-worktree` (its
+// failure, or the flowBase write's, removes the worktree and any branch this run created);
+// `flow-guard ignore-scratch <worktree>` (its failure stops the run); `worktree_setup`'s lines
+// from the worktree root (KickoffSetup); `git push -u origin flow/<name>`.
 //
-// stdout on success: `worktree: <path>`, `merge-base: <sha>`. Exit 0 done; 1 a step stopped the run (its output relayed; the worktree
-// already persisted when step 2 got that far); 2 usage, no `flow`, no resolvable default branch,
-// settings that cannot be read, or an unresolvable path.
+// stdout on success: `worktree: <path>`, `merge-base: <sha>`. Exit 0 done; 1 a step stopped the
+// run (its output relayed; the worktree stays if already persisted); 2 usage, no `flow`, no
+// resolvable default branch, settings that cannot be read, or an unresolvable path.
 func init() {
 	core.Registry["kickoff-worktree"] = kickoffWorktree
 }
@@ -281,7 +267,7 @@ func kickoffWorktree(args []string, env core.Env, stdout, stderr io.Writer) int 
 		core.Reason(env, "base-branch-name-is-invalid")
 		return 2
 	}
-	// Before step 1: a worktree step 2 could not persist is never created.
+	// A worktree that could not be persisted is never created.
 	flow, ok := core.LookPath(env, "flow")
 	if !ok {
 		fmt.Fprintf(stderr, "%s: no flow binary on PATH — step 2 could not persist the worktree, so none is created\n", self)
@@ -294,7 +280,7 @@ func kickoffWorktree(args []string, env core.Env, stdout, stderr io.Writer) int 
 		return rc
 	}
 
-	// 2. Fetch, add in one of two forms, persist before anything else runs.
+	// Fetch, add in one of two forms, persist before anything else runs.
 	// The worktree lives beside the main checkout's physical path, outside the repository, so nothing
 	// needs ignoring; `git worktree add` creates the root on first use.
 	physical, err := filepath.EvalSymlinks(project)
@@ -410,19 +396,19 @@ func kickoffWorktree(args []string, env core.Env, stdout, stderr io.Writer) int 
 			return rollback("config-write-failed", out)
 		}
 	}
-	// The session's scratch never rides along in a commit (kan-1081
-	// self-review, F2); its line goes to stderr, so stdout keeps its two.
+	// The session's scratch never rides along in a commit; its line goes to
+	// stderr, so stdout keeps its two.
 	if ignoreScratch([]string{wt}, env, stderr, stderr) != 0 {
 		core.Reason(env, "ignore-scratch-failed")
 		return 1
 	}
 
-	// 3. The project's worktree setup, line by line, in order.
+	// The project's worktree setup, line by line, in order.
 	if rc := KickoffSetup(env, wt, self, stderr); rc != 0 {
 		return rc
 	}
 
-	// 4. The branch exists on the remote from its first minute.
+	// The branch exists on the remote from its first minute.
 	if rc, out := runCombined(env, "", git, "-C", wt, "push", "-u", "origin", branch); rc != 0 {
 		return relay("push-failed", 1, out)
 	}
@@ -459,8 +445,8 @@ func KickoffSetup(env core.Env, wt, self string, stderr io.Writer) int {
 	return 0
 }
 
-// twRun runs name args in env.Dir, as the fence's shell ran it, with stdin
-// piped in; a failure carries the command's stderr.
+// twRun runs name args in env.Dir with stdin piped in; a failure carries the
+// command's stderr.
 func twRun(env core.Env, stdin []byte, name string, args ...string) ([]byte, error) {
 	if p, ok := core.LookPath(env, name); ok {
 		name = p
@@ -477,7 +463,7 @@ func twRun(env core.Env, stdin []byte, name string, args ...string) ([]byte, err
 }
 
 // twDropCopyBranch deletes the copy's flow-copy/<basename> branch when it
-// exists; a copy made detached, before F14, has none.
+// exists; a detached copy has none.
 func twDropCopyBranch(env core.Env, wt, cp string) error {
 	ref := "refs/heads/flow-copy/" + filepath.Base(cp)
 	if _, err := twRun(env, nil, "git", "-C", wt, "rev-parse", "--verify", "-q", ref); err != nil {
@@ -495,20 +481,11 @@ func WorkspaceAbs(env core.Env, p string) string {
 	return env.Dir + "/" + p
 }
 
-// changeWorktrees reads `git worktree list --porcelain` output: the
-// worktrees checked out on refs/heads/<name>, and the detached or
-// flow-copy/-branched mutation copies of that change's apply worktree (ccMutationCopy) and its
-// task worktrees on `<name>-t<id>` (TaskBranches), each
-// in git's listed order. remove-change-worktrees removes them.
-//
-// The path is the whole rest of the `worktree ` line, never a
-// whitespace-split field: `worktree list --porcelain` emits the path raw, so
-// a worktree under a TMPDIR or a home directory containing a space is
-// truncated at the first one by a field reference, and the operator is then
-// sent to a path that does not exist. The branch is a ref name and cannot
-// contain a space, so its first field is right for it — and the comparison
-// is for EQUALITY, so a neighbouring change's <name>-something is
-// not taken for this change's worktree.
+// ChangeWorktrees reads `git worktree list --porcelain` output: the worktrees on
+// refs/heads/flow/<name>, and the change's mutation copies (ccMutationCopy) and
+// `<name>-t<id>` task worktrees (TaskBranches), each in git's listed order.
+// The path is the whole rest of the `worktree ` line (it may hold spaces), and
+// branches are compared for equality, so <name>-something is never taken.
 func ChangeWorktrees(porcelain []byte, name string) (wts, copies []string) {
 	wt := ""
 	for _, l := range strings.Split(string(porcelain), "\n") {
@@ -529,17 +506,10 @@ func ChangeWorktrees(porcelain []byte, name string) (wts, copies []string) {
 	return wts, copies
 }
 
-// ccMutationCopy reports whether path is a throwaway copy of change name's
-// apply worktree: a reviewer's
-// `<worktree>-mutation-<round>` (kan-1037), matched on the path's last
-// element as `<name>-mutation-` followed by digits and nothing else. The
-// caller only
-// asks for an entry that is DETACHED or on `refs/heads/flow-copy/<its path's
-// last element>` -- a copy is created on that branch (kan-1090 self-review,
-// F14), one made before that detached -- so a change actually named
-// `<name>-mutation-3`, whose apply worktree carries that branch, is
-// never read as this change's copy. The path is read from git's
-// own worktree list, never guessed from a layout.
+// ccMutationCopy reports whether path's last element is `<name>-mutation-<digits>`,
+// a reviewer's throwaway copy. The caller only asks for an entry that is detached
+// or on `refs/heads/flow-copy/<that element>`, so an apply worktree of a change
+// actually named `<name>-mutation-<n>` is never taken for a copy.
 func ccMutationCopy(path, name string) bool {
 	base := path[strings.LastIndex(path, "/")+1:]
 	g, ok := strings.CutPrefix(base, name+"-mutation-")

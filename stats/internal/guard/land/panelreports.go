@@ -40,14 +40,12 @@ type PanelFinding struct {
 	Location, Severity, Defect, Reproducer, TaskID string
 }
 
-// ReadPanelReport reads a panel-report-<round>-<slot>.md. Its findings are the
-// lines after the counts, up to the `report:` line, whose second field is a
-// severity:
+// ReadPanelReport reads a panel-report-<round>-<slot>.md. Its findings follow the counts, up to `report:`:
 //
 //	<file:line> | <severity> | <defect> | <reproducer or none> | <task id or none>
 //
-// Only the reproducer may contain a `|`. A finding line of another shape, or a
-// number of lines that differs from a severity's count, is an error.
+// Only the reproducer may contain `|`. A line of another shape, or a line count
+// that differs from a severity's count, is an error.
 func ReadPanelReport(path string) (PanelReport, error) {
 	m := panelReportName.FindStringSubmatch(filepath.Base(path))
 	if m == nil {

@@ -21,44 +21,34 @@ import (
 //
 // Usage: flow-guard run-visual [-full] -change <name> -base <branch> <canonical-worktree> [<worktree>...]
 //
-// <worktree> is each other worktree of the change. Only the ones passed are
-// looked at. The workspace refusal is run-verify-list's, for
-// <canonical-worktree>.
+// <worktree> is each other worktree of the change; only those passed are looked at. The workspace
+// refusal is run-verify-list's, for <canonical-worktree>.
 //
-// THE TRIGGER. The row runs when it is declared, `<canonical-worktree>/.flow/
-// changes/<name>/decision.json` does not record `visual.verify` `skipped`, and the diff of
-// one of the worktrees from its merge base with `origin/<branch>` touches a
-// canonical `ui_paths` glob, the paths of a worktree other than the canonical
-// one taken as `<its repository name>/<path>`. A worktree whose diff cannot be
-// answered (no merge base, git failing) runs the row as well. A row that does
-// not run prints `- visual verify — not run: …`.
+// THE TRIGGER. The row runs when it is declared, `<canonical-worktree>/.flow/changes/<name>/
+// decision.json` does not record `visual.verify` `skipped`, and the diff of one of the worktrees
+// from its merge base with `origin/<branch>` touches a canonical `ui_paths` glob, the paths of
+// another worktree taken as `<its repository name>/<path>`. A diff that cannot be answered runs the
+// row as well. A row that does not run prints `- visual verify — not run: …`.
 //
-// THE SELECTION. The `specs` row runs first, its stdout filling the `verify`
-// row's `<specs>`. The first other worktree that touches `ui_paths`, else the
-// canonical one, and its merge base fill the `specs` row's `<frontend-root>`
-// and `<merge-base>`. A `specs` row that maps no spec runs no `verify` row. A
-// `verify` row with no `<specs>`, a `specs` row with no merge base, or a
-// failing `specs` row fails the run: the whole suite runs only under -full,
-// which runs the `verify` row whenever it is declared, `<specs>` emptied and no
-// `specs` row, with FLOW_VERIFY_FULL=1 in its environment. With no `specs` row
-// no `verify` row runs.
+// THE SELECTION. The `specs` row runs first, its stdout filling the `verify` row's `<specs>`. The
+// first other worktree that touches `ui_paths`, else the canonical one, and its merge base fill the
+// `specs` row's `<frontend-root>` and `<merge-base>`. A `specs` row that maps no spec runs no
+// `verify` row. A `verify` row with no `<specs>`, a `specs` row with no merge base, or a failing
+// `specs` row fails the run. -full runs the `verify` row whenever it is declared, `<specs>` emptied
+// and no `specs` row, with FLOW_VERIFY_FULL=1. Otherwise, with no `specs` row no `verify` row runs.
 //
-// THE DIRECTORY. Both rows run from the canonical worktree, or with a
-// `regression_checkout` from that checkout's worktree on the canonical
-// worktree's branch, PWD its path; a checkout holding none, or whose worktrees
-// cannot be listed, runs no row and fails the run.
+// THE DIRECTORY. Both rows run from the canonical worktree, or with a `regression_checkout` from
+// that checkout's worktree on the canonical worktree's branch, PWD its path; a checkout holding
+// none, or whose worktrees cannot be listed, runs no row and fails the run.
 //
-// THE GREEN STAMP. A row that exits 0 on mapped specs writes git file
-// `flow-visual-green` of the canonical worktree: a hash of the row as it ran
-// and the HEAD of every worktree passed and of the row directory, each tree
-// clean, read before the row and unmoved after it. A later run whose row and
-// HEADs hash the same prints `- visual verify — skipped, green for this change
-// at these HEADs` and runs no row; a dirty tree, an unreadable HEAD or any
-// moved HEAD runs it. -full always runs it.
+// THE GREEN STAMP. A row that exits 0 on mapped specs writes git file `flow-visual-green` of the
+// canonical worktree: a hash of the row as it ran and the HEAD of every worktree passed and of the
+// row directory, each tree clean, unmoved across the row. A later run that hashes the same prints
+// `- visual verify — skipped, green for this change at these HEADs` and runs no row; a dirty tree,
+// an unreadable HEAD or any moved HEAD runs it. -full always runs it.
 //
-// OUTPUT is run-verify-list's block per command, the kept logs
-// `visual-<row>.log`. A failing run ends with `VERDICT: FAIL` and one
-// `  failing: `<command>` — visual` line.
+// OUTPUT is run-verify-list's block per command, the kept logs `visual-<row>.log`. A failing run
+// ends with `VERDICT: FAIL` and one `  failing: `<command>` — visual` line.
 //
 // Exit codes:
 //

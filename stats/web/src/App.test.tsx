@@ -1,10 +1,7 @@
 // @vitest-environment jsdom
-// App.test.tsx covers the hash router's own contract: which view or run
-// route a hash resolves to, and (task 2) the period the URL's query
-// carries or falls back to. `fetchStatsView` and `getRun` are
-// mocked at the module boundary -- the same pattern views.test.tsx and
-// RunDetail.test.tsx already use -- so these tests assert this file's own
-// routing logic, never the network layer.
+// The hash router's contract: which view or run route a hash resolves to, and
+// the period the URL's query carries or falls back to. `fetchStatsView` and
+// `getRun` are mocked at the module boundary, so no network layer is asserted.
 import { render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";

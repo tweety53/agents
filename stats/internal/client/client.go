@@ -1,10 +1,6 @@
-// Package client is the CLI's only means of reaching flowd over HTTP. It
-// exists to answer exactly one question for its caller on every request:
-// did the store answer, or could it not be reached? Everything that is not
-// the store answering -- a dead port, a timeout, a malformed body, any
-// non-2xx status the store's own API does not use as a legitimate refusal
-// -- collapses to the single ErrUnavailable signal, because the CLI reports
-// every one of them the same way: flowd unreachable.
+// Package client is the CLI's only means of reaching flowd over HTTP. Whatever is not the store
+// answering (a dead port, a timeout, a malformed body, a status the API never uses as a refusal)
+// collapses to ErrUnavailable, which the CLI reports as flowd unreachable.
 package client
 
 import (
@@ -25,27 +21,15 @@ import (
 	"github.com/tweety53/agents/stats/internal/records"
 )
 
-// maxResponseBytes caps a response body this client will read. It is far
-// above the daemon's request-body cap (internal/api.maxRequestBodyBytes)
-// because the self-review bundle of a large change is read whole and runs
-// past 2 MiB.
-//
-// It is a var only so a test can lower it (export_test.go); nothing else
-// assigns it.
+// maxResponseBytes caps a response body this client reads. It is far above the daemon's
+// request-body cap because a large change's self-review bundle is read whole and runs past 2 MiB.
+// It is a var only so a test can lower it.
 var maxResponseBytes int64 = 128 << 20
 
-// daemonHeaderName and daemonHeaderValue must match internal/api's
-// DaemonHeader and DaemonHeaderValue exactly. They are kept as literal
-// constants here, rather than imported, for the same reason
-// cmd/flow/state.go names flowd's default address again instead of
-// importing internal/config: per design.md's "Boundaries", the CLI knows
-// only HTTP, never the daemon's internal packages, so the two sides are
-// allowed to agree on a string constant without sharing a package.
-//
-// No response is trusted as a store answer unless it carries this header
-// with this exact value -- see internal/api.DaemonHeader's doc comment for
-// why: a 409 or a 404 from some other process squatting the port must fall
-// back, not be reported as a genuine refusal or a genuine not-found.
+// daemonHeaderName and daemonHeaderValue must match internal/api's DaemonHeader and
+// DaemonHeaderValue; they are copied because the CLI never imports the daemon's internal packages.
+// No response without this exact header is trusted as a store answer: a 409 or 404 from another
+// process squatting the port must not be reported as a refusal or a not-found.
 const (
 	daemonHeaderName  = "Flow-Daemon"
 	daemonHeaderValue = "flowd/1"
@@ -64,12 +48,9 @@ var ErrUnavailable = errors.New("client: store unavailable")
 // store cannot be reached (the request-end guard) refuses on it instead.
 var ErrDaemonAnswered = errors.New("client: the store answered")
 
-// ErrRefused means the store was reached and correctly refused the write
-// because it would move the record's state backwards (HTTP 409, mapping
-// store.ErrMonotonicViolation -- see internal/api/changes.go's put doc
-// comment for why a benign duplicate retry is folded into the same
-// status). This is not a fallback trigger: the store answered, and the
-// answer was "no".
+// ErrRefused means the store was reached and refused the write because it would move the record's
+// state backwards (HTTP 409, store.ErrMonotonicViolation; a benign duplicate retry gets the same
+// status). The store answered, so this is not a fallback trigger.
 var ErrRefused = errors.New("client: store refused the write: state would move backwards")
 
 // ErrNotFound means the store was reached and correctly reports no record
@@ -78,14 +59,9 @@ var ErrRefused = errors.New("client: store refused the write: state would move b
 // wrapped in ErrUnavailable.
 var ErrNotFound = errors.New("client: change not found")
 
-// Client talks to flowd's state API. It retries in one case only: a dial
-// refused while `make restart` is swapping the daemon on that port (see
-// restarting), every 100ms until the daemon answers or ctx is done. Every
-// other outcome is exactly one request per call, bounded by ctx, so the
-// caller controls how long a possibly-unreachable store is allowed to hold
-// up the fallback decision. A dead daemon still fails fast: with no fresh
-// restart marker a refused dial returns at once, and even with one the
-// retry never outlives ctx.
+// Client talks to flowd's state API, one request per call bounded by ctx. The one retry: a dial
+// refused while a restart marker shows `make restart` swapping the daemon (see restarting) is
+// retried every 100ms until ctx is done. A dead daemon with no fresh marker fails at once.
 type Client struct {
 	baseURL    string
 	httpClient *http.Client
@@ -100,14 +76,9 @@ func (c *Client) changeURL(project, name string) string {
 	return c.baseURL + "/api/v1/changes/" + url.PathEscape(project) + "/" + url.PathEscape(name)
 }
 
-// GetChange fetches the raw JSON body the store holds for project/name --
-// the change record in its wire shape, passed through
-// unmodified so the caller can write it straight to disk or stdout. On any
-// outcome other than the store answering 200 with a well-formed JSON body,
-// or 404, it returns an error wrapping ErrUnavailable or ErrNotFound. A
-// response of any status that does not carry the daemon header is treated
-// as ErrUnavailable regardless of its status code -- see daemonHeaderName's
-// doc comment.
+// GetChange fetches the raw JSON change record the store holds for project/name, unmodified. A 404
+// is ErrNotFound; anything else but a 200 with valid JSON, or any response without the daemon
+// header, is ErrUnavailable.
 func (c *Client) GetChange(ctx context.Context, project, name string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.changeURL(project, name), nil)
 	if err != nil {
@@ -135,13 +106,9 @@ func (c *Client) GetChange(ctx context.Context, project, name string) ([]byte, e
 	}
 }
 
-// PutChange sends body -- the whole change record, already carrying
-// mainCheckoutPath where the caller resolved one -- as the record for
-// project/name. A 200 response is success; a 409 is ErrRefused; every
-// other outcome, transport failure included, is ErrUnavailable. A response
-// of any status that does not carry the daemon header is treated as
-// ErrUnavailable regardless of its status code -- see daemonHeaderName's
-// doc comment.
+// PutChange sends body, the whole change record, as the record for project/name. A 200 is success,
+// a 409 ErrRefused; every other outcome, a response without the daemon header included, is
+// ErrUnavailable.
 func (c *Client) PutChange(ctx context.Context, project, name string, body []byte) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, c.changeURL(project, name), bytes.NewReader(body))
 	if err != nil {
@@ -170,12 +137,8 @@ func (c *Client) PutChange(ctx context.Context, project, name string, body []byt
 	}
 }
 
-// ChangeHead is one row of GET /api/v1/changes/heads (internal/api's
-// changeHeadDTO): a change's name and current pipeline state -- just enough
-// for a caller to enumerate changes. Copied rather than imported, for the
-// same boundary reason daemonHeaderName/daemonHeaderValue are: the CLI knows
-// only HTTP, never the daemon's internal packages. ProjectKey is not carried:
-// a caller already knows which project it asked for.
+// ChangeHead is one row of GET /api/v1/changes/heads: a change's name and current pipeline state,
+// copied because the CLI never imports the daemon's internal packages.
 type ChangeHead struct {
 	Name      string `json:"name"`
 	State     string `json:"state"`
@@ -199,16 +162,9 @@ func (c *Client) ListChangesByPrefix(ctx context.Context, project, prefix string
 	return c.listChangeHeads(ctx, project, prefix)
 }
 
-// listChangeHeads calls GET /api/v1/changes/heads. On any outcome other
-// than the store answering 200 with a well-formed body carrying the daemon
-// header, it returns an error wrapping ErrUnavailable -- the same fallback
-// trigger GetChange and PutChange already use, so a caller enumerating
-// changes gets the header check, the ErrUnavailable classification and the
-// request timeout for free. Never call the route in a way that skips it (a
-// hand-written HTTP request in a skill, for instance) -- that is precisely
-// the gap design.md's daemon-owns-db decision rejects: "skills calling curl
-// directly... puts inline HTTP and error handling into every contract
-// file."
+// listChangeHeads calls GET /api/v1/changes/heads; anything but a 200 with a well-formed body and
+// the daemon header is ErrUnavailable. Callers enumerate changes through it, never a hand-written
+// HTTP request, which would skip the header check, error classification and timeout.
 func (c *Client) listChangeHeads(ctx context.Context, project, prefix string) ([]ChangeHead, error) {
 	q := url.Values{}
 	q.Set("project", project)
@@ -256,12 +212,9 @@ type stateFindWireResponse struct {
 	Records  []StateChange `json:"records"`
 }
 
-// FindState fetches every project's record named name, via GET
-// /api/v1/changes/find?name=<name> -- the one endpoint that crosses the
-// project boundary. On any outcome other than the store answering 200 with
-// a well-formed body carrying the daemon header, it returns an error
-// wrapping ErrUnavailable, exactly as listChangeHeads does. An unknown name
-// is an empty slice, never an error.
+// FindState fetches every project's record named name (GET /api/v1/changes/find), the one endpoint
+// that crosses the project boundary. Anything but a 200 with a well-formed body and the daemon
+// header is ErrUnavailable; an unknown name is an empty slice.
 func (c *Client) FindState(ctx context.Context, name string) ([]StateChange, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		c.baseURL+"/api/v1/changes/find?name="+url.QueryEscape(name), nil)
@@ -296,13 +249,12 @@ type StageRunRow struct {
 	SessionID *string `json:"sessionId,omitempty"`
 	Outcome   *string `json:"outcome,omitempty"`
 	// Request and StartedAt let a caller pick a request's latest run
-	// (KAN-1061's request-end guard).
+	// (the request-end guard).
 	Request   *int   `json:"request,omitempty"`
 	StartedAt string `json:"startedAt"`
 	// EndedAt lets the request-end guard refuse a chained UI check.
 	EndedAt *string `json:"endedAt,omitempty"`
-	// Metrics carries the UI check's screenshot the request-end guard reads
-	// (kan-1081 self-review, F1).
+	// Metrics carries the UI check's screenshot the request-end guard reads.
 	Metrics json.RawMessage `json:"metrics,omitempty"`
 }
 
@@ -333,21 +285,14 @@ func (c *Client) ListStageRuns(ctx context.Context, project, change, command, st
 	return wire.StageRuns, nil
 }
 
-// stagesBeginURL and stagesEndURL are flowd's stage-mark endpoints --
-// POST /api/v1/stages/begin and POST /api/v1/stages/end, per design.md's
-// "API" section. Unlike the change endpoints, a mark's identity (project,
-// change, command, stage) travels in the request body rather than the URL
-// path: design.md's own route shapes name no path parameters for these two
-// routes, and the daemon resolves identity from the body exactly as it
-// resolves a stage's open run for `stage end` (internal/api/stages.go).
+// stagesBeginURL and stagesEndURL are flowd's stage-mark endpoints. A mark's identity (project,
+// change, command, stage) travels in the request body, not the URL path.
 func (c *Client) stagesBeginURL() string { return c.baseURL + "/api/v1/stages/begin" }
 func (c *Client) stagesEndURL() string   { return c.baseURL + "/api/v1/stages/end" }
 
-// BeginStageRequest is the wire shape `flow stage begin` sends. Fields
-// mirror store.BeginStageInput; MainCheckoutPath bootstraps the project
-// row exactly as PutChange's does, for the same reason a mark for an
-// unknown change must still be stored (design.md, "A mark for an unknown
-// change is stored, not dropped").
+// BeginStageRequest is the wire shape `flow stage begin` sends, mirroring store.BeginStageInput.
+// MainCheckoutPath bootstraps the project row, since a mark for an unknown change must still be
+// stored.
 type BeginStageRequest struct {
 	ProjectKey       string
 	MainCheckoutPath string
@@ -355,16 +300,14 @@ type BeginStageRequest struct {
 	RepoRoot         *string
 	Harness          string
 	SessionID        *string
-	// SessionToken is the literal, unique correlator `stage begin` wrote into its
-	// own command text (KAN-172, task 1) -- required, alongside Harness,
-	// so a later harvest cycle has something to find in the calling
-	// session's own transcript.
+	// SessionToken is the unique correlator `stage begin` wrote into its own command text; with
+	// Harness it is required, so a later harvest can find it in the session's transcript.
 	SessionToken string
 	Command      string
 	Stage        string
 	StartedAt    time.Time
-	// Request tags the run with the /flow-interactive request it works on
-	// (KAN-1061); nil for every other run.
+	// Request tags the run with the /flow-interactive request it works on;
+	// nil for every other run.
 	Request *int
 }
 
@@ -375,16 +318,13 @@ type BeginStageResult struct {
 	StageRunID int64
 	Attempt    int
 	// Superseded, on a begin, names the still-open runs the daemon closed
-	// as superseded when this begin landed (KAN-618) -- empty when the
+	// as superseded when this begin landed; empty when the
 	// session had nothing still open.
 	Superseded []SupersededRun
 }
 
-// SupersededRun describes one still-open stage run a begin mark closed as
-// "superseded" (KAN-618): the marking slip of a session opening a stage
-// while an earlier one of its own was still open. The daemon reports these
-// on the begin response so the CLI can warn at write time instead of
-// leaving superseded rows for a deferred pass to explain.
+// SupersededRun describes one still-open stage run a begin mark closed as "superseded" (a session
+// opening a stage while an earlier one was open), so the CLI can warn at write time.
 type SupersededRun struct {
 	ID      int64  `json:"id"`
 	Command string `json:"command"`
@@ -392,11 +332,8 @@ type SupersededRun struct {
 	Attempt int    `json:"attempt"`
 }
 
-// EndStageRequest is the wire shape `flow stage end` sends. It carries
-// no numeric stage run id: the daemon resolves the open run for
-// (ProjectKey, ChangeName, Command, Stage) itself, exactly as
-// design.md's own `flow stage end --change ... --outcome completed`
-// example never names one either.
+// EndStageRequest is the wire shape `flow stage end` sends. It carries no numeric stage run id:
+// the daemon resolves the open run for (ProjectKey, ChangeName, Command, Stage) itself.
 type EndStageRequest struct {
 	ProjectKey string
 	ChangeName string
@@ -453,59 +390,28 @@ type endStageWireRequest struct {
 	Request      *int   `json:"request,omitempty"`
 }
 
-// ErrUndocumentedStage means the store was reached and correctly refused
-// the mark because it named a stage absent from README.md's documented
-// Level 1 table (HTTP 400 from internal/api/stages.go's own
-// internal/stages.Validate call). Like ErrRefused and ErrNotFound, this is
-// the store answering, not the store being unreachable -- a caller mistake
-// the CLI's own client-side stages.Validate call is expected to catch
-// first, but the daemon enforces it too, and this client must not fold
-// that refusal into the fallback trigger.
+// ErrUndocumentedStage means the store refused the mark for naming a stage absent from README.md's
+// documented Level 1 table (HTTP 400). The store answered, so it is never a fallback trigger.
 var ErrUndocumentedStage = errors.New("client: store refused the mark: undocumented stage name")
 
-// ErrStageMarkRejected means the store was reached and rejected a stage
-// mark with a 400 for a reason *other* than an undocumented stage name --
-// a missing required field, a malformed body, or any other validation
-// this daemon may reject a mark for. Like ErrUndocumentedStage, this is
-// the store answering, not the store being unreachable.
-//
-// A 400 was, before this type existed, mapped unconditionally to
-// ErrUndocumentedStage regardless of *why* the daemon rejected the
-// request -- a status code alone cannot carry that distinction, the same
-// lesson daemonHeaderName exists to teach for a different ambiguity (a
-// look-alike server's status must not be trusted as this daemon's
-// answer). See errorWireResponse and classifyBadRequestBody below for how
-// the daemon's response body, not its status code, is what this client
-// now actually acts on.
+// ErrStageMarkRejected means the store rejected a stage mark with a 400 for any other reason. The
+// two are told apart by the body's code, never the status alone (classifyBadRequestBody).
 var ErrStageMarkRejected = errors.New("client: store rejected the mark")
 
-// undocumentedStageErrorCode must match internal/api's CodeUndocumentedStage
-// exactly. Kept as a literal constant here, rather than imported, for the
-// same reason daemonHeaderName/daemonHeaderValue are: per design.md's
-// "Boundaries", the CLI knows only HTTP, never the daemon's internal
-// packages.
+// undocumentedStageErrorCode must match internal/api's CodeUndocumentedStage; it is copied because
+// the CLI never imports the daemon's internal packages.
 const undocumentedStageErrorCode = "undocumented_stage"
 
-// errorWireResponse is the JSON body a stage-mark 400 carries -- the same
-// shape internal/api's errorResponse writes, decoded here just far enough
-// to read Code, never as a general-purpose error-body parser for every
-// endpoint this client calls (GetChange/PutChange's error paths still
-// report the raw body text, unchanged by this task).
+// errorWireResponse is the JSON body a stage-mark 400 carries, the shape of internal/api's
+// errorResponse, decoded only to read Code. Other endpoints' errors report the raw body text.
 type errorWireResponse struct {
 	Error string `json:"error"`
 	Code  string `json:"code"`
 }
 
-// classifyBadRequestBody turns a stage-mark endpoint's 400 response body
-// into ErrUndocumentedStage (Code == undocumentedStageErrorCode) or
-// ErrStageMarkRejected (anything else, code present or not) -- read from
-// the body's Code field, never guessed from the status alone. A body that
-// does not even parse as the expected JSON shape still resolves to
-// ErrStageMarkRejected rather than ErrUnavailable: the store was reached
-// and did answer with a 400, carrying the daemon header, so this is a
-// real (if oddly-shaped) rejection, not a transport failure -- the CLI's
-// fallback path is not the right response to a store that is unmistakably
-// there and unmistakably saying no.
+// classifyBadRequestBody maps a stage-mark 400 to ErrUndocumentedStage or ErrStageMarkRejected by
+// the body's code. An unparseable body is still ErrStageMarkRejected, not ErrUnavailable: the
+// daemon answered and refused.
 func classifyBadRequestBody(respBody []byte) error {
 	var wire errorWireResponse
 	if err := json.Unmarshal(respBody, &wire); err != nil {
@@ -517,16 +423,9 @@ func classifyBadRequestBody(respBody []byte) error {
 	return fmt.Errorf("%w: %s", ErrStageMarkRejected, wire.Error)
 }
 
-// BeginStage records the start of one stage run. On any outcome other than
-// the store answering 200, it returns an error wrapping ErrUnavailable,
-// ErrUndocumentedStage, ErrStageMarkRejected, or ErrRefused -- see
-// BeginStageRequest and this package's doc comment for what each means to
-// the caller. Which of ErrUndocumentedStage and ErrStageMarkRejected a 400
-// maps to is read from the response body's Code field
-// (classifyBadRequestBody), never guessed from the 400 status alone. A
-// response of any status that does not carry the daemon header is treated
-// as ErrUnavailable regardless of its status code, exactly as GetChange
-// and PutChange already do.
+// BeginStage records the start of one stage run. A 400 is ErrUndocumentedStage or
+// ErrStageMarkRejected by the body's code, a 409 ErrRefused; every other non-200, or a response
+// without the daemon header, is ErrUnavailable.
 func (c *Client) BeginStage(ctx context.Context, in BeginStageRequest) (BeginStageResult, error) {
 	wire := beginStageWireRequest{
 		ProjectKey:       in.ProjectKey,
@@ -562,12 +461,8 @@ func (c *Client) BeginStage(ctx context.Context, in BeginStageRequest) (BeginSta
 	}
 }
 
-// EndStage records the end of the currently open stage run matching
-// in.ProjectKey/ChangeName/Command/Stage. On any outcome other than the
-// store answering 200, it returns an error wrapping ErrUnavailable,
-// ErrUndocumentedStage, ErrStageMarkRejected, ErrRefused, or ErrNotFound
-// (no open stage run matches -- HTTP 404). See BeginStage's own doc
-// comment for how a 400 is told apart between the first two.
+// EndStage records the end of the open stage run matching project/change/command/stage. It maps
+// answers as BeginStage does, plus ErrNotFound (404) when no open stage run matches.
 func (c *Client) EndStage(ctx context.Context, in EndStageRequest) (BeginStageResult, error) {
 	wire := endStageWireRequest{
 		ProjectKey:   in.ProjectKey,
@@ -603,23 +498,9 @@ func (c *Client) EndStage(ctx context.Context, in EndStageRequest) (BeginStageRe
 	}
 }
 
-// sendJSON marshals body as req's JSON payload, builds the request for
-// method/url and executes it through send.
-//
-// It is the prologue every bodied call to the daemon shares -- marshal,
-// build, set Content-Type, execute, refuse an answer that is not the
-// daemon's -- stated once. BeginStage, EndStage and every record write hand-
-// rolled a copy of it, and the copies had already drifted: the record path
-// and the stage path did not agree on what a 409 meant, a difference that
-// was invisible precisely because the two prologues were read as separate
-// code rather than as one contract with two callers.
-//
-// What it deliberately does NOT share is the status mapping. A stage mark's
-// vocabulary (ErrUndocumentedStage, ErrRefused) and a record write's
-// (ErrRecordRejected) are genuinely different answers to genuinely
-// different questions, so each caller switches on the status it is given
-// rather than being handed a classifier parameterised by an error set only
-// one of them uses.
+// sendJSON is the prologue every bodied call shares: marshal, build, set Content-Type, send. It
+// deliberately does not map statuses: stage marks and record writes answer with different error
+// vocabularies, so each caller switches on the status.
 func (c *Client) sendJSON(ctx context.Context, method, url string, body any) ([]byte, int, error) {
 	reqBody, err := json.Marshal(body)
 	if err != nil {
@@ -720,31 +601,17 @@ func (c *Client) doHeader(req *http.Request) (body []byte, status int, fromDaemo
 
 // --- run records ----------------------------------------------------------
 
-// ErrRecordRejected means the daemon answered and refused a record write
-// because the call itself was wrong -- a missing required field, a body
-// that did not decode. Like ErrRefused and ErrNotFound, this is the store
-// answering, so it is deliberately not wrapped in ErrUnavailable: a re-run
-// of the identical call would be refused identically, so the CLI reports
-// the refusal, not an unreachable store.
+// ErrRecordRejected means the daemon refused a record write because the call itself was wrong. A
+// re-run would be refused identically, so it is not wrapped in ErrUnavailable.
 var ErrRecordRejected = errors.New("client: store rejected the record write")
 
 func (c *Client) recordsURL(project, change string) string {
 	return c.baseURL + "/api/v1/records/" + url.PathEscape(project) + "/" + url.PathEscape(change)
 }
 
-// RecordDispatch opens one subagent dispatch's record for project/change --
-// the first of the two calls that record a dispatch, sent as it starts
-// rather than as it ends -- and returns the row the daemon stored, carrying
-// the id and the seq it allocated -- neither of which the caller could know, and the seq being
-// what a rendered record and a finding's DispatchSeq name the dispatch by.
-//
-// On any outcome other than the daemon answering 201 it returns an error
-// wrapping ErrRecordRejected (400: the call is wrong), ErrNotFound (404:
-// no such change), or ErrUnavailable for everything else, transport
-// failures included. A response of any status that does not carry the
-// daemon header is ErrUnavailable regardless of its status code, exactly
-// as every other method here treats one -- see daemonHeaderName's doc
-// comment.
+// RecordDispatch opens a subagent dispatch's record as it starts and returns the stored row, with
+// the id and the seq the daemon allocated. A 400 is ErrRecordRejected, a 404 ErrNotFound, anything
+// else but 201, or a response without the daemon header, ErrUnavailable.
 func (c *Client) RecordDispatch(ctx context.Context, project, change string, in records.Dispatch) (records.Dispatch, error) {
 	var out records.Dispatch
 	_, err := c.writeRecord(ctx, http.MethodPost, c.recordsURL(project, change)+"/dispatches", in,
@@ -755,18 +622,9 @@ func (c *Client) RecordDispatch(ctx context.Context, project, change string, in 
 	return out, nil
 }
 
-// EndDispatch closes the dispatch project/change recorded under
-// in.SessionToken and in.Key, writing its commit, its outcome and its end
-// instant, and returns the row as it now stands.
-//
-// It is the second of the two calls that record one dispatch. The first
-// exists so the row -- and therefore the attribution window -- is there
-// while the dispatch is still running; this one exists so the window closes
-// (records.DispatchEnd carries the whole reasoning).
-//
-// A key the change holds no dispatch under is ErrNotFound (404), which the
-// CLI reports as a refusal. See RecordDispatch's doc comment for how every
-// other outcome is classified.
+// EndDispatch closes the dispatch recorded under in.SessionToken and in.Key, closing its
+// attribution window, and returns the row. A key the change holds no dispatch under is ErrNotFound
+// (404); other outcomes are classified as RecordDispatch's are.
 func (c *Client) EndDispatch(ctx context.Context, project, change string, in records.DispatchEnd) (records.Dispatch, error) {
 	var out records.Dispatch
 	_, err := c.writeRecord(ctx, http.MethodPost, c.recordsURL(project, change)+"/dispatches/end", in,
@@ -777,17 +635,9 @@ func (c *Client) EndDispatch(ctx context.Context, project, change string, in rec
 	return out, nil
 }
 
-// RecordFinding records one review-panel finding for project/change, or
-// replaces the one already recorded under the same ref, and returns the
-// row the daemon stored together with which of the two it did.
-//
-// Both of the daemon's success codes are success here: 201 when the write
-// inserted and 200 when it replaced, and created is that distinction --
-// the daemon's answer to "did this ref exist already", which no caller can
-// work out for itself. `flow record finding` prints "recorded: F<n>" on
-// an insert and "updated: F<n>" on a replace, so a panel run can tell a
-// finding it has just raised from one a fix round restated. See
-// RecordDispatch's doc comment for how every other outcome is classified.
+// RecordFinding records one review-panel finding, or replaces the one under the same ref. 201
+// (inserted) and 200 (replaced) are both success, and created tells them apart, which no caller
+// can work out: `flow record finding` prints "recorded: F<n>" or "updated: F<n>".
 func (c *Client) RecordFinding(ctx context.Context, project, change string, in records.Finding) (out records.Finding, created bool, err error) {
 	status, err := c.writeRecord(ctx, http.MethodPost, c.recordsURL(project, change)+"/findings", in,
 		map[int]bool{http.StatusCreated: true, http.StatusOK: true}, &out)
@@ -797,15 +647,9 @@ func (c *Client) RecordFinding(ctx context.Context, project, change string, in r
 	return out, status == http.StatusCreated, nil
 }
 
-// SetFindingStatus rewrites one finding's status -- the whole of what a fix
-// round changes about a finding it has resolved. A ref the change holds no finding
-// under is ErrNotFound, never ErrUnavailable: the daemon answered, and a
-// mistyped ref is not an outage.
-// A `deferred <reason>` status against a finding whose severity is not
-// Minor answers 409 and is ErrRecordRejected by classifyRecordResponse's
-// own doc comment -- the store having been reached and having refused, the
-// same reason 404 is not ErrUnavailable either. See RecordDispatch's doc
-// comment for how every other outcome is classified.
+// SetFindingStatus rewrites one finding's status. An unknown ref is ErrNotFound; a
+// `deferred <reason>` status on a finding whose severity is not Minor answers 409 and is
+// ErrRecordRejected. Neither is ErrUnavailable, since the store answered.
 func (c *Client) SetFindingStatus(ctx context.Context, project, change, ref, status string) error {
 	body := findingStatusWireRequest{Status: status}
 	_, err := c.writeRecord(ctx, http.MethodPatch,
@@ -814,12 +658,8 @@ func (c *Client) SetFindingStatus(ctx context.Context, project, change, ref, sta
 	return err
 }
 
-// GetRunRecord fetches project/change's whole derived record: its
-// dispatches in seq order and its findings in the order their refs' digits
-// spell, which is the order the renderer reads them in. A change that
-// exists and holds no rows is an empty record and no error; only a change
-// the store has never heard of is ErrNotFound, so "this change has no
-// findings" can never be read as "this change does not exist".
+// GetRunRecord fetches a change's whole derived record: dispatches in seq order, findings in ref
+// number order. A change with no rows is an empty record; only an unknown change is ErrNotFound.
 func (c *Client) GetRunRecord(ctx context.Context, project, change string) (records.Run, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.recordsURL(project, change), nil)
 	if err != nil {
@@ -837,12 +677,8 @@ func (c *Client) GetRunRecord(ctx context.Context, project, change string) (reco
 	return out, nil
 }
 
-// RecordDecision records one run's dynamic decision for project/change, or
-// replaces the one already recorded under the same session token, and
-// returns the row the daemon stored together with which of the two it did.
-// See RecordFinding's own doc comment for what the created result means and
-// why a client needs it, and RecordDispatch's for how every outcome other
-// than the daemon's two success codes is classified.
+// RecordDecision records one run's dynamic decision, or replaces the one under the same session
+// token, returning the stored row and whether it was created.
 func (c *Client) RecordDecision(ctx context.Context, project, change string, in records.Decision) (out records.Decision, created bool, err error) {
 	status, err := c.writeRecord(ctx, http.MethodPost, c.recordsURL(project, change)+"/decisions", in,
 		map[int]bool{http.StatusCreated: true, http.StatusOK: true}, &out)
@@ -852,10 +688,9 @@ func (c *Client) RecordDecision(ctx context.Context, project, change string, in 
 	return out, status == http.StatusCreated, nil
 }
 
-// ListDecisions fetches project/change's recorded decisions, newest first
-// -- what a resumed run reads to recover a stopped run's own choice. See
-// GetRunRecord's own doc comment for how every outcome other than 200 is
-// classified.
+// ListDecisions fetches project/change's recorded decisions, newest first, which a resumed run
+// reads to recover a stopped run's choice. Anything but a 200 is classified as a record write's
+// answer is.
 func (c *Client) ListDecisions(ctx context.Context, project, change string) ([]records.Decision, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.recordsURL(project, change)+"/decisions", nil)
 	if err != nil {
@@ -872,11 +707,8 @@ func (c *Client) ListDecisions(ctx context.Context, project, change string) ([]r
 	return out, nil
 }
 
-// RecordPass records one pass-log entry of the review panel's record
-// (KAN-331) -- a pass-by-pass metadata line the parent records as it
-// arises. Every insert is a new row, so the daemon always answers 201 and
-// no created result is reported; see RecordDecision for the classification
-// of every outcome other than the daemon's success codes.
+// RecordPass records one entry of the review panel's pass log. Every insert is a new row, so the
+// daemon always answers 201 and no created result is reported.
 func (c *Client) RecordPass(ctx context.Context, project, change string, in records.Pass) (records.Pass, error) {
 	var out records.Pass
 	if _, err := c.writeRecord(ctx, http.MethodPost, c.recordsURL(project, change)+"/passes", in,
@@ -886,7 +718,7 @@ func (c *Client) RecordPass(ctx context.Context, project, change string, in reco
 	return out, nil
 }
 
-// --- /flow-interactive requests (KAN-1061) ----------------------------------
+// --- /flow-interactive requests ---------------------------------------------
 
 // BeginRequest records a request's receipt for project/change -- an upsert
 // by its n -- and returns the stored row.
@@ -911,21 +743,13 @@ func (c *Client) EndRequest(ctx context.Context, project, change string, in reco
 }
 
 // findingStatusWireRequest is the body PATCH .../findings/{ref} carries:
-// the status a fix round rewrites.
+// the status a fix rewrites.
 type findingStatusWireRequest struct {
 	Status string `json:"status"`
 }
 
-// writeRecord sends body as JSON through sendJSON and classifies the answer
-// through classifyRecordResponse. The record methods differ only in their
-// URL, their method, which status codes mean success and what they decode
-// into, so they share this one path rather than five copies of the same
-// classification.
-//
-// It returns the status the daemon answered with, so a method whose success
-// codes carry meaning of their own -- RecordFinding's 201-versus-200 -- can
-// read it, and a method whose do not can discard it. The status is
-// meaningful only when the returned error is nil.
+// writeRecord sends body as JSON and classifies the answer. It returns the daemon's status,
+// meaningful only when the error is nil, so RecordFinding can tell 201 from 200.
 func (c *Client) writeRecord(ctx context.Context, method, url string, body any, success map[int]bool, out any) (int, error) {
 	respBody, status, err := c.sendJSON(ctx, method, url, body)
 	if err != nil {
@@ -934,22 +758,10 @@ func (c *Client) writeRecord(ctx context.Context, method, url string, body any, 
 	return classifyRecordResponse(respBody, status, success, out)
 }
 
-// classifyRecordResponse maps one record route's answer onto this package's
-// error vocabulary and decodes the body into out, which may be nil for a
-// response with no body. It returns the status the daemon answered with
-// alongside that mapping; the status is meaningful only when the returned
-// error is nil.
-//
-// 400 and 409 are both ErrRecordRejected, and 409 is listed explicitly
-// rather than left to the default. `PATCH .../findings/{ref}` answers 409
-// for a `deferred <reason>` status set against a finding whose severity is
-// not Minor (store.ErrDeferredNotMinor); the default is ErrUnavailable,
-// which the CLI reports as flowd unreachable -- and a conflict is the store
-// having been reached and having refused, exactly the answer that must
-// never be reported as an outage a re-run would fix.
-// The stage path maps its own 409 to ErrRefused; the two vocabularies
-// differ, but neither may now resolve a conflict as a transport failure by
-// omission.
+// classifyRecordResponse maps a record route's answer onto this package's errors and decodes the
+// body into out (nil for no body); the status is meaningful only when the error is nil.
+// 409 is ErrRecordRejected like 400: left to the default it would read as ErrUnavailable, and a
+// refusal must never be reported as an outage a re-run would fix.
 func classifyRecordResponse(respBody []byte, status int, success map[int]bool, out any) (int, error) {
 	switch {
 	case success[status]:

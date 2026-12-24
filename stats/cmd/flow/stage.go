@@ -18,17 +18,9 @@ import (
 	"github.com/tweety53/agents/stats/internal/stages"
 )
 
-// defaultHarness is used when `stage begin` is not told which harness is
-// running it (-harness, or the FLOW_HARNESS environment variable).
-// stage_runs.harness is NOT NULL so this must
-// never be empty -- "unknown" is an honest value the harvester and every
-// statistics view can filter on, distinct from a harness that genuinely
-// wrote no transcript (the tokens_available flag).
-// This is also the one and only place a stage run's harness is ever
-// recorded: `stage end` carries no harness of its own, deliberately --
-// see internal/api's ApplyEndStageMark doc comment (task 10's post-commit
-// review, finding F1) for why deriving tokens_available from anything an
-// end mark supplies, rather than from this recorded value, was unsound.
+// defaultHarness is used when `stage begin` gets no -harness or FLOW_HARNESS. stage_runs.harness is NOT
+// NULL, and "unknown" is filterable. Only begin records a harness: deriving tokens_available from anything
+// an end mark supplies would be unsound.
 const defaultHarness = "unknown"
 
 const stageUsage = `usage: flow stage begin [-addr url] [-timeout dur] [-C dir] [-harness name] [-session id] [-request n]
@@ -121,9 +113,8 @@ type stageIdentityFlags struct {
 	stage   string
 	name    string
 	change  string
-	// dirGiven records an explicit -C; finishStageIdentityFlags fills an
-	// absent one with the cwd, which gatePanelFindingsClosed must not take
-	// for the change's checkout (kan-1025).
+	// dirGiven records an explicit -C; finishStageIdentityFlags fills an absent one with the cwd, which
+	// gatePanelFindingsClosed must not take for the change's checkout.
 	dirGiven bool
 }
 
@@ -189,64 +180,16 @@ func sessionIDFromEnv(getenv func(string) string) *string {
 	return nil
 }
 
-// sessionTokenShellVarPattern matches a "$" immediately followed by a shell
-// variable-name character ($VAR, $HOME, $_x) -- the third of the three
-// substitution shapes validateSessionToken rejects. It deliberately does not
-// match a bare "$" or "$$" (a PID expansion) on their own: exactly three
-// shapes are rejected ("$(", a backtick, and "$" followed
-// by a name), and this is the pattern for the third.
-//
-// internal/api/stages.go's validateSessionTokenShape carries the identical
-// pattern and the identical reasoning, server side -- see its own doc
-// comment for why the two are not shared code.
+// sessionTokenShellVarPattern matches "$" followed by a variable-name character, the third rejected
+// substitution shape beside "$(" and a backtick; a bare "$" or "$$" is not matched.
+// internal/api's validateSessionTokenShape carries the identical pattern server side.
 var sessionTokenShellVarPattern = regexp.MustCompile(`\$[A-Za-z_]`)
 
-// validateSessionToken rejects a sessionToken that cannot identify anything: one
-// carrying a shell-substitution shape a caller's own shell would expand
-// before the transcript is ever written.
-//
-// Why each shape is rejected: `tool_use.input.command` -- what a later
-// harvest cycle (KAN-172, task 2) reads a transcript for -- records the
-// command text exactly as it was handed to the tool, before the shell
-// ever expands it. A sessionToken built from `$(...)`, a backtick, or `$VAR`
-// therefore lands in every calling session's transcript as the identical,
-// unexpanded literal, and discriminates nothing between them: the sessionToken is a literal, never a
-// shell substitution.
-//
-// This is the CLI-side half of the check; internal/api's
-// validateSessionTokenShape is the server-side half, run again on every mark
-// as defence in depth, exactly as stages.Validate
-// is checked in both places for an undocumented stage key.
-//
-// A KNOWN, UNCLOSEABLE GAP (tasks.md task 1b): this check, and its
-// server-side twin, both operate on the string this process's own argv
-// carries -- and argv is populated by the calling shell *after* it has
-// already expanded any `$VAR`. A caller who writes `-session-token $T`
-// hands this function the literal value of $T, indistinguishable here
-// from a token the caller typed by hand; the transcript records the
-// command exactly as typed, i.e. still carrying `$T`, so the token this
-// function saw and validated never appears in any transcript at all. Nothing
-// observable at this layer -- not argv, not the environment, not the
-// process tree -- carries the pre-expansion command text, so no check
-// here can catch this shape: rejecting it would require rejecting every
-// ordinary literal too, which is exactly the false-negative-over-false-
-// positive trade this file's own package doc (tasks.md's "Global
-// Constraints") forbids inverting.
-//
-// The actual defence against this shape lives downstream, not here:
-// internal/harvest's Watcher already treats a token that never matches
-// any transcript as a run to give up on after a bounded number of
-// resolution cycles, logging a warning rather than binding it silently
-// (Watcher.resolveSessionTokens's `case 0` branch, gated by
-// maxSessionTokenResolutionCycles) -- the same bounded-give-up path a
-// token from `$(...)`, a backtick, or `$VAR` written *without* the shell
-// getting to expand it (e.g. inside single quotes) already falls into if
-// this function's three rejections above were ever bypassed. That
-// warning is the only place in this system able to observe "this
-// specific token was recorded here but is absent everywhere it should
-// appear" -- the CLI, by construction, only ever sees one command's
-// worth of already-expanded argv and can never compare it against a
-// transcript.
+// validateSessionToken rejects a token carrying "$(", a backtick or $VAR: the transcript records the
+// command before shell expansion, so such a token is the same literal in every session and identifies nothing.
+// The server repeats the check. A gap cannot be closed here: an unquoted `$T` arrives already expanded,
+// so it passes but never appears in a transcript; the harvester gives up on such a token after a bounded
+// number of cycles with a warning.
 func validateSessionToken(sessionToken string) error {
 	switch {
 	case strings.Contains(sessionToken, "$("):
@@ -279,11 +222,8 @@ func defaultSessionToken(f stageIdentityFlags, getenv func(string) string) strin
 	return f.name + "-" + time.Now().UTC().Format("20060102T150405Z")
 }
 
-// warnNoOpenStageRun prints the KAN-700 diagnosis on a stage end the store
-// answered with no open stage run: the store was reached and gave a
-// definitive answer, so the failure is a bookkeeping slip -- the begin was
-// never recorded, or another session closed the run -- and the message
-// names it instead of the store-unreachable line an outage gets.
+// warnNoOpenStageRun reports a stage end the store answered with no open stage run: a bookkeeping slip
+// (no begin recorded, or another session closed the run), not an outage.
 func warnNoOpenStageRun(stderr io.Writer, name, stage string) {
 	fmt.Fprintf(stderr, "⚠ flow: no open stage run for %s/%s — was `stage begin` recorded?\n", name, stage)
 }
@@ -367,12 +307,8 @@ func runStageBegin(ctx context.Context, deps cmdDeps, args []string, getenv func
 		warnSupersededRuns(stderr, result)
 		return 0
 	case errors.Is(beginErr, client.ErrUndocumentedStage), errors.Is(beginErr, client.ErrStageMarkRejected), errors.Is(beginErr, client.ErrRefused):
-		// The store was reached and answered "no" -- either the same
-		// mistake this CLI's own stages.Validate call above should have
-		// already caught (ErrUndocumentedStage), or some other rejection
-		// of the request (ErrStageMarkRejected, e.g. a missing required
-		// field). Report it and exit non-zero either way: this is the
-		// store answering correctly.
+		// The store was reached and refused (ErrUndocumentedStage, ErrStageMarkRejected): report it and
+		// exit non-zero.
 		fmt.Fprintf(stderr, "flow: stage begin refused: %v\n", beginErr)
 		return 1
 	default:
@@ -398,12 +334,8 @@ func requestFromFlag(fset *flag.FlagSet, command string, n int) (*int, error) {
 	return &n, nil
 }
 
-// warnSupersededRuns prints the daemon's supersession report (KAN-618):
-// a begin that landed while this session's earlier stage run was still
-// open is a marking slip -- that run's end mark never landed -- and the
-// superseded rows it leaves read as gaps in the work unless the write
-// itself names them. A warning, never a refusal: the run is recorded
-// exactly as asked.
+// warnSupersededRuns prints the daemon's supersession report: a begin while the session's earlier stage
+// run was still open means that run's end mark never landed. A warning only; the run is recorded as asked.
 func warnSupersededRuns(stderr io.Writer, result client.BeginStageResult) {
 	if len(result.Superseded) == 0 {
 		return
@@ -534,11 +466,8 @@ func runStageEnd(ctx context.Context, deps cmdDeps, args []string, getenv func(s
 		fmt.Fprintf(stderr, "flow: stage end refused: %v\n", endErr)
 		return 1
 	case errors.Is(endErr, client.ErrNotFound):
-		// The store was reached and answered definitively: no open
-		// stage run matches. That is a bookkeeping slip, not an
-		// outage -- name the missing begin (KAN-700).
-		// It exits 1: an end that closes nothing is not a success, and
-		// a zero exit let the slip go unnoticed (KAN-1132).
+		// No open stage run matches: a bookkeeping slip, not an outage. It exits 1, since an end that
+		// closes nothing is not a success.
 		warnNoOpenStageRun(stderr, f.name, f.stage)
 		return 1
 	default:
@@ -546,28 +475,10 @@ func runStageEnd(ctx context.Context, deps cmdDeps, args []string, getenv func(s
 	}
 }
 
-// buildEndMetrics assembles the metrics patch `stage end`'s own flags
-// describe -- fix_rounds and panel_rounds only when their flag was
-// explicitly given (a negative sentinel default distinguishes "not
-// given" from "given as 0", since 0 fix rounds is a real, meaningful
-// value), and
-// findings_by_severity only when -findings was given, validated as JSON
-// before it is ever sent. Returns nil (no metrics call at all) when none
-// of its flags were given -- MergeMetrics requires a non-nil patch
-// (store.ErrNilMetricsPatch), and an empty PATCH would be a wasted round
-// trip for a `stage end` that only carries an outcome.
-//
-// This deliberately carries no harness parameter, and never has:
-// tokens_available -- whether this stage run's token metrics can ever be
-// harvested -- is derived server-side, from the harness `stage begin`
-// already recorded on the row, not from anything an end mark supplies.
-// See internal/api's ApplyEndStageMark and its withTokensUnavailable
-// helper for where that now lives, and their doc comments for why (task
-// 10's post-commit review, finding F1): an end mark carrying its own,
-// separately-resolved harness could disagree with the one actually
-// recorded at begin, and an end mark normally
-// passes no -harness at all, so a claude-code run ended without it would
-// have been marked unavailable despite being genuinely measured.
+// buildEndMetrics assembles the metrics patch from `stage end`'s flags: fix_rounds and panel_rounds only
+// when given (a negative default separates "not given" from 0), findings_by_severity only for valid -findings
+// JSON. Returns nil when none were given (MergeMetrics requires a non-nil patch). It takes no harness:
+// tokens_available is derived server-side from the harness `stage begin` recorded.
 func buildEndMetrics(fixRounds, panelRounds int, findings, reason, screenshot string) (json.RawMessage, error) {
 	patch := map[string]json.RawMessage{}
 	if fixRounds >= 0 {
@@ -622,13 +533,8 @@ func endStage(ctx context.Context, deps cmdDeps, addr string, timeout time.Durat
 	return cl.EndStage(reqCtx, req)
 }
 
-// runStageMark implements `flow stage mark`: for each -stages key in order,
-// a `stage begin` then a `stage end -outcome completed` -- the marks of a
-// stage the caller has nothing to run for. Every key is validated before
-// any store call, so one bad key leaves no earlier key half-marked; every
-// other flag is checked by the first begin, still before any store call.
-// Each half runs through runStageBegin/runStageEnd themselves, so the
-// exits and the refusals are theirs; the
+// runStageMark implements `flow stage mark`: per -stages key, a `stage begin` then a `stage end -outcome
+// completed`. Every key is validated before any store call, so one bad key leaves none half-marked. The
 // first nonzero exit stops the run and is returned.
 func runStageMark(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow stage mark", flag.ContinueOnError)

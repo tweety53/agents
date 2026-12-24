@@ -157,15 +157,12 @@ func (u *taskUnit) recordedBase() string {
 	}, u.repo, u.branch)
 }
 
-// TaskCheckout creates the worktree of unit (`t<id>`, `r<n>` or
-// `mutation-<round>`) of change, or reuses a live `t<id>` or `r<n>` one, and
-// runs `worktree_setup` and `prepare-workspace --create` in it. A
-// `mutation-<round>` is always made anew, since it may hold mutated code, and
-// gets no workspace. dir is the repo's change worktree, for `r<n>` its main
-// checkout; base names the base of an `r<n>` in a repo with none recorded.
-//
-// Prints `worktree: <path>` and the workspace variables. Exit 0 done; 1
-// refused or a step failed, and a re-run picks up where it stopped; 2 usage.
+// TaskCheckout creates the worktree of unit (`t<id>`, `r<n>`, `mutation-<round>`)
+// and runs `worktree_setup` and `prepare-workspace --create`, reusing a live
+// `t<id>` or `r<n>`; a mutation one may hold mutated code and gets no workspace.
+// dir is the change worktree, for `r<n>` the main checkout; base serves an `r<n>`
+// with none recorded. Prints `worktree: <path>` and the workspace variables.
+// Exit 0 done; 1 refused or a step failed (a re-run resumes); 2 usage.
 func TaskCheckout(env core.Env, dir, change, unit, base string, stdout, stderr io.Writer) int {
 	u, rc := openTaskUnit(env, dir, change, unit, stdout, stderr)
 	if rc != 0 {
@@ -248,17 +245,14 @@ func (u *taskUnit) add(base string) bool {
 		u.run("worktree", "add", "--no-track", "-b", u.branch, u.path, "refs/remotes/origin/"+base)
 }
 
-// TaskClean stops the processes of unit's worktree, runs the project's
-// workspace remove command and deletes the worktree and its branch. `t<id>`
-// and `mutation-<round>` are removed by force, whatever they hold. An `r<n>`
-// is refused, with nothing removed, when it is dirty or when its tip is
-// neither on origin/<base> nor the tip of its own branch on origin. That
-// remote branch is deleted once landed and kept otherwise.
-//
-// Prints one line per part: `REFUSED:`, `STOPPED:`, `WORKSPACE…:`, `REMOVED:`,
+// TaskClean stops unit's processes, runs the workspace remove command and deletes
+// the worktree and branch: by force for `t<id>` and `mutation-<round>`. An `r<n>`
+// is refused, nothing removed, when dirty or its tip is on neither origin/<base>
+// nor its own origin branch, which is deleted only once landed.
+// Prints per part `REFUSED:`, `STOPPED:`, `WORKSPACE…:`, `REMOVED:`,
 // `REMOVE-FAILED:`, `REMOTE-DELETED:`, `REMOTE-KEPT:`, `REMOTE-GONE:` or
-// `REMOTE-REFUSED:`. Exit 0 everything removed or already gone; 1 refused or
-// a removal failed; 2 usage.
+// `REMOTE-REFUSED:`. Exit 0 all removed or already gone; 1 refused or a removal
+// failed; 2 usage.
 func TaskClean(env core.Env, dir, change, unit string, stdout, stderr io.Writer) int {
 	u, rc := openTaskUnit(env, dir, change, unit, stdout, stderr)
 	if rc != 0 {
@@ -328,18 +322,13 @@ type TaskPlan struct {
 	Tick   func() error
 }
 
-// TaskMerge merges the branch of task unit `t<id>` into the change branch
-// checked out at dir, ticks the task and removes what TaskClean removes. It
-// resumes where an earlier run stopped. openPlan finds the task, given the
-// change worktree's root.
-//
-// Prints `MERGED: <branch>`, `TICKED: <id>` and TaskClean's lines. Exit 0
-// merged, ticked and cleaned; 1 a step failed, the task is unticked and has no
-// branch, or the change worktree is in the middle of another operation, which
-// is left as it was; 2 usage; 3 the branch holds no commit with the trailer
-// `Task-Id: <id>`, or its worktree is dirty or off the branch, and nothing was
-// changed; 4 the merge conflicts: it was aborted and the task's worktree and
-// branch removed, even when the workspace remove command failed.
+// TaskMerge merges `t<id>`'s branch into the change branch at dir, ticks the task
+// (openPlan finds it) and removes what TaskClean removes; it resumes a stopped run.
+// Prints `MERGED: <branch>`, `TICKED: <id>` and TaskClean's lines. Exit 0 done;
+// 1 a step failed, an unticked task has no branch, or the change worktree is
+// mid-operation (left as is); 2 usage; 3 no commit with `Task-Id: <id>`, or a
+// dirty or off-branch task worktree, nothing changed; 4 conflict: merge aborted,
+// task worktree and branch removed even if workspace remove failed.
 func TaskMerge(env core.Env, dir, change, unit string, openPlan func(worktree, id string) (TaskPlan, error), stdout, stderr io.Writer) int {
 	u, rc := openTaskUnit(env, dir, change, unit, stdout, stderr)
 	if rc != 0 {
@@ -469,20 +458,15 @@ const (
 	routeManual = "manual"
 )
 
-// TaskLand lands the committed work of request unit `r<n>` by route, under the
-// repository's landing lock: rebase onto origin/<base>, then push HEAD onto the
-// base (`merge and push`), or push the request's own branch and leave the base
-// alone (`pull request`, `manual`). A rejected push is synced and pushed once
-// more. The tree must be clean, HEAD track nothing under .flow/changes, and a
-// declared `lint` list have passed on the rebased HEAD. It can be run again
-// after any refusal.
-//
-// `pull request` takes the branch's open PR, else has gh create one, else stops
-// after the push; prURL, a URL or `none`, then answers for gh. stage runs
-// `flow stage <args>`: flow.land opens before the first push and is ended with
-// the outcome.
-//
-// Prints `commit: <HEAD>`, `base: <origin/<base>>` and, for `pull request`,
+// TaskLand lands `r<n>` by route under the landing lock: rebase onto origin/<base>,
+// then push HEAD onto the base (`merge and push`) or only the request's branch
+// (`pull request`, `manual`), retrying a rejected push once. It needs a clean tree,
+// nothing tracked under .flow/changes and `lint` passed on the rebased HEAD, and
+// can be rerun after a refusal. `pull request` takes the open PR, else gh creates
+// one, else stops after the push; prURL (a URL or `none`) then answers for gh.
+// stage runs `flow stage <args>`: flow.land opens before the first push and ends
+// with the outcome.
+// Prints `commit: <HEAD>`, `base: <origin/<base>>`, for `pull request`
 // `pr: <url|none>`. Exit 0 landed; 1 refused, a failing rebase left in place;
 // 2 usage, with nothing fetched.
 func TaskLand(env core.Env, dir, change, unit, route, prURL string, stage func(args ...string) int, stdout, stderr io.Writer) int {

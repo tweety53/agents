@@ -542,10 +542,10 @@ func TestChangeFinishedOnCompletedCleanup(t *testing.T) {
 	}
 }
 
-// TestApplyBeginStageMarkRefusesRequestOffInteractive pins KAN-1061's
-// request tag: only a /flow-interactive begin may carry one, and only a
-// positive one; anything else is ErrInvalidMark before the store is
-// touched, and an accepted one reaches BeginStage as RequestN.
+// TestApplyBeginStageMarkRefusesRequestOffInteractive: only a /flow-interactive
+// begin may carry a request, and only a positive one; anything else is
+// ErrInvalidMark before the store is touched, and an accepted one reaches
+// BeginStage as RequestN.
 func TestApplyBeginStageMarkRefusesRequestOffInteractive(t *testing.T) {
 	t.Parallel()
 	mark := func(command string, request int) api.BeginStageMark {

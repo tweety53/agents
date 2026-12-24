@@ -17,30 +17,25 @@ import (
 	"github.com/tweety53/agents/stats/internal/guard/gitops"
 )
 
-// flow-guard visual-verdict — whether a visual verifier passed the committed
-// state of every worktree of the change it covers. It only reads: the verdict
-// is the verifiers' reports, so no caller can record a PASS of its own.
+// flow-guard visual-verdict — whether a visual verifier passed the committed state of every
+// worktree of the change it covers. It only reads, so no caller can record a PASS of its own.
 //
 // Usage:
 //
 //	flow-guard visual-verdict [-change <name>] <worktree> [check]
 //
-// <worktree> is the change's canonical worktree; without -change the change is
-// the one its flow/<name> branch names, any other branch a usage error. When
-// its project declares no `visual_verification`, it alone is
-// covered, always. Otherwise
-// every worktree of the `flow state` record for <change>, or <worktree>
-// alone when there is no record, is covered when its diff from its base touches the
-// canonical `ui_paths` (a sibling's paths as `<its repository name>/<path>`)
-// or that cannot be answered: an unanswered question is never a pass.
+// <worktree> is the change's canonical worktree; without -change the change is the one its
+// flow/<name> branch names, any other branch a usage error. A project declaring no
+// `visual_verification` covers it alone, always. Otherwise every worktree of the `flow state`
+// record for <change>, or <worktree> alone with no record, is covered when its diff from its base
+// touches the canonical `ui_paths` (a sibling's paths as `<its repository name>/<path>`) or that
+// cannot be answered.
 //
-// The reports are <worktree>/.flow/changes/<change>/
-// verify-report-visual-verify-<k>.md, or -<k>-<batch>of<n>.md for a round
-// split in n batches. Each names, under `## Verdict`, `- status: PASS|FAIL` and
-// one `- head: <sha>` per worktree it verified. Only the highest <k> counts.
-// The covered worktrees pass when that round has all its batches, each PASS and
-// each naming, for every covered worktree, a head from which the worktree's
-// HEAD differs in no `ui_paths` file.
+// The reports are <worktree>/.flow/changes/<change>/verify-report-visual-verify-<k>.md, or
+// -<k>-<batch>of<n>.md for a round split in n batches. Each names, under `## Verdict`,
+// `- status: PASS|FAIL` and one `- head: <sha>` per worktree it verified. Only the highest <k>
+// counts. The covered worktrees pass when that round has all its batches, each PASS and each
+// naming, for every covered worktree, a head from which its HEAD differs in no `ui_paths` file.
 //
 // Exit codes:
 //

@@ -1,21 +1,8 @@
-// RunDetail opens one change -- "#/run/<project>/<change>" -- laid out as the
-// approved prototype's run view (spectre/changes/kan-1048-rework-live-board-and-run-view/design.md):
-// a back link, a header with the state pill, project, Jira key and last
-// update, one KPI strip, the work panels beside a Cost by stage rail, and a
-// closed Details section holding Decisions, the stage timeline and the
-// session-grouped stage runs. It carries no filter of any kind
-// (board-chip-filters-run-none).
-//
-// A /flow-interactive session's view (KAN-1061) swaps the Tasks slot for its
-// Requests, Main's phases for the followed request's steps, and leads Stage
-// runs with a Request column and lists the latest six. Its work area is the
-// prototype's 3fr/2fr grid: Agents and Main left, Requests and Cost by stage
-// right; each agent's status is its dot alone.
-//
-// Everything comes from one polled read, GET /api/v1/runs/{project}/{change}
-// (hooks/useRunDetail.ts): the KPI strip's totals are its cost-per-change
-// summary, each work panel's cost lines its server-side attribution, and
-// state and last update the change's state board row.
+// RunDetail opens one change -- "#/run/<project>/<change>" -- and carries no filter of any kind.
+// A /flow-interactive session's view swaps the Tasks slot for Requests and Main's phases for the
+// followed request's steps. Everything comes from one polled read, GET /api/v1/runs/{project}/{change}
+// (hooks/useRunDetail.ts): KPI totals are its cost-per-change summary, each panel's cost lines its
+// server-side attribution, state and last update the change's state board row.
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { StageRunTable, groupSessions, readDispatchRows, runEnd } from "../components/StageRunTable";
 import { StageTimeline } from "../components/StageTimeline";
@@ -174,7 +161,7 @@ export function RunDetail({ project, change }: RunDetailProps) {
           <h2>{change}</h2>
           {board && <StatePill row={board} />}
         </div>
-        {/* The header names the project (kan-183), it does not key it -- the
+        {/* The header names the project, it does not key it -- the
             section's own aria-label and useRunDetail's request keep the full
             key, since that is the route's identity. */}
         <p className="lb-sub">

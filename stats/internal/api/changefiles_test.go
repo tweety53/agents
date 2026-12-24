@@ -128,11 +128,9 @@ func TestChangeFilePutAcceptsABodyOverTwoMiB(t *testing.T) {
 }
 
 // TestBodyCapsGenericRoutesRefuseAndChangeFilePutOutranksThem pins the two
-// caps and their order: a generic route refuses a body over the generic cap
-// (the change PUT and decodeJSONBody callers), while the change-file PUT
-// takes one over the generic cap (kan-1160: a saved report of a large change
-// was refused) and refuses one over its own, higher cap. Caps are lowered so
-// the payloads are kilobytes.
+// caps: a generic route (the change PUT and decodeJSONBody callers) refuses a
+// body over the generic cap, while the change-file PUT takes one and refuses
+// only one over its own, higher cap. Caps are lowered to keep payloads small.
 func TestBodyCapsGenericRoutesRefuseAndChangeFilePutOutranksThem(t *testing.T) {
 	api.LowerBodyCaps(t, 1<<10, 64<<10)
 	fs := newFakeStore()
